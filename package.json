@@ -2,13 +2,16 @@
   "name": "evolving-table",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=24" },
+  "engines": {
+    "node": ">=24"
+  },
   "packageManager": "pnpm@11.25.0",
   "scripts": {
     "check": "pnpm typecheck && pnpm test && node tooling/check-docs.mjs",
     "typecheck": "tsc --noEmit",
     "test": "node --test packages/*/test/*.test.ts",
-    "simulate": "node packages/simulation/src/play.ts"
+    "simulate": "node packages/simulation/src/play.ts",
+    "script:check": "node packages/script-format/src/inspect.ts"
   },
   "devDependencies": {
     "@types/node": "24.10.1",

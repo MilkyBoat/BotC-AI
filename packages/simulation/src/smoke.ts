@@ -1,7 +1,7 @@
 import { seats } from '../../contracts/src/index.ts'
 import type { Action, Actor, Member, Seat } from '../../contracts/src/index.ts'
 import { Room } from '../../engine/src/room.ts'
-import { tideStation } from '../../engine/src/scenario.ts'
+import { roomProtocolData } from '../test-data/room.ts'
 
 export function runFixture(humanCount: number) {
   if (!Number.isInteger(humanCount) || humanCount < 1 || humanCount > 6) throw new Error('真人席数应为 1–6')
@@ -10,7 +10,7 @@ export function runFixture(humanCount: number) {
     name: `${seat} 号`,
     controller: seat <= humanCount ? 'human' : 'ai',
   }))
-  const room = new Room({ roomId: 'tide-station-smoke', owner: 1, members, scenario: tideStation,
+  const room = new Room({ roomId: 'room-protocol-smoke', owner: 1, members, scenario: roomProtocolData,
     timing: { opening: 30, discussion: 30, decision: 30 } })
   let now = 0
   let counter = 0
@@ -22,11 +22,11 @@ export function runFixture(humanCount: number) {
   for (const member of members) if (member.controller === 'human') submit(member.seat, { type: 'ready', ready: true })
   submit(1, { type: 'start' })
   for (const seat of seats) {
-    submit(seat, seat === 6 ? { type: 'pass' } : { type: 'speech', text: `${seat} 号完成首圈发言。` })
+    submit(seat, seat === 6 ? { type: 'pass' } : { type: 'speech', text: `opening-message-${seat}` })
   }
   submit(1, { type: 'whisper.invite', to: 3 })
   submit(3, { type: 'whisper.reply', from: 1, accept: true })
-  submit(3, { type: 'whisper.send', to: 1, text: '浅蓝磁带不在柜里。' })
+  submit(3, { type: 'whisper.send', to: 1, text: 'private-message' })
   submit('moderator', { type: 'moderate', clue: 'relay' })
   const discussionDeadline = room.view(1).deadline
   if (discussionDeadline === null) throw new Error('缺少讨论时限')

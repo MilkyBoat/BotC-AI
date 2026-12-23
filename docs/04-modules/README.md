@@ -5,7 +5,8 @@
 | 模块 | 路径 | 交付边界 |
 | --- | --- | --- |
 | 契约 | `packages/contracts` | 动作解析、投影结构、对外协议；改动需检查消费者。 |
-| 规则核心 | `packages/engine` | 阶段、时限、投票、判胜、授权状态、预设线索。当前由一个 Room 聚合实现。 |
+| 剧本导入 | `packages/script-format` | 标准 JSON 校验和往返，供房间选择与规则模块绑定。 |
+| 规则核心 | `packages/engine` | 当前保留协议层校验；阶段、技能和判胜将通过规则模块配置。 |
 | 视角 | `packages/visibility` | 受众过滤、局部游标。新增事件时同步新增泄漏测试。 |
 | 房间和状态 | `packages/room`、`packages/game-state` | 会话与席位绑定，随后补持久化和重建。业务判定复用引擎。 |
 | 服务端 | `apps/server` | 同源会话、创建加入、可信时间、串行派发和网络投递。 |

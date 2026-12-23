@@ -3,11 +3,11 @@ import { test } from 'node:test'
 import { seats } from '../../contracts/src/index.ts'
 import type { Action, Actor, Ballot, Seat } from '../../contracts/src/index.ts'
 import { Room, tally } from '../src/room.ts'
-import { dealTideStation, tideStation } from '../src/scenario.ts'
+import { roomProtocolData } from '../../simulation/test-data/room.ts'
 
 function setup() {
   const room = new Room({
-    roomId: 'test', owner: 1, scenario: tideStation,
+    roomId: 'test', owner: 1, scenario: roomProtocolData,
     members: seats.map(seat => ({ seat, name: String(seat), controller: seat === 1 ? 'human' : 'ai' })),
     timing: { opening: 10, discussion: 20, decision: 10 },
   })
@@ -34,8 +34,8 @@ test('owner powers start the game without increasing information access', () => 
   start()
   assert.equal(room.view(1).phase, 'opening')
   assert.equal(types(1).filter(type => type === 'briefing').length, 1)
-  assert.ok(!JSON.stringify(room.view(1)).includes(tideStation.briefings[2]))
-  assert.ok(!JSON.stringify(room.view('moderator')).includes(tideStation.briefings[1]))
+  assert.ok(!JSON.stringify(room.view(1)).includes(roomProtocolData.briefings[2]))
+  assert.ok(!JSON.stringify(room.view('moderator')).includes(roomProtocolData.briefings[1]))
   assert.deepEqual(room.view(2).affordances.actions, [])
   assert.equal(send(2, { type: 'pass' }).ok, false)
 })
@@ -96,7 +96,7 @@ test('only moderator sees candidates, defer consumes the opportunity and clue te
   const reveal = setup()
   reveal.discuss()
   reveal.done('moderator', { type: 'moderate', clue: 'relay' })
-  assert.deepEqual(reveal.room.view(1).events.at(-1)?.data, { type: 'clue', id: 'relay', text: tideStation.clues.relay })
+  assert.deepEqual(reveal.room.view(1).events.at(-1)?.data, { type: 'clue', id: 'relay', text: roomProtocolData.clues.relay })
 })
 
 test('same request is idempotent, payload changes and old epochs are rejected', () => {
@@ -115,19 +115,9 @@ test('same request is idempotent, payload changes and old epochs are rejected', 
 })
 
 test('ballot outcomes handle ties, all abstention and a wrongly suspected guard', () => {
-  const vote = (...pairs: [Seat, Ballot][]) => tally(tideStation, new Map(pairs))
+  const vote = (...pairs: [Seat, Ballot][]) => tally(roomProtocolData, new Map(pairs))
   assert.equal(vote().winner, 'disruptor')
   assert.equal(vote([1, 2], [3, 4]).selected, null)
   assert.equal(vote([1, 3], [2, 3], [3, null]).winner, 'disruptor')
   assert.equal(vote([1, 2], [2, 2], [3, 2]).counts[2], 2)
-})
-
-test('dealing changes the seat assignments and their linked testimony together', () => {
-  const shuffled = dealTideStation([1, 3, 4, 5, 6, 2])
-  assert.equal(shuffled.factions[3], 'disruptor')
-  assert.equal(shuffled.factions[2], 'guard')
-  assert.match(shuffled.briefings[3], /6 号/)
-  assert.match(shuffled.briefings[2], /6 号/)
-  assert.match(shuffled.briefings[1], /3 号和|3 号 和/)
-  assert.throws(() => dealTideStation([1, 2, 3, 4, 5, 5]))
 })
