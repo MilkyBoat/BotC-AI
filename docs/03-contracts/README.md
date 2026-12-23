@@ -1,6 +1,6 @@
 # M1 共享契约
 
-字段和枚举以 [TypeScript 契约](../../packages/contracts/src/index.ts) 为准。变更先写迁移或兼容路径，并更新相关 fixture。当前协议版本为 1。剧本输入、规则绑定与支持的能力见[剧本接入](scripts.md)。下表中的固定阶段和动作描述现有的房间协议检查。正式对局的席数、阶段、行动与披露由规则模块提供。
+字段和枚举以 [TypeScript 契约](../../packages/contracts/src/index.ts) 为准。变更先写迁移或兼容路径，并更新相关 fixture。当前协议版本为 1。下表中的固定阶段和动作描述现有的房间协议检查。正式对局的席数、阶段、行动与披露由规则模块提供。模块对局使用独立的 [规则命令和视图](../../packages/contracts/src/rules.ts)，由服务端根据房间所用内核处理。接入顺序见[剧本接入](scripts.md)。
 
 ## 信任边界
 
