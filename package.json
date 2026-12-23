@@ -1,14 +1,17 @@
 {
-  "name": "blood_on_clocktower_ai",
-  "version": "0.1.0",
+  "name": "evolving-table",
   "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "packageManager": "pnpm@11.25.0",
   "scripts": {
-    "start": "node src/main.js",
-    "knowledge:download": "node scripts/downloadKnowledge.js"
+    "check": "pnpm typecheck && pnpm test && node tooling/check-docs.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test packages/*/test/*.test.ts",
+    "simulate": "node packages/simulation/src/play.ts"
   },
-  "dependencies": {
-    "dotenv": "^17.2.3",
-    "langchain": "^1.0.6",
-    "openai": "^6.9.1"
+  "devDependencies": {
+    "@types/node": "24.10.1",
+    "typescript": "5.9.3"
   }
 }

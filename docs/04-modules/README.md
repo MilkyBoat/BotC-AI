@@ -1,0 +1,19 @@
+# 模块与所有权
+
+调用方向由上层到下层。Server 认证并调度 Room，Room 调用引擎，浏览器和 Agent 消费视图。共享契约不依赖任何应用。跨模块读取由公开接口完成。
+
+| 模块 | 路径 | 交付边界 |
+| --- | --- | --- |
+| 契约 | `packages/contracts` | 动作解析、投影结构、对外协议；改动需检查消费者。 |
+| 规则核心 | `packages/engine` | 阶段、时限、投票、判胜、授权状态、预设线索。当前由一个 Room 聚合实现。 |
+| 视角 | `packages/visibility` | 受众过滤、局部游标。新增事件时同步新增泄漏测试。 |
+| 房间和状态 | `packages/room`、`packages/game-state` | 会话与席位绑定，随后补持久化和重建。业务判定复用引擎。 |
+| 服务端 | `apps/server` | 同源会话、创建加入、可信时间、串行派发和网络投递。 |
+| 客户端 | `apps/web`、`packages/ui` | 响应式桌面、操作状态和可访问组件，先用 fixture 开发。 |
+| Agent | `apps/agent-worker`、`packages/agent-runtime` | 身份隔离、候选动作、决策窗口、取消及替身。 |
+| 玩家与记忆 | `packages/agent-player`、`packages/agent-memory` | 自主策略、依据、承诺和可见事件压缩。 |
+| 主持 | `packages/agent-storyteller` | 公开材料与合法裁量候选、案例比较。 |
+| 模拟与评测 | `packages/simulation` | 用权威入口运行试局。跟踪规则与行为指标。 |
+| 通信与语音 | `packages/communication`、`packages/voice` | Server 当前承担文字投递。保留后续音频位置，语音暂停。 |
+
+任务文档指定当前可改路径。其中尚未实现的目录按对应任务创建。领域规则变更同时更新契约、产品与验收的相关条目。
