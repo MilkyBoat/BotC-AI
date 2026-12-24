@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import type { Json, RuleEvent } from '../../../packages/contracts/src/rules.ts'
+import type { RuleEffectEvent, RuleEvent } from '../../../packages/contracts/src/rules.ts'
 import type { TableEvent, TableView } from '../../../packages/contracts/src/table.ts'
 import type { Submit } from './app.tsx'
 
 type PanelProps = { view: TableView; submit: Submit; disabled: boolean }
 type Message = Extract<TableEvent, { kind: 'chat.public' | 'chat.private' }>
+type RuleData = RuleEffectEvent['data']
 
 const timeFormat = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
 
@@ -131,11 +132,11 @@ export function Conversation({ view, submit, disabled }: PanelProps) {
   </section>
 }
 
-function fields(data: Json): Record<string, Json> {
-  return typeof data === 'object' && data !== null && !Array.isArray(data) ? data as Record<string, Json> : {}
+function fields(data: RuleData): Record<string, RuleData> {
+  return typeof data === 'object' && data !== null && !Array.isArray(data) ? data as Record<string, RuleData> : {}
 }
 
-function phaseName(data: Json) {
+function phaseName(data: RuleData) {
   const { phase, day } = fields(data)
   const name = phase === 'day' ? '白天' : phase === 'night' ? '夜晚' : null
   return name && typeof day === 'number' && day > 0 ? `第 ${day} 天 · ${name}` : name
@@ -162,7 +163,7 @@ const effectTitles: Record<string, string> = {
   'player-revived': '玩家复活',
 }
 
-function displayValue(value: Json): string {
+function displayValue(value: RuleData): string {
   if (value === null) return ''
   if (typeof value !== 'object') return String(value)
   if (Array.isArray(value)) return value.map(displayValue).join('、')
