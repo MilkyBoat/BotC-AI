@@ -1,14 +1,14 @@
-import type { Cursor, StoredEvent, Viewer, VisibleEvent } from '../../contracts/src/index.ts'
+import type { Cursor } from '../../contracts/src/index.ts'
 
-export function projectEvents(
-  log: readonly StoredEvent[],
+export function projectEvents<Viewer, Data>(
+  log: readonly { audience: 'public' | readonly Viewer[]; data: Data }[],
   viewer: Viewer,
   after: Cursor = 0,
-): { events: VisibleEvent[]; cursor: Cursor } {
+): { events: { cursor: Cursor; data: Data }[]; cursor: Cursor } {
   let cursor = 0
-  const events: VisibleEvent[] = []
+  const events: { cursor: Cursor; data: Data }[] = []
   for (const item of log) {
-    if (item.audience !== 'public' && (viewer === 'moderator' || !item.audience.includes(viewer))) continue
+    if (item.audience !== 'public' && !item.audience.includes(viewer)) continue
     cursor++
     if (cursor > after) events.push({ cursor, data: structuredClone(item.data) })
   }

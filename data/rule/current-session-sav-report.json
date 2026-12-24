@@ -1,0 +1,55 @@
+{
+  "script": "#梦殒春宵.json",
+  "players": 10,
+  "seed": 2,
+  "libraryVersion": "57ed351c41246946",
+  "control": {
+    "storyteller": "current-session-model",
+    "players": "fixed-fixture"
+  },
+  "actualCommands": 49,
+  "rulings": 35,
+  "playerChoices": 6,
+  "days": 1,
+  "completedNights": 1,
+  "completedDays": 1,
+  "ended": true,
+  "winner": "evil",
+  "terminalReason": "涡流清醒健康且存活，首日无人被处决，依据正式黄昏胜负条件结束。",
+  "tools": {
+    "mark": 8,
+    "holdWin": 1,
+    "wake": 4,
+    "message": 7,
+    "ask": 6,
+    "win": 1
+  },
+  "keyAdjudications": [
+    "按规则配置镜像双子的对立双子，首夜向双方分别私下发送真实角色，保持普通善良胜利阻止。",
+    "筑梦师通过本人选择窗口选人，涡流有效时给出的两个角色均排除目标真实角色。",
+    "女裁缝自主选择使用及两名不同目标，涡流有效时按真实阵营结果反向给信息，并记录一次能力已使用。",
+    "数学家根据两名信息能力异常得到本应为2的数量，但涡流使其收到不同数量；未把所有裁定窗口当作异常。",
+    "博学者本人选择拜访，涡流有效时提供两条均错误且可核实的游戏命题。",
+    "艺术家本人提交是非问题，依真实答案与涡流约束提供相反答案并记录能力耗尽。",
+    "首日结束未处决任何人，涡流黄昏获胜。没有用任意杀人或无依据胜负赶工。"
+  ],
+  "verification": {
+    "actualCliJournalReplay": true,
+    "allCommandsAccepted": true,
+    "privateViewsChecked": 10,
+    "playerGrimoireLeak": false,
+    "playerAdjudicationAuditLeak": false,
+    "otherSeatIdentityLeak": false,
+    "otherSeatAnswerLeak": false,
+    "normalEndedWithoutPendingWindow": true
+  },
+  "scope": "当前会话模型逐步读取魔典和本地Wiki后提交裁定；玩家选择及白天不提名由固定测试替身提供。合法无效果裁定均说明实际触发条件，并非自动空裁定策略。",
+  "notVerified": [
+    "真人参与和真实模型玩家的交流、推理或体验。",
+    "全角色及所有随机种子的完整规则正确性。",
+    "本局未进入第二夜，未实际触发恶魔攻击、麻脸巫婆角色变更、贤者死亡、卖花女孩投票回溯。",
+    "本局未触发处决、死亡、复活、双子失能和角色变化；相应路径需要独立定向测试或后续对局。",
+    "艺术家问题由固定替身从预设问题候选提交，没有验证任意开放输入的传输能力。"
+  ],
+  "privateJournal": "秘密发牌、窗口与逐步裁定记录仅保存在本地.runs，不纳入此脱敏报告。"
+}

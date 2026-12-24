@@ -1,0 +1,184 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { test } from 'node:test'
+import { parseScriptJson } from '../../script-format/src/index.ts'
+import type { RuleViewer } from '../../contracts/src/rules.ts'
+import { createMechanismModule, mechanismScriptDigest } from '../src/mechanism-rules.ts'
+import { readRoleLibrary, rulesForScript } from '../src/role-library.ts'
+import type { Expression, Step } from '../src/mechanism-schema.ts'
+import { RuleMatch } from '../src/rule-match.ts'
+
+const library = readRoleLibrary(JSON.parse(await readFile(new URL('../../../data/rule/roles.json', import.meta.url), 'utf8')))
+const parsed = parseScriptJson(await readFile(new URL('../../../data/script/%23暗流涌动.json', import.meta.url), 'utf8'))
+assert(parsed.ok)
+const script = parsed.document
+const fn = (fn: typeof import('../src/mechanism-schema.ts').operations[number],
+  ...args: Expression[]): Expression => ({ fn, args })
+const get = (key: string): Expression => fn('get', key)
+const set = (key: string, value: Expression): Step => ({ op: 'set', key, value })
+const call = (flow: string): Step => ({ op: 'call', flow })
+const damage = (target: number, cause = 'demon', source = 1): Step[] => [
+  set('victim', target), set('deathCause', cause), set('deathActor', source), call('eliminate'),
+]
+
+function scenario(deal: string[], steps: Step[]) {
+  const rules = structuredClone(rulesForScript(library, script))
+  rules.game.flows.find(flow => flow.id === 'start')!.steps = steps
+  const module = createMechanismModule(rules, deal)
+  const result = RuleMatch.start({ script, seats: deal.map((_, index) => index + 1), binding: module.binding, module }, 0)
+  assert(result.ok, JSON.stringify(result.coverage))
+  let now = 0
+  const choose = (owner: RuleViewer, id: string) => {
+    const view = result.match.view(owner, now)
+    const window = view.windows.find(window => window.candidates.some(candidate => candidate.id === id))
+    assert(window, `操作者 ${owner} 缺少选项 ${id}`)
+    assert(result.match.dispatch(owner, { requestId: `interaction-${++now}`, epoch: view.epoch,
+      action: { type: 'rule.choose', windowId: window.id, candidateId: id } }, now).ok)
+  }
+  const effects = (owner: RuleViewer = 'moderator') => result.match.view(owner, now).events.flatMap(event =>
+    event.data.type === 'rule.effect' ? [event.data] : [])
+  return { match: result.match, choose, effects }
+}
+
+const emit = (kind: string, data: Expression): Step => ({ op: 'emit', audience: ['moderator'], kind, data })
+const idle = ['1_19', '1_22', '1_21']
+
+test('official library preserves all three source scripts and declares every role mechanism', async () => {
+  assert.equal(library.roles.length, 87)
+  for (const file of ['#暗流涌动.json', '#黯月初升.json', '#梦殒春宵.json']) {
+    const parsed = parseScriptJson(await readFile(new URL(`../../../data/script/${encodeURIComponent(file)}`, import.meta.url), 'utf8'))
+    assert(parsed.ok)
+    const rules = rulesForScript(library, parsed.document)
+    assert.equal(rules.roles.length, parsed.document.roles.length)
+    for (const role of rules.roles) {
+      assert(role.sources.some(source => source.startsWith('text:')), `角色 ${role.id} 缺少 Wiki 来源`)
+      assert(role.gaps.length || Object.values(role.steps).some(steps => steps.length) ||
+        ['男爵'].includes(String(library.roles.find(item => item.mechanism.id === role.id)!.definition.name)), `角色 ${role.id} 未实现且无缺项`)
+    }
+  }
+})
+
+test('official soldier survives demon damage but poison removes the immunity', () => {
+  const game = scenario(['1_1', '1_11', ...idle], [
+    ...damage(2), emit('healthy-alive', get('alive')), set('poisoned', [2]),
+    ...damage(2), emit('poisoned-alive', get('alive')),
+  ])
+  assert.deepEqual(game.effects().find(event => event.kind === 'healthy-alive')?.data, [1, 2, 3, 4, 5])
+  assert.deepEqual(game.effects().find(event => event.kind === 'poisoned-alive')?.data, [1, 3, 4, 5])
+})
+
+test('official monk protects another seat, excludes self and prevents the demon kill', () => {
+  const game = scenario(['1_1', '1_15', ...idle], [set('phase', 'night'),
+    { op: 'hook', hook: 'night', players: [2], track: null }, ...damage(3), emit('protected-alive', get('alive'))])
+  const window = game.match.view(2, 0).windows[0]!
+  assert(!window.candidates.some(candidate => candidate.id === '2'))
+  game.choose(2, '3')
+  assert.deepEqual(game.effects().find(event => event.kind === 'protected-alive')?.data, [1, 2, 3, 4, 5])
+})
+
+test('official saint loses only on execution death, including poisoned exception', () => {
+  const healthy = scenario(['1_1', '1_6', ...idle], [...damage(2, 'execution')])
+  assert.deepEqual(healthy.effects().find(event => event.kind === 'game-over')?.data, { winner: 'evil' })
+  const poisoned = scenario(['1_1', '1_6', ...idle], [set('poisoned', [2]), ...damage(2, 'execution'), emit('continued', true)])
+  assert(!poisoned.effects().some(event => event.kind === 'game-over'))
+  assert(poisoned.effects().some(event => event.kind === 'continued'))
+  const night = scenario(['1_1', '1_6', ...idle], [...damage(2), emit('continued', true)])
+  assert(!night.effects().some(event => event.kind === 'game-over'))
+})
+
+test('official slayer consumes its shot and kills only a demon', () => {
+  const game = scenario(['1_1', '1_12', ...idle], [set('phase', 'day'),
+    { op: 'hook', hook: 'day', players: [2], track: null },
+    { op: 'hook', hook: 'day', players: [2], track: null }, emit('still-alive', get('alive'))])
+  const window = game.match.view(2, 0).windows[0]!
+  assert(window.candidates.some(candidate => candidate.id === '3'))
+  game.choose(2, '3')
+  assert.deepEqual(game.effects().find(event => event.kind === 'still-alive')?.data, [1, 2, 3, 4, 5])
+  const demon = scenario(['1_1', '1_12', ...idle], [set('phase', 'day'),
+    { op: 'hook', hook: 'day', players: [2], track: null }])
+  demon.choose(2, '1')
+  assert.deepEqual(demon.effects().find(event => event.kind === 'game-over')?.data, { winner: 'good' })
+})
+
+test('official opening information stays bounded at fifteen players and private', () => {
+  const deal = ['1_22', '1_21', '1_20', '1_19', '1_18', '1_16', '1_15', '1_13', '1_12', '1_11',
+    '1_7', '1_6', '1_3', '1_2', '1_1']
+  const game = scenario(deal, [{ op: 'hook', hook: 'firstNight', players: [1, 2, 3], track: null },
+    emit('opening-complete', true)])
+  for (const target of ['4', '11', '13']) {
+    game.choose('moderator', target)
+    game.choose('moderator', '5')
+  }
+  assert(game.effects().some(event => event.kind === 'opening-complete'))
+  assert.equal(game.effects(1).filter(event => event.kind === 'opening-information').length, 1)
+  assert.equal(game.effects(2).filter(event => event.kind === 'opening-information').length, 1)
+  assert.equal(game.effects(4).filter(event => event.kind === 'opening-information').length, 0)
+})
+
+test('official slayer can defer and then shoot in the same day', () => {
+  const game = scenario(['1_1', '1_12', ...idle], [set('phase', 'day'), call('day')])
+  game.choose('moderator', '玩家发动技能')
+  game.choose('moderator', '2')
+  game.choose(2, '暂不使用')
+  game.choose('moderator', '玩家发动技能')
+  game.choose('moderator', '2')
+  game.choose(2, '1')
+  assert.deepEqual(game.effects().find(event => event.kind === 'game-over')?.data, { winner: 'good' })
+})
+
+test('official virgin executes the nominator and cancels the ballot', () => {
+  const game = scenario(['1_1', '1_13', ...idle], [set('phase', 'day'), call('day')])
+  game.choose('moderator', '2')
+  game.choose('moderator', '3')
+  assert(!game.effects().some(event => event.kind === 'ballot-opened'))
+  assert(game.effects().some(event => event.kind === 'player-died' &&
+    (event.data as { player: number }).player === 3))
+})
+
+test('official fang gu converts without killing the outsider or triggering their death ability', () => {
+  const parsed = parseScriptJson(JSON.stringify(library.roles.filter(role => role.mechanism.id.startsWith('3_')).map(role => role.definition)))
+  assert(parsed.ok)
+  const rules = structuredClone(rulesForScript(library, parsed.document))
+  const fangGu = rules.roles.find(role => role.id === '3_51')!
+  assert.equal(fangGu.gaps.length, 0)
+  const target = rules.roles.find(role => role.id === '3_58')!
+  const fillers = rules.roles.filter(role => ['3_68', '3_66', '3_71'].includes(role.id))
+  const selected = [fangGu, target, ...fillers]
+  const isolated = parseScriptJson(JSON.stringify(selected.map(role => library.roles.find(saved => saved.mechanism.id === role.id)!.definition)))
+  assert(isolated.ok)
+  const testRules = { ...rules, scriptDigest: mechanismScriptDigest(isolated.document), roles: selected.map(role =>
+    role.id === '3_58' ? { ...role, gaps: [], steps: { ...role.steps, death: [emit('target-died', true)] } } : role) }
+  testRules.game.flows.find(flow => flow.id === 'start')!.steps = [set('phase', 'night'), set('dayNumber', 2),
+    { op: 'hook', hook: 'night', players: [1], track: null }, emit('after-jump', fn('record',
+      [['alive', get('alive')], ['role', fn('role', 2)], ['alignment', fn('alignment', 2)]]))]
+  const module = createMechanismModule(testRules, selected.map(role => role.id))
+  const result = RuleMatch.start({ script: isolated.document, seats: [1, 2, 3, 4, 5], module, binding: module.binding }, 0)
+  assert(result.ok)
+  const window = result.match.view(1, 0).windows[0]!
+  assert(result.match.dispatch(1, { requestId: 'fang-gu-jump', epoch: 0,
+    action: { type: 'rule.choose', windowId: window.id, candidateId: '2' } }, 1).ok)
+  const events = result.match.view('moderator', 1).events.flatMap(event => event.data.type === 'rule.effect' ? [event.data] : [])
+  assert.deepEqual(events.find(event => event.kind === 'after-jump')?.data,
+    { alive: [2, 3, 4, 5], role: '3_51', alignment: 'evil' })
+  assert(!events.some(event => event.kind === 'target-died' || event.kind === 'game-over'))
+})
+
+test('official poisoned mayor does not win when the poisoner clears poison earlier at day end', () => {
+  for (const reverse of [false, true]) {
+    const deal = reverse ? ['1_10', '1_5', '1_1', '1_19', '1_22'] : ['1_5', '1_10', '1_1', '1_19', '1_22']
+    const poisoner = reverse ? 2 : 1, mayor = reverse ? 1 : 2
+    const game = scenario(deal, [set('alive', [1, 2, 3]), set('poisoned', [mayor]),
+      set(`1_5:${poisoner}:target`, mayor), set('phase', 'day'), call('day'), emit('continued', true)])
+    game.choose('moderator', '结束白天')
+    assert(!game.effects().some(event => event.kind === 'game-over'))
+    assert(game.effects().some(event => event.kind === 'continued'))
+  }
+})
+
+test('official scarlet woman inherits with five living players but not four', () => {
+  const five = scenario(['1_1', '1_3', ...idle], [...damage(1, 'execution'), emit('heir-role', fn('role', 2))])
+  assert.equal(five.effects().find(event => event.kind === 'heir-role')?.data, '1_1')
+  assert(!five.effects().some(event => event.kind === 'game-over'))
+  const four = scenario(['1_1', '1_3', ...idle.slice(0, 2)], [...damage(1, 'execution')])
+  assert.deepEqual(four.effects().find(event => event.kind === 'game-over')?.data, { winner: 'good' })
+})

@@ -1,0 +1,175 @@
+import type { Cursor, RequestId } from './index.ts'
+
+export type RuleViewer = number | 'moderator'
+export type RuleActor = RuleViewer | 'system'
+export type RuleAudience = 'public' | readonly RuleViewer[]
+
+export interface RuleCandidate {
+  id: string
+  label: string
+}
+
+export type EffectExpiry = { phase: 'night' | 'dawn' | 'dayEnd'; day: number } | null
+export type EffectPolicy = 'persistent' | 'source-alive' | 'source-active' | 'source-role'
+export type GrimoireTool =
+  | { op: 'mark'; id: string; target: number; label: string; value: Json; expires: EffectExpiry }
+  | { op: 'effect'; id: string; target: number; status: 'poisoned' | 'drunken' | 'disabled' | 'protected' | 'suppressed' | 'abilityAfterDeath' | 'apparentDead'; expires: EffectExpiry; policy: EffectPolicy }
+  | { op: 'remove'; id: string }
+  | { op: 'ability'; target: number; roleId: string | null }
+  | { op: 'role'; target: number; roleId: string }
+  | { op: 'alignment'; target: number; alignment: 'good' | 'evil' }
+  | { op: 'perceived'; target: number; roleId: string | null; alignment: 'good' | 'evil' | null }
+  | { op: 'wake'; target: number; awake: boolean }
+  | { op: 'kill'; target: number; cause: 'demon' | 'execution' | 'ability' | 'unpreventable' }
+  | { op: 'revive'; target: number; resetAbility: boolean }
+  | { op: 'death'; prevent: boolean; target: number }
+  | { op: 'vote'; target: number; counts: boolean }
+  | { op: 'nomination'; cancel: boolean }
+  | { op: 'schedule'; target: number; hook: 'firstNight' | 'night' | 'day' }
+  | { op: 'holdWin'; hold: boolean }
+  | { op: 'win'; winner: 'good' | 'evil' }
+  | { op: 'ask'; target: number; candidates: readonly string[]; question: string }
+  | { op: 'message'; audience: RuleAudience; text: string }
+
+export interface RuleRuling {
+  mode: 'normal' | 'exception'
+  reason: string
+  sources: readonly string[]
+  tools: readonly GrimoireTool[]
+}
+
+export interface RuleWindow {
+  id: string
+  actor: RuleViewer
+  expiresAt: number
+  candidates: readonly RuleCandidate[]
+  adjudication?: { seat: number; roleId: string; hook: string; rules: string; reminders: readonly string[] }
+}
+
+export type RuleAction =
+  | { type: 'rule.choose'; windowId: string; candidateId: string }
+  | { type: 'rule.adjudicate'; windowId: string; ruling: RuleRuling }
+  | { type: 'rule.intervene'; windowId: string; sourceSeat: number; reason: string }
+  | { type: 'tick' }
+
+export interface RuleCommand {
+  requestId: RequestId
+  epoch: number
+  action: RuleAction
+}
+
+export type Json = null | boolean | number | string | readonly Json[] | { readonly [name: string]: Json }
+
+export interface RuleEffectEvent {
+  type: 'rule.effect'
+  kind: string
+  data: Json
+}
+
+export type RuleEvent = RuleEffectEvent | {
+  type: 'rule.choice'
+  window: RuleWindow
+  candidateId: string | null
+  at: number
+}
+
+export interface RuleView {
+  viewer: RuleViewer
+  epoch: number
+  windows: RuleWindow[]
+  cursor: Cursor
+  events: { cursor: Cursor; data: RuleEvent }[]
+  grimoire?: Json
+}
+
+const requestIdPattern = /^[A-Za-z0-9_-]{1,64}$/
+
+export function isRuleId(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && value.length <= 128 && value === value.trim()
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function hasOnly(value: Record<string, unknown>, ...keys: string[]): boolean {
+  return Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key))
+}
+
+export function parseRuleCommand(value: unknown): RuleCommand | null {
+  if (!isRecord(value) || !hasOnly(value, 'requestId', 'epoch', 'action') ||
+      typeof value.requestId !== 'string' || !requestIdPattern.test(value.requestId) ||
+      typeof value.epoch !== 'number' || !Number.isSafeInteger(value.epoch) || value.epoch < 0 ||
+      !isRecord(value.action)) return null
+
+  const { requestId, epoch, action } = value
+  if (action.type === 'tick' && hasOnly(action, 'type')) {
+    return { requestId, epoch, action: { type: 'tick' } }
+  }
+  if (action.type === 'rule.choose' && hasOnly(action, 'type', 'windowId', 'candidateId') &&
+      isRuleId(action.windowId) && isRuleId(action.candidateId)) {
+    return { requestId, epoch, action: { type: 'rule.choose', windowId: action.windowId, candidateId: action.candidateId } }
+  }
+  if (action.type === 'rule.intervene' && hasOnly(action, 'type', 'windowId', 'sourceSeat', 'reason') &&
+      isRuleId(action.windowId) && seat(action.sourceSeat) && text(action.reason)) {
+    return { requestId, epoch, action: { type: 'rule.intervene', windowId: action.windowId,
+      sourceSeat: action.sourceSeat, reason: action.reason } }
+  }
+  if (action.type === 'rule.adjudicate' && hasOnly(action, 'type', 'windowId', 'ruling') &&
+      isRuleId(action.windowId) && validRuling(action.ruling)) {
+    return { requestId, epoch, action: { type: 'rule.adjudicate', windowId: action.windowId, ruling: action.ruling } }
+  }
+  return null
+}
+
+const seat = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+const text = (value: unknown): value is string => typeof value === 'string' && !!value.trim() && value.length <= 100_000
+const oneOf = (value: unknown, options: readonly string[]) => typeof value === 'string' && options.includes(value)
+function json(value: unknown): value is Json {
+  return value === null || typeof value === 'boolean' || typeof value === 'string' ||
+    typeof value === 'number' && Number.isFinite(value) ||
+    Array.isArray(value) && value.every(json) || isRecord(value) && Object.values(value).every(json)
+}
+function expiry(value: unknown): boolean {
+  return value === null || isRecord(value) && hasOnly(value, 'phase', 'day') &&
+    oneOf(value.phase, ['night', 'dawn', 'dayEnd']) && seat(value.day)
+}
+function tool(value: unknown): value is GrimoireTool {
+  if (!isRecord(value)) return false
+  switch (value.op) {
+    case 'mark': return hasOnly(value, 'op', 'id', 'target', 'label', 'value', 'expires') &&
+      isRuleId(value.id) && seat(value.target) && text(value.label) && json(value.value) && expiry(value.expires)
+    case 'effect': return hasOnly(value, 'op', 'id', 'target', 'status', 'expires', 'policy') &&
+      isRuleId(value.id) && seat(value.target) && oneOf(value.status,
+        ['poisoned', 'drunken', 'disabled', 'protected', 'suppressed', 'abilityAfterDeath', 'apparentDead']) &&
+      expiry(value.expires) && oneOf(value.policy, ['persistent', 'source-alive', 'source-active', 'source-role'])
+    case 'remove': return hasOnly(value, 'op', 'id') && isRuleId(value.id)
+    case 'ability': return hasOnly(value, 'op', 'target', 'roleId') && seat(value.target) && (value.roleId === null || isRuleId(value.roleId))
+    case 'role': return hasOnly(value, 'op', 'target', 'roleId') && seat(value.target) && isRuleId(value.roleId)
+    case 'alignment': return hasOnly(value, 'op', 'target', 'alignment') && seat(value.target) && oneOf(value.alignment, ['good', 'evil'])
+    case 'perceived': return hasOnly(value, 'op', 'target', 'roleId', 'alignment') && seat(value.target) &&
+      (value.roleId === null || isRuleId(value.roleId)) && (value.alignment === null || oneOf(value.alignment, ['good', 'evil']))
+    case 'wake': return hasOnly(value, 'op', 'target', 'awake') && seat(value.target) && typeof value.awake === 'boolean'
+    case 'kill': return hasOnly(value, 'op', 'target', 'cause') && seat(value.target) && oneOf(value.cause, ['demon', 'execution', 'ability', 'unpreventable'])
+    case 'revive': return hasOnly(value, 'op', 'target', 'resetAbility') && seat(value.target) && typeof value.resetAbility === 'boolean'
+    case 'death': return hasOnly(value, 'op', 'prevent', 'target') && typeof value.prevent === 'boolean' && seat(value.target)
+    case 'vote': return hasOnly(value, 'op', 'target', 'counts') && seat(value.target) && typeof value.counts === 'boolean'
+    case 'nomination': return hasOnly(value, 'op', 'cancel') && typeof value.cancel === 'boolean'
+    case 'schedule': return hasOnly(value, 'op', 'target', 'hook') && seat(value.target) && oneOf(value.hook, ['firstNight', 'night', 'day'])
+    case 'holdWin': return hasOnly(value, 'op', 'hold') && typeof value.hold === 'boolean'
+    case 'win': return hasOnly(value, 'op', 'winner') && oneOf(value.winner, ['good', 'evil'])
+    case 'ask': return hasOnly(value, 'op', 'target', 'candidates', 'question') && seat(value.target) && text(value.question) &&
+      Array.isArray(value.candidates) && value.candidates.length > 0 && value.candidates.length <= 128 &&
+      value.candidates.every(isRuleId) && new Set(value.candidates).size === value.candidates.length
+    case 'message': return hasOnly(value, 'op', 'audience', 'text') && text(value.text) &&
+      (value.audience === 'public' || Array.isArray(value.audience) && value.audience.length > 0 &&
+        value.audience.every(item => item === 'moderator' || seat(item)))
+    default: return false
+  }
+}
+function validRuling(value: unknown): value is RuleRuling {
+  return isRecord(value) && hasOnly(value, 'mode', 'reason', 'sources', 'tools') &&
+    oneOf(value.mode, ['normal', 'exception']) && text(value.reason) && Array.isArray(value.sources) &&
+    value.sources.length > 0 && value.sources.every(isRuleId) && Array.isArray(value.tools) &&
+    value.tools.length <= 64 && value.tools.every(tool)
+}
