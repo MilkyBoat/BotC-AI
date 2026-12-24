@@ -44,6 +44,16 @@ if (args[0] === 'login') {
   const input = readFileSync(0, 'utf8')
   const request = JSON.parse(input.slice(input.indexOf('\n\n') + 2))
   const schema = JSON.parse(readFileSync(args[args.indexOf('--output-schema') + 1], 'utf8'))
+  const output = args[args.indexOf('--output-last-message') + 1]
+  if (request.gaps) {
+    assert.match(input, /你是本桌的说书人/)
+    assert.deepEqual(schema.properties.reviews.required, request.gaps.map(gap => gap.id))
+    const reviews = Object.fromEntries(request.gaps.map(gap => [gap.id, gap.roleId === 'zeta'
+      ? { ruling: '沿用上一次选择', reason: '维持当前状态', sources: ['text:2:zeta.md'] }
+      : { ruling: null, reason: '允许跳过本轮吗？', sources: [] }]))
+    writeFileSync(output, JSON.stringify({ reviews }))
+    process.exit()
+  }
   const roleIds = schema.properties.roles.required
   assert.deepEqual(roleIds, ['custom', 'zeta', 'alpha', 'missing'])
   const candidateSchema = schema.properties.roles.properties.custom.properties.candidate.anyOf[0]
@@ -56,8 +66,7 @@ if (args[0] === 'login') {
   }
   roles.missing.gaps = ['材料未说明触发条件']
   appendFileSync(process.env.BOTC_RULE_TEST_TRACE, JSON.stringify(request) + '\n')
-  writeFileSync(args[args.indexOf('--output-last-message') + 1],
-    JSON.stringify({ roles, privateOpeningChoice: null }))
+  writeFileSync(output, JSON.stringify({ roles, privateOpeningChoice: null }))
 }
 `, { mode: 0o755 })
   const env = { ...process.env, PATH: `${directory}${delimiter}${process.env.PATH ?? ''}`, BOTC_RULE_TEST_TRACE: trace }
@@ -86,6 +95,19 @@ if (args[0] === 'login') {
     [{ roleId: 'custom', sources: ['text:3:角色甲.md'] }])
   assert(draft.gaps.some((gap: { roleId: string; message: string }) =>
     gap.roleId === 'missing' && gap.message === '材料未说明触发条件'))
+
+  const review = spawnSync(process.execPath,
+    [cli, script, '--text', notes, '--review-gaps', 'folder.json', '--out', 'review.json'],
+    { cwd: directory, encoding: 'utf8', env })
+  assert.ifError(review.error)
+  assert.equal(review.status, 0, review.stderr)
+  const report = JSON.parse(readFileSync(join(directory, 'review.json'), 'utf8'))
+  assert.deepEqual(report.draftBinding, draft.binding)
+  assert.deepEqual(report.rulings.map(({ roleId, ruling }: { roleId: string; ruling: string }) => ({ roleId, ruling })),
+    [{ roleId: 'zeta', ruling: '沿用上一次选择' }])
+  assert(report.unresolved.some((gap: { roleId: string; question: string }) =>
+    gap.roleId === 'missing' && gap.question === '允许跳过本轮吗？'))
+  assert.deepEqual(JSON.parse(readFileSync(join(directory, 'folder.json'), 'utf8')), draft)
 
   const invalid = spawnSync(process.execPath, [cli, script, '--text', notes, '--out', 'invalid.json'], {
     cwd: directory, encoding: 'utf8', env: { ...env, BOTC_RULE_TEST_INVALID_SOURCE: '角色甲.md' },

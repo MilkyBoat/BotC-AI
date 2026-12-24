@@ -22,6 +22,15 @@ pnpm script:check ./script.json --seats 1,2 --draft ./.runs/rules.json \
 
 规则文件保留候选字段、输入来源和角色缺项。`reviewedSeats` 初始为 `null`，因此原始产物只能用于预检。当前适配器执行单角色、指定席位、带期限的开场私有选择。复核时可在本地副本填入拟验证的席位数组，例如 `[1, 2]`，运行预检与对局回放后确认是否保留为已复核产物。预检要求原剧本、候选内容、绑定版本及已复核席位均相符。结果可以包含其他角色的候选字段，但对应规则及交互仍记作未覆盖。适配器通过 `ruleModuleFromDraft` 返回现有 `RuleModule`，可交给 `RuleMatch.start` 重验后运行。[本地规则适配器](../../../packages/engine/src/rule-draft.ts)
 
+## 说书人裁定
+
+对已有草稿的缺项运行以下命令。模型以本桌说书人的视角给出建议裁定，每条附带理由和资料出处。需要补充信息的缺项会给出具体问题。结果另存在 JSON 的 `rulings` 和 `unresolved` 字段，供人工复核。
+
+```bash
+pnpm script:compile ./script.json --text ./data/wiki \
+  --review-gaps ./.runs/rules.json --out ./.runs/rulings.json
+```
+
 ## 验收
 
 - 2026-12-24 用用户提供的《黯月初升》和本地 Wiki 完成一次真实订阅调用。输出通过规则文件加载校验，30 个角色都有候选，模型为其中 13 个角色报告 14 条缺项。

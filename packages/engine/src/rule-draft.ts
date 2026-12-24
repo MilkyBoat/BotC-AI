@@ -156,8 +156,7 @@ export function makeRuleDraftFromRoleExtraction(value: unknown, script: ScriptDo
   return makeRuleDraft({ candidates, gaps, privateOpeningChoice: data.privateOpeningChoice }, script, inputs)
 }
 
-/** Trusted tooling adapts one fixed action. Candidates are data and never executed as code. */
-export function ruleModuleFromDraft(value: unknown): RuleModule<null> {
+export function readRuleDraft(value: unknown, script?: ScriptDocument): RuleDraft {
   const data = structuredClone(value) as RuleDraft | null
   if (!data || data.schemaVersion !== 1 || !isRuleId(data.binding?.moduleId) || !isRuleId(data.binding?.version) ||
       typeof data.scriptDigest !== 'string' || !/^[a-f0-9]{64}$/.test(data.scriptDigest) ||
@@ -166,7 +165,14 @@ export function ruleModuleFromDraft(value: unknown): RuleModule<null> {
   }
   const rule = extraction(data)
   if (data.binding.version !== draftVersion(data.scriptDigest, rule)) throw new Error('规则草稿内容与绑定版本不匹配')
-  const { gaps, privateOpeningChoice: choice } = rule
+  if (script && digest(script) !== data.scriptDigest) throw new Error('规则草稿与原剧本内容不匹配')
+  return { ...data, ...rule }
+}
+
+/** Trusted tooling adapts one fixed action. Candidates are data and never executed as code. */
+export function ruleModuleFromDraft(value: unknown): RuleModule<null> {
+  const data = readRuleDraft(value)
+  const { gaps, privateOpeningChoice: choice } = data
   const roleIds = choice ? [choice.roleId] : []
   const binding = { ...data.binding }
   return {
