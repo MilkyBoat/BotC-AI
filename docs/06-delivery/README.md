@@ -5,7 +5,7 @@
 | 任务 | 状态 | 路径 | 依赖 |
 | --- | --- | --- | --- |
 | FOUNDATION | 已完成 | 契约、引擎、投影、模拟和研发规约 | — |
-| [RULE-001 规则接入](tasks/RULE-001.md) | 可领取 | `packages/script-format`、`packages/engine` | FOUNDATION。导入已完成，执行接口待实现。 |
+| [RULE-001 规则接入](tasks/RULE-001.md) | 接口与预检已验证，真实模块待接入 | `packages/script-format`、`packages/engine` | FOUNDATION。真实剧本自动主持需要兼容的规则模块及整局验收。 |
 | [NET-001 联机房间](tasks/NET-001.md) | 可领取 | `apps/server`、`packages/room` | FOUNDATION |
 | [WEB-001 玩家工作区](tasks/WEB-001.md) | 可领取 | `apps/web`、`packages/ui` | FOUNDATION。可先用替身。 |
 | [RUN-001 运行层](tasks/RUN-001.md) | 可领取 | `apps/agent-worker`、`packages/agent-runtime` | FOUNDATION。直接用引擎测试。 |

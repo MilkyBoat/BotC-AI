@@ -18,6 +18,20 @@
 
 第一批覆盖以用户提供的含官方角色的标准 JSON 作为验收入口。官方技能的执行与裁定由外部规则实现提供，平台负责接入、覆盖检查与调度。后续接入非官方角色，可用结构化规则定义或外部模块扩展。
 
+## 本地覆盖预检
+
+指定本次实测的服务器席位清单即可检查覆盖。操作者还可以显式提供受信任的本地模块文件、预期模块 ID 和固定版本。模块文件应能由当前 Node 运行环境直接加载，默认导出符合 `RuleModule`。文件路径只接受服务器操作者的命令行配置。剧本 JSON 的内容仅作为评估输入。服务端需要从本地文件接入模块时可以使用同一加载器。[本地模块加载器](../../packages/engine/src/load-rule-module.ts) · [RuleModule](../../packages/engine/src/rule-module.ts)
+
+```bash
+pnpm script:check "/path/to/剧本.json" --seats 1,2,3,4,5,6,7,8
+pnpm script:check "/path/to/剧本.json" --seats 1,2,3,4,5,6,7,8 \
+  --module "/path/to/rules.mjs" --module-id example.rules --version 1.0.0
+```
+
+预检输出导入与往返结果、所选 ID 和版本、角色与交互缺项，以及该配置能否通过自动开局的覆盖门槛。模块无法加载、导出格式错误或整局评估结果无效时，报告相应原因并阻止自动开局。只传剧本路径时仍输出 `automation: not-checked`。覆盖检查通过返回 0，文件无法导入或覆盖检查未通过返回 1，参数错误返回 2。程序读取 JSON 时使用 `pnpm --silent script:check`，以免包管理器附加退出状态。启动与完整对局行为仍需实际模块的运行回归。
+
+已用八席配置检查《黯月初升》附件。历史 `develop@ec77f59` 的 `botc-ai.bad-moon-rising@0.1.0` 通过旧版 DomainProtocol 运行，25 个旧角色 ID 与附件的 30 个 ID 均无直接匹配。旧实现也未提供当前 `RuleModule` 入口或这份输入的整局覆盖证明。历史分支声明 GPL-3.0，当前分支的根许可为 CC BY-NC 4.0。当前自动开局仍需要提供兼容的模块、对应配置及其可用授权。[历史模块入口](https://github.com/MilkyBoat/BotC-AI/blob/ec77f5950cf59f6aec1ed1da31bf32e9663ed62c/src/domain/rulesets/bad-moon-rising/index.js) · [历史验收](https://github.com/MilkyBoat/BotC-AI/blob/ec77f5950cf59f6aec1ed1da31bf32e9663ed62c/doc/modify/2026-07-17-bad-moon-rising-rules-package.md) · [历史许可证](https://github.com/MilkyBoat/BotC-AI/blob/ec77f5950cf59f6aec1ed1da31bf32e9663ed62c/LICENSE) · [当前许可证](../../LICENSE)
+
 ## 规则模块如何接入
 
 服务端将 `parseScriptJson` 成功得到的文档、实际席位列表、配置中的 `{ moduleId, version }` 和可信注册表解析出的模块传给 [assessRuleCoverage](../../packages/engine/src/rule-module.ts)。模块 ID 和版本必须精确匹配。逐角色检查模块的 `roleIds`，同时以同一份剧本和席位调用 `assess`。角色清单只表明该版本知道哪些 ID。跨角色交互、完整角色定义与对应语义、开局限制及实际席位组合都需要模块明确确认。缺少任一项都返回 `automatic: false` 及具体问题。存在可用模块时，即使有未绑定角色，模块仍可指出已发现的交互缺项。

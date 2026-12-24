@@ -19,7 +19,8 @@ export interface ModuleCoverageIssue {
 }
 
 export interface RuleCoverageIssue {
-  code: ModuleCoverageIssue['code'] | 'MODULE_REQUIRED' | 'MODULE_UNAVAILABLE' | 'MODULE_ASSESSMENT_FAILED' | 'ROLE_UNBOUND'
+  code: ModuleCoverageIssue['code'] | 'MODULE_REQUIRED' | 'MODULE_UNAVAILABLE' | 'MODULE_ASSESSMENT_FAILED'
+    | 'MODULE_IMPORT_FAILED' | 'MODULE_CONTRACT_INVALID' | 'ROLE_UNBOUND'
   roleIds: readonly string[]
   message: string
 }
@@ -59,6 +60,25 @@ function validRuleSeat(value: number): boolean {
   return Number.isSafeInteger(value) && value > 0
 }
 
+function parseModuleAssessment(value: unknown): ReturnType<RuleModule<unknown>['assess']> | null {
+  if (typeof value !== 'object' || value === null || !('outcome' in value)) return null
+  if (value.outcome === 'covered' && !('issues' in value)) return { outcome: 'covered' }
+  if (value.outcome !== 'incomplete' || !('issues' in value) || !Array.isArray(value.issues)) return null
+
+  const issues: ModuleCoverageIssue[] = []
+  for (const entry of value.issues as unknown[]) {
+    if (typeof entry !== 'object' || entry === null) return null
+    const { code, roleIds, message } = entry as Partial<ModuleCoverageIssue>
+    if (code !== 'ROLE_UNVERIFIED' && code !== 'INTERACTION_UNVERIFIED' &&
+        code !== 'SEATS_UNSUPPORTED' && code !== 'SCRIPT_UNSUPPORTED') return null
+    if (!Array.isArray(roleIds) || typeof message !== 'string' || !message.trim()) return null
+    const ids = [...roleIds]
+    if (!ids.every(isRuleId)) return null
+    issues.push({ code, roleIds: ids, message })
+  }
+  return { outcome: 'incomplete', issues }
+}
+
 export function assessRuleCoverage<State>(config: RuleMatchConfig<State>): RuleCoverageReport {
   const { script, seats, binding, module } = config
   const issues: RuleCoverageIssue[] = []
@@ -86,11 +106,14 @@ export function assessRuleCoverage<State>(config: RuleMatchConfig<State>): RuleC
 
   if (matchingModule && validSeats) {
     try {
-      const assessment = matchingModule.assess(structuredClone({ script, seats }))
-      if (assessment.outcome === 'covered' && issues.length === 0) {
+      const assessment = parseModuleAssessment(matchingModule.assess(structuredClone({ script, seats })))
+      if (!assessment) {
+        issues.push({ code: 'MODULE_ASSESSMENT_FAILED', roleIds: [], message: '规则模块返回的整局覆盖结果格式无效' })
+      } else if (assessment.outcome === 'covered' && issues.length === 0) {
         return { binding: { ...matchingModule.binding }, automatic: true, issues }
+      } else if (assessment.outcome === 'incomplete') {
+        issues.push(...assessment.issues)
       }
-      if (assessment.outcome === 'incomplete') issues.push(...structuredClone(assessment.issues))
     } catch {
       issues.push({ code: 'MODULE_ASSESSMENT_FAILED', roleIds: [], message: '无法完成规则模块的整局覆盖校验' })
     }
