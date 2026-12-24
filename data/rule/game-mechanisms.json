@@ -1,0 +1,471 @@
+{
+  "version": "social-deduction-table/1",
+  "contract": "这份桌面配置用共享状态驱动昼夜和投票。setup 在发身份后、首夜前；firstNight、night 只调度存活角色，由剧本夜序排序；day 是白天由主持为玩家开放的主动能力，每个玩家每天一次；death 在死亡状态提交时触发；dawn 在宣布白天之前对所有角色调度；dayEnd 在处决之后调度。alive 是存活编号列表，dayNumber 从 1 开始，phase 是 night 或 day。protected 是当夜免疫负面效果的玩家列表；poison 是本轮中毒玩家编号或 null，在 dayEnd 后清空；woke 是当夜已经开始处理技能的玩家编号列表；voteHistory 保留本轮白天每次投票的 [投赞成玩家列表, 投赞成的恶魔列表]，供后续夜间查阅。executed 是当日有无处决。给 victim 赋值后调用 eliminate 可使其死亡并触发其 death；夜间死亡在黎明公开。标准桌规为存活玩家过半赞成且最高票唯一才处决。特定胜负规则在角色技能中调用 win-good 或 win-evil。角色自有跨阶段变量可在 setup 初始化，普通临时变量用角色名作为前缀。",
+  "flows": [
+    {
+      "id": "start",
+      "steps": [
+        {"op": "set", "key": "alive", "value": {"fn": "players", "args": []}},
+        {"op": "set", "key": "dayNumber", "value": 0},
+        {"op": "set", "key": "poison", "value": null},
+        {"op": "set", "key": "voteHistory", "value": []},
+        {"op": "hook", "hook": "setup", "players": {"fn": "players", "args": []}, "track": null},
+        {
+          "op": "loop",
+          "test": true,
+          "steps": [{"op": "call", "flow": "night"}, {"op": "call", "flow": "day"}]
+        }
+      ]
+    },
+    {
+      "id": "night",
+      "steps": [
+        {
+          "op": "set",
+          "key": "dayNumber",
+          "value": {"fn": "add", "args": [{"fn": "get", "args": ["dayNumber"]}, 1]}
+        },
+        {"op": "set", "key": "phase", "value": "night"},
+        {"op": "set", "key": "protected", "value": []},
+        {"op": "set", "key": "woke", "value": []},
+        {"op": "set", "key": "nightDeaths", "value": []},
+        {
+          "op": "emit",
+          "audience": "public",
+          "kind": "phase",
+          "data": {"fn": "record", "args": [[["phase", "night"], ["day", {"fn": "get", "args": ["dayNumber"]}]]]}
+        },
+        {
+          "op": "if",
+          "test": {"fn": "eq", "args": [{"fn": "get", "args": ["dayNumber"]}, 1]},
+          "yes": [{"op": "hook", "hook": "firstNight", "players": {"fn": "get", "args": ["alive"]}, "track": "woke"}],
+          "no": [{"op": "hook", "hook": "night", "players": {"fn": "get", "args": ["alive"]}, "track": "woke"}]
+        },
+        {"op": "hook", "hook": "dawn", "players": {"fn": "players", "args": []}, "track": null},
+        {
+          "op": "each",
+          "items": {"fn": "get", "args": ["nightDeaths"]},
+          "save": "announce-player",
+          "steps": [
+            {
+              "op": "emit",
+              "audience": "public",
+              "kind": "player-died",
+              "data": {
+                "fn": "record",
+                "args": [[["player", {"fn": "get", "args": ["announce-player"]}], ["cause", "night"]]]
+              }
+            }
+          ]
+        },
+        {"op": "set", "key": "phase", "value": "day"},
+        {
+          "op": "emit",
+          "audience": "public",
+          "kind": "phase",
+          "data": {"fn": "record", "args": [[["phase", "day"], ["day", {"fn": "get", "args": ["dayNumber"]}]]]}
+        }
+      ]
+    },
+    {
+      "id": "day",
+      "steps": [
+        {"op": "set", "key": "dayOpen", "value": true},
+        {"op": "set", "key": "executed", "value": false},
+        {"op": "set", "key": "votedOn", "value": []},
+        {"op": "set", "key": "voteHistory", "value": []},
+        {"op": "set", "key": "daySkillsUsed", "value": []},
+        {"op": "set", "key": "topTarget", "value": null},
+        {"op": "set", "key": "topCount", "value": 0},
+        {"op": "set", "key": "tied", "value": false},
+        {
+          "op": "loop",
+          "test": {"fn": "get", "args": ["dayOpen"]},
+          "steps": [
+            {"op": "set", "key": "dayChoices", "value": ["结束白天"]},
+            {"op": "set", "key": "skillPlayers", "value": []},
+            {
+              "op": "each",
+              "items": {"fn": "get", "args": ["alive"]},
+              "save": "menu-player",
+              "steps": [
+                {
+                  "op": "if",
+                  "test": {
+                    "fn": "not",
+                    "args": [
+                      {
+                        "fn": "includes",
+                        "args": [{"fn": "get", "args": ["votedOn"]}, {"fn": "get", "args": ["menu-player"]}]
+                      }
+                    ]
+                  },
+                  "yes": [
+                    {
+                      "op": "set",
+                      "key": "dayChoices",
+                      "value": {
+                        "fn": "append",
+                        "args": [{"fn": "get", "args": ["dayChoices"]}, {"fn": "get", "args": ["menu-player"]}]
+                      }
+                    }
+                  ],
+                  "no": []
+                },
+                {
+                  "op": "if",
+                  "test": {
+                    "fn": "and",
+                    "args": [
+                      {"fn": "hasHook", "args": [{"fn": "get", "args": ["menu-player"]}, "day"]},
+                      {
+                        "fn": "not",
+                        "args": [
+                          {
+                            "fn": "includes",
+                            "args": [{"fn": "get", "args": ["daySkillsUsed"]}, {"fn": "get", "args": ["menu-player"]}]
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  "yes": [
+                    {
+                      "op": "set",
+                      "key": "skillPlayers",
+                      "value": {
+                        "fn": "append",
+                        "args": [{"fn": "get", "args": ["skillPlayers"]}, {"fn": "get", "args": ["menu-player"]}]
+                      }
+                    }
+                  ],
+                  "no": []
+                }
+              ]
+            },
+            {
+              "op": "if",
+              "test": {"fn": "gt", "args": [{"fn": "count", "args": [{"fn": "get", "args": ["skillPlayers"]}]}, 0]},
+              "yes": [
+                {
+                  "op": "set",
+                  "key": "dayChoices",
+                  "value": {"fn": "append", "args": [{"fn": "get", "args": ["dayChoices"]}, "玩家发动技能"]}
+                }
+              ],
+              "no": []
+            },
+            {
+              "op": "choose",
+              "actor": "moderator",
+              "candidates": {"fn": "get", "args": ["dayChoices"]},
+              "save": "dayChoice",
+              "timeoutMs": 600000
+            },
+            {
+              "op": "if",
+              "test": {
+                "fn": "or",
+                "args": [
+                  {"fn": "eq", "args": [{"fn": "get", "args": ["dayChoice"]}, null]},
+                  {"fn": "eq", "args": [{"fn": "get", "args": ["dayChoice"]}, "结束白天"]}
+                ]
+              },
+              "yes": [{"op": "set", "key": "dayOpen", "value": false}],
+              "no": [
+                {
+                  "op": "if",
+                  "test": {"fn": "eq", "args": [{"fn": "get", "args": ["dayChoice"]}, "玩家发动技能"]},
+                  "yes": [
+                    {
+                      "op": "choose",
+                      "actor": "moderator",
+                      "candidates": {"fn": "get", "args": ["skillPlayers"]},
+                      "save": "dayActor",
+                      "timeoutMs": 120000
+                    },
+                    {
+                      "op": "if",
+                      "test": {
+                        "fn": "not",
+                        "args": [{"fn": "eq", "args": [{"fn": "get", "args": ["dayActor"]}, null]}]
+                      },
+                      "yes": [
+                        {
+                          "op": "set",
+                          "key": "daySkillsUsed",
+                          "value": {
+                            "fn": "append",
+                            "args": [{"fn": "get", "args": ["daySkillsUsed"]}, {"fn": "get", "args": ["dayActor"]}]
+                          }
+                        },
+                        {
+                          "op": "hook",
+                          "hook": "day",
+                          "players": [{"fn": "get", "args": ["dayActor"]}],
+                          "track": null
+                        }
+                      ],
+                      "no": []
+                    }
+                  ],
+                  "no": [{"op": "call", "flow": "ballot"}]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "op": "if",
+          "test": {
+            "fn": "and",
+            "args": [
+              {"fn": "not", "args": [{"fn": "eq", "args": [{"fn": "get", "args": ["topTarget"]}, null]}]},
+              {"fn": "not", "args": [{"fn": "get", "args": ["tied"]}]},
+              {
+                "fn": "includes",
+                "args": [{"fn": "get", "args": ["alive"]}, {"fn": "get", "args": ["topTarget"]}]
+              }
+            ]
+          },
+          "yes": [
+            {"op": "set", "key": "executed", "value": true},
+            {"op": "set", "key": "victim", "value": {"fn": "get", "args": ["topTarget"]}},
+            {"op": "call", "flow": "eliminate"}
+          ],
+          "no": []
+        },
+        {"op": "hook", "hook": "dayEnd", "players": {"fn": "get", "args": ["alive"]}, "track": null},
+        {"op": "set", "key": "poison", "value": null}
+      ]
+    },
+    {
+      "id": "ballot",
+      "steps": [
+        {"op": "set", "key": "ballotTarget", "value": {"fn": "get", "args": ["dayChoice"]}},
+        {
+          "op": "set",
+          "key": "votedOn",
+          "value": {
+            "fn": "append",
+            "args": [{"fn": "get", "args": ["votedOn"]}, {"fn": "get", "args": ["ballotTarget"]}]
+          }
+        },
+        {"op": "set", "key": "yesVotes", "value": []},
+        {"op": "set", "key": "demonVotes", "value": []},
+        {
+          "op": "emit",
+          "audience": "public",
+          "kind": "ballot-opened",
+          "data": {"fn": "record", "args": [[["player", {"fn": "get", "args": ["ballotTarget"]}]]]}
+        },
+        {
+          "op": "each",
+          "items": {"fn": "get", "args": ["alive"]},
+          "save": "voter",
+          "steps": [
+            {
+              "op": "choose",
+              "actor": {"fn": "get", "args": ["voter"]},
+              "candidates": ["赞成", "反对"],
+              "save": "ballotChoice",
+              "timeoutMs": 60000
+            },
+            {
+              "op": "if",
+              "test": {"fn": "eq", "args": [{"fn": "get", "args": ["ballotChoice"]}, "赞成"]},
+              "yes": [
+                {
+                  "op": "set",
+                  "key": "yesVotes",
+                  "value": {
+                    "fn": "append",
+                    "args": [{"fn": "get", "args": ["yesVotes"]}, {"fn": "get", "args": ["voter"]}]
+                  }
+                },
+                {
+                  "op": "if",
+                  "test": {"fn": "eq", "args": [{"fn": "team", "args": [{"fn": "get", "args": ["voter"]}]}, "demon"]},
+                  "yes": [
+                    {
+                      "op": "set",
+                      "key": "demonVotes",
+                      "value": {
+                        "fn": "append",
+                        "args": [{"fn": "get", "args": ["demonVotes"]}, {"fn": "get", "args": ["voter"]}]
+                      }
+                    }
+                  ],
+                  "no": []
+                }
+              ],
+              "no": []
+            }
+          ]
+        },
+        {
+          "op": "set",
+          "key": "voteHistory",
+          "value": {
+            "fn": "append",
+            "args": [
+              {"fn": "get", "args": ["voteHistory"]},
+              [{"fn": "get", "args": ["yesVotes"]}, {"fn": "get", "args": ["demonVotes"]}]
+            ]
+          }
+        },
+        {
+          "op": "set",
+          "key": "voteCount",
+          "value": {"fn": "count", "args": [{"fn": "get", "args": ["yesVotes"]}]}
+        },
+        {
+          "op": "emit",
+          "audience": "public",
+          "kind": "ballot-result",
+          "data": {
+            "fn": "record",
+            "args": [
+              [
+                ["player", {"fn": "get", "args": ["ballotTarget"]}],
+                ["votes", {"fn": "get", "args": ["voteCount"]}]
+              ]
+            ]
+          }
+        },
+        {
+          "op": "if",
+          "test": {
+            "fn": "gt",
+            "args": [
+              {
+                "fn": "add",
+                "args": [{"fn": "get", "args": ["voteCount"]}, {"fn": "get", "args": ["voteCount"]}]
+              },
+              {"fn": "count", "args": [{"fn": "get", "args": ["alive"]}]}
+            ]
+          },
+          "yes": [
+            {
+              "op": "if",
+              "test": {
+                "fn": "gt",
+                "args": [{"fn": "get", "args": ["voteCount"]}, {"fn": "get", "args": ["topCount"]}]
+              },
+              "yes": [
+                {"op": "set", "key": "topTarget", "value": {"fn": "get", "args": ["ballotTarget"]}},
+                {"op": "set", "key": "topCount", "value": {"fn": "get", "args": ["voteCount"]}},
+                {"op": "set", "key": "tied", "value": false}
+              ],
+              "no": [
+                {
+                  "op": "if",
+                  "test": {
+                    "fn": "eq",
+                    "args": [{"fn": "get", "args": ["voteCount"]}, {"fn": "get", "args": ["topCount"]}]
+                  },
+                  "yes": [{"op": "set", "key": "tied", "value": true}],
+                  "no": []
+                }
+              ]
+            }
+          ],
+          "no": []
+        }
+      ]
+    },
+    {
+      "id": "eliminate",
+      "steps": [
+        {
+          "op": "if",
+          "test": {"fn": "includes", "args": [{"fn": "get", "args": ["alive"]}, {"fn": "get", "args": ["victim"]}]},
+          "yes": [
+            {
+              "op": "set",
+              "key": "alive",
+              "value": {"fn": "remove", "args": [{"fn": "get", "args": ["alive"]}, {"fn": "get", "args": ["victim"]}]}
+            },
+            {
+              "op": "if",
+              "test": {"fn": "eq", "args": [{"fn": "get", "args": ["phase"]}, "night"]},
+              "yes": [
+                {
+                  "op": "set",
+                  "key": "nightDeaths",
+                  "value": {
+                    "fn": "append",
+                    "args": [{"fn": "get", "args": ["nightDeaths"]}, {"fn": "get", "args": ["victim"]}]
+                  }
+                },
+                {
+                  "op": "emit",
+                  "audience": ["moderator"],
+                  "kind": "player-died",
+                  "data": {
+                    "fn": "record",
+                    "args": [[["player", {"fn": "get", "args": ["victim"]}], ["cause", "night"]]]
+                  }
+                }
+              ],
+              "no": [
+                {
+                  "op": "if",
+                  "test": {"fn": "get", "args": ["executed"]},
+                  "yes": [
+                    {
+                      "op": "emit",
+                      "audience": "public",
+                      "kind": "player-died",
+                      "data": {
+                        "fn": "record",
+                        "args": [[["player", {"fn": "get", "args": ["victim"]}], ["cause", "execution"]]]
+                      }
+                    }
+                  ],
+                  "no": [
+                    {
+                      "op": "emit",
+                      "audience": "public",
+                      "kind": "player-died",
+                      "data": {
+                        "fn": "record",
+                        "args": [[["player", {"fn": "get", "args": ["victim"]}], ["cause", "day-ability"]]]
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {"op": "hook", "hook": "death", "players": [{"fn": "get", "args": ["victim"]}], "track": null}
+          ],
+          "no": []
+        }
+      ]
+    },
+    {
+      "id": "win-good",
+      "steps": [
+        {
+          "op": "emit",
+          "audience": "public",
+          "kind": "game-over",
+          "data": {"fn": "record", "args": [[["winner", "good"]]]}
+        },
+        {"op": "stop"}
+      ]
+    },
+    {
+      "id": "win-evil",
+      "steps": [
+        {
+          "op": "emit",
+          "audience": "public",
+          "kind": "game-over",
+          "data": {"fn": "record", "args": [[["winner", "evil"]]]}
+        },
+        {"op": "stop"}
+      ]
+    }
+  ]
+}

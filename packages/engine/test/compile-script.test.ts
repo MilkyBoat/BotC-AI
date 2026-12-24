@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 const root = fileURLToPath(new URL('../../../', import.meta.url))
-const cli = fileURLToPath(new URL('../src/compile-script.ts', import.meta.url))
+const cli = fileURLToPath(new URL('../../../tooling/rules/compile-script.ts', import.meta.url))
 
 test('script compile filters directory Markdown by role name or ID and accepts a single file', {
   skip: process.platform === 'win32',
@@ -42,9 +42,23 @@ if (args[0] === 'login') {
   console.log('Logged in using ChatGPT')
 } else {
   const input = readFileSync(0, 'utf8')
-  const request = JSON.parse(input.slice(input.indexOf('\n\n') + 2))
+  const request = JSON.parse(input.slice(input.lastIndexOf('\n\n') + 2))
   const schema = JSON.parse(readFileSync(args[args.indexOf('--output-schema') + 1], 'utf8'))
   const output = args[args.indexOf('--output-last-message') + 1]
+  if (request.gameContract) {
+    assert.deepEqual(request.script.entries.filter(entry => entry.id !== '_meta').map(entry => entry.id ?? entry),
+      ['custom', 'alpha'])
+    assert.deepEqual(request.roleTexts.map(item => item.source), ['text:1:alpha.md', 'text:2:角色甲.md'])
+    const roleIds = schema.properties.roles.items.properties.id.enum
+    assert.deepEqual(roleIds, ['custom', 'alpha'])
+    const hooks = schema.properties.roles.items.properties.steps.required
+    const roles = roleIds.map(id => ({
+      id, steps: Object.fromEntries(hooks.map(hook => [hook, []])), sources: [request.script.source], assumptions: [], gaps: [],
+    }))
+    roles[0].steps.firstNight.push({ op: 'set', key: 'visited', value: true })
+    writeFileSync(output, JSON.stringify({ roles }))
+    process.exit()
+  }
   if (request.gaps) {
     assert.match(input, /你是本桌的说书人/)
     assert.deepEqual(schema.properties.reviews.required, request.gaps.map(gap => gap.id))
@@ -108,6 +122,20 @@ if (args[0] === 'login') {
   assert(report.unresolved.some((gap: { roleId: string; question: string }) =>
     gap.roleId === 'missing' && gap.question === '允许跳过本轮吗？'))
   assert.deepEqual(JSON.parse(readFileSync(join(directory, 'folder.json'), 'utf8')), draft)
+
+  const mechanisms = join(directory, 'mechanisms.json')
+  writeFileSync(mechanisms, JSON.stringify({ version: 'fixture/1', contract: '执行角色的夜间步骤。', flows: [{
+    id: 'start', steps: [{ op: 'hook', hook: 'firstNight', players: { fn: 'players', args: [] }, track: null }],
+  }] }))
+  const executable = spawnSync(process.execPath, [cli, script, '--text', notes,
+    '--mechanisms', mechanisms, '--lineup', '角色甲,alpha', '--out', 'executable.json'], {
+    cwd: directory, encoding: 'utf8', env,
+  })
+  assert.ifError(executable.error)
+  assert.equal(executable.status, 0, executable.stderr)
+  const executableRules = JSON.parse(readFileSync(join(directory, 'executable.json'), 'utf8'))
+  assert.equal(executableRules.format, 'mechanism-rules/1')
+  assert.deepEqual(executableRules.roles[0].steps.firstNight, [{ op: 'set', key: 'visited', value: true }])
 
   const invalid = spawnSync(process.execPath, [cli, script, '--text', notes, '--out', 'invalid.json'], {
     cwd: directory, encoding: 'utf8', env: { ...env, BOTC_RULE_TEST_INVALID_SOURCE: '角色甲.md' },

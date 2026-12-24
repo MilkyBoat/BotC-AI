@@ -12,11 +12,14 @@
     "test": "node --test packages/*/test/*.test.ts",
     "simulate": "node packages/simulation/src/play.ts",
     "script:check": "node packages/engine/src/inspect-script.ts",
-    "script:compile": "node packages/engine/src/compile-script.ts",
-    "script:play-sanjiaojiuliu": "node packages/engine/src/play-sanjiaojiuliu.ts"
+    "script:compile": "node tooling/rules/compile-script.ts",
+    "script:play": "node tooling/rules/play-rules.ts"
   },
   "devDependencies": {
     "@types/node": "24.10.1",
     "typescript": "5.9.3"
+  },
+  "dependencies": {
+    "ajv": "8.17.1"
   }
 }
