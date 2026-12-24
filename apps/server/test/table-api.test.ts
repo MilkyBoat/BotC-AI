@@ -4,6 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import test from 'node:test'
 import { WebSocket } from 'ws'
 import type { Receipt } from '../../../packages/contracts/src/index.ts'
+import type { RuleView } from '../../../packages/contracts/src/rules.ts'
 import type { TableAction, TableView } from '../../../packages/contracts/src/table.ts'
 import { createSimulatedPlayer } from '../../agent-worker/src/simulated-player.ts'
 import { createTableApi } from '../src/table-api.ts'
@@ -87,6 +88,7 @@ test('两席各自收取房间投影，第三席替身行动，私聊与重连�
   assert.equal(first.frames[0]?.viewer, 1)
   assert.equal(second.frames[0]?.viewer, 2)
   assert.equal((await fetch(api.base + path + '/view')).status, 401)
+  assert.equal((await fetch(`${api.base}/internal/rooms/${roomId}/adjudicator/view`)).status, 404)
   assert.equal((await api.post(path + '/join', { name: '重连' }, host)).status, 200)
 
   async function command(cookie: string, requestId: string, action: TableAction) {
@@ -183,4 +185,83 @@ test('同一空席并发只分配一次，房间会话隔离，时钟在无请�
   assert(choice?.type === 'rule.choice' && choice.candidateId === null)
   assert.equal((await api.command(two.roomId, two.cookie, 'too-late', chooseOpening)).ok, false)
   assert.equal((await api.view(one.roomId, one.cookie)).phase, 'lobby')
+})
+
+test('独立裁定入口只向受权主持开放当前资料，裁定一次后玩家收到各自身份并行动', async t => {
+  const adjudicatorToken = 'fixture-token'
+  const api = await startApi({
+    profile: createFixtureProfile(true),
+    adjudicatorToken,
+    attachAi: createSimulatedPlayer,
+  })
+  t.after(api.close)
+  const headers = { Authorization: `Bearer ${adjudicatorToken}` }
+  const { roomId, cookie: host } = await api.member('/api/rooms', '甲')
+  const { cookie: guest } = await api.member(`/api/rooms/${roomId}/join`, '乙')
+  const internal = `${api.base}/internal/rooms/${roomId}/adjudicator`
+  const player = `/api/rooms/${roomId}`
+  assert.equal((await fetch(`${internal}/view`, { headers: { Cookie: host } })).status, 401)
+  assert.equal((await fetch(`${internal}/view`, { headers: { Authorization: 'Bearer invalid-token' } })).status, 401)
+  assert.equal((await fetch(`${internal}/view`, { headers })).status, 409)
+
+  const ready = { type: 'room.ready', ready: true } as const
+  assert.equal((await api.command(roomId, host, 'ready', ready)).ok, true)
+  assert.equal((await api.command(roomId, guest, 'ready', ready)).ok, true)
+  assert.equal((await api.command(roomId, host, 'start', { type: 'room.start' })).ok, true)
+  const first = stream(api.base, roomId, host)
+  const second = stream(api.base, roomId, guest)
+  await until(() => first.frames.length > 0 && second.frames.length > 0)
+  for (const frame of [first.frames[0], second.frames[0]]) {
+    assert.deepEqual(frame?.rule?.windows, [])
+    assert.deepEqual(frame?.rule?.events, [])
+    assert.equal(frame?.rule?.grimoire, undefined)
+  }
+
+  const available = await fetch(`${internal}/view`, { headers })
+  assert.equal(available.status, 200)
+  assert.equal(available.headers.get('cache-control'), 'no-store')
+  const view = await available.json() as RuleView
+  assert.equal(view.viewer, 'moderator')
+  assert.equal(view.windows[0]?.adjudication?.hook, 'setup')
+  assert.deepEqual(view.grimoire, { memo: '裁定专属测试材料' })
+  const ruling = {
+    requestId: 'setup', epoch: view.epoch,
+    action: {
+      type: 'rule.adjudicate', windowId: 'setup',
+      ruling: { mode: 'normal', reason: '完成测试配置', sources: ['_1'], tools: [] },
+    },
+  }
+
+  const rejectedPlayer = await api.post(`${player}/commands`, ruling, host)
+  assert.deepEqual(await rejectedPlayer.json(), { ok: false, code: 'INVALID_COMMAND', requestId: '' })
+
+  async function adjudicate(body: unknown, authorization = headers): Promise<Response> {
+    return fetch(`${internal}/commands`, {
+      method: 'POST', headers: { ...json, ...authorization }, body: JSON.stringify(body),
+    })
+  }
+  assert.equal((await adjudicate(ruling, { Authorization: 'Bearer invalid-token' })).status, 401)
+  const stale = await adjudicate({ ...ruling, epoch: view.epoch + 1 })
+  assert.deepEqual(await stale.json(), { ok: false, code: 'STALE_CONTROL', requestId: 'setup' })
+  const incorrect = await adjudicate({
+    ...ruling, action: { ...ruling.action, ruling: { ...ruling.action.ruling, sources: ['_2'] } },
+  })
+  assert.deepEqual(await incorrect.json(), { ok: false, code: 'NOT_ALLOWED', requestId: 'setup' })
+
+  const submitted = await Promise.all([adjudicate(ruling), adjudicate(ruling)])
+  const receipts = await Promise.all(submitted.map(response => response.json() as Promise<Receipt>))
+  assert.deepEqual(receipts.map(item => item.ok && item.replayed).sort(), [false, true])
+  await until(() => hasPhase(first.frames.at(-1), 'opening') === true && hasPhase(second.frames.at(-1), 'opening') === true)
+  assert.match(JSON.stringify(first.frames.at(-1)), /测试身份 1/)
+  assert.doesNotMatch(JSON.stringify(first.frames), /测试身份 [23]|grimoire|裁定专属测试材料/)
+  assert.match(JSON.stringify(second.frames.at(-1)), /测试身份 2/)
+  assert.doesNotMatch(JSON.stringify(second.frames), /测试身份 [13]|grimoire|裁定专属测试材料/)
+
+  const finishedView = await (await fetch(`${internal}/view`, { headers })).json() as RuleView
+  assert.deepEqual(finishedView.windows, [])
+  assert.equal(finishedView.grimoire, undefined)
+  const oldWindow = await adjudicate({ ...ruling, requestId: 'outdated-setup' })
+  assert.deepEqual(await oldWindow.json(), { ok: false, code: 'NOT_ALLOWED', requestId: 'outdated-setup' })
+  assert.equal((await api.command(roomId, host, 'opening', chooseOpening)).ok, true)
+  await until(() => hasPhase(first.frames.at(-1), 'discussion') === true && hasPhase(second.frames.at(-1), 'discussion') === true)
 })

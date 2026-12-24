@@ -1,4 +1,5 @@
 import type { Receipt, Rejection } from '../../contracts/src/index.ts'
+import { parseRuleCommand } from '../../contracts/src/rules.ts'
 import type { RuleCommand } from '../../contracts/src/rules.ts'
 import { parseTableCommand } from '../../contracts/src/table.ts'
 import type { TableAction, TableEvent, TableMember, TableView } from '../../contracts/src/table.ts'
@@ -96,6 +97,23 @@ export class TableRoom {
       return { ok: false, code: 'INVALID_ACTOR', requestId: command.requestId }
     }
     return this.command(seat, command, now)
+  }
+
+  adjudicatorView(now: number) {
+    const view = this.#match?.view('moderator', now) ?? null
+    if (view && !view.windows.some(window => window.adjudication)) delete view.grimoire
+    return view
+  }
+
+  adjudicatorCommand(input: unknown, now: number): Receipt {
+    const command = parseRuleCommand(input)
+    if (!command) return { ok: false, code: 'INVALID_COMMAND', requestId: '' }
+    const { requestId, action } = command
+    if (action.type !== 'rule.adjudicate' && action.type !== 'rule.choose') {
+      return { ok: false, code: 'NOT_ALLOWED', requestId }
+    }
+    if (!this.#match) return { ok: false, code: 'WRONG_PHASE', requestId }
+    return this.#match.dispatch('moderator', command, now)
   }
 
   #apply(member: TableMember, action: Exclude<TableAction, { type: 'rule.choose' }>, now: number): Rejection | null {

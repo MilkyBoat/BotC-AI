@@ -14,22 +14,26 @@ function window(id: string, actor: number, now: number): RuleWindow {
 
 type State = { windows: RuleWindow[] }
 
+function openTable(now: number): RuleTransition<State> {
+  const windows = [window('opening-1', 1, now), window('opening-3', 3, now)]
+  return {
+    state: { windows }, windows,
+    events: [
+      ...seats.map(actor => ({
+        audience: [actor],
+        data: { type: 'rule.effect' as const, kind: 'identity', data: { player: actor, alignment: 'good', roleId: `seat-${actor}`, name: `测试身份 ${actor}` } },
+      })),
+      { audience: 'public', data: { type: 'rule.effect', kind: 'phase', data: { phase: 'opening' } } },
+    ],
+  }
+}
+
 const module: RuleModule<State> = {
   binding,
   roleIds: ['_1', '_2', '_3'],
   assess: () => ({ outcome: 'covered' }),
   initialize(_, now) {
-    const windows = [window('opening-1', 1, now), window('opening-3', 3, now)]
-    return {
-      state: { windows }, windows,
-      events: [
-        ...seats.map(actor => ({
-          audience: [actor],
-          data: { type: 'rule.effect' as const, kind: 'identity', data: { player: actor, alignment: 'good', roleId: `seat-${actor}`, name: `测试身份 ${actor}` } },
-        })),
-        { audience: 'public', data: { type: 'rule.effect', kind: 'phase', data: { phase: 'opening' } } },
-      ],
-    }
+    return openTable(now)
   },
   resolve(state, resolution, now) {
     let windows = state.windows.filter(item => item.id !== resolution.window.id)
@@ -49,12 +53,30 @@ const module: RuleModule<State> = {
   },
 }
 
-export function createFixtureProfile(): TableProfile {
+const adjudicatedModule: RuleModule<State> = {
+  ...module,
+  execution: 'adjudicated',
+  initialize(_, now) {
+    const windows: RuleWindow[] = [{
+      id: 'setup', actor: 'moderator', expiresAt: now + 30_000, candidates: [],
+      adjudication: { seat: 1, roleId: '_1', hook: 'setup', rules: '确认本桌测试配置', reminders: [] },
+    }]
+    return { state: { windows }, windows, events: [] }
+  },
+  adjudicate(_, active, ruling, now) {
+    return active.id === 'setup' && ruling.sources.includes('_1') ? openTable(now) : null
+  },
+  grimoire: () => ({ memo: '裁定专属测试材料' }),
+}
+
+export function createFixtureProfile(requireAdjudication = false): TableProfile {
   return {
     title: '三席联机测试', seats,
     start(now) {
       if (!script.ok) throw new Error('测试剧本无效')
-      const result = RuleMatch.start({ module, seats, binding, script: script.document }, now)
+      const result = RuleMatch.start({
+        module: requireAdjudication ? adjudicatedModule : module, seats, binding, script: script.document,
+      }, now)
       return result.ok ? result.match : null
     },
   }

@@ -20,7 +20,9 @@ try {
     const port = Number(values.port)
     if (!Number.isInteger(port) || port < 1 || port > 65_535) throw new Error('端口需要是 1 到 65535 的整数')
     const profile = await readLocalTableProfile(script, values.rules, values)
-    const { server, close } = createTableApi({ profile, attachAi: createSimulatedPlayer })
+    const { server, close } = createTableApi({
+      profile, attachAi: createSimulatedPlayer, adjudicatorToken: process.env.BOTC_ADJUDICATOR_TOKEN,
+    })
     process.once('SIGINT', close)
     process.once('SIGTERM', close)
     server.once('error', (error: Error) => {

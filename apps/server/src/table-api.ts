@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto'
+import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { createServer } from 'node:http'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { WebSocket, WebSocketServer } from 'ws'
@@ -24,6 +24,7 @@ interface AiSeatInput {
 
 interface ApiOptions {
   profile: TableProfile
+  adjudicatorToken?: string | undefined
   now?(): number
   schedule?(run: () => void, delay: number): () => void
   attachAi?(seat: AiSeatInput): AiSeat
@@ -68,6 +69,11 @@ function sameOrigin(request: IncomingMessage): boolean {
     request.headers.origin === `https://${request.headers.host}`
 }
 
+function isLoopback(request: IncomingMessage): boolean {
+  const address = request.socket.remoteAddress
+  return address === '127.0.0.1' || address === '::1' || address === '::ffff:127.0.0.1'
+}
+
 async function readJson(request: IncomingMessage): Promise<unknown> {
   if (request.headers['content-type']?.split(';', 1)[0] !== 'application/json') {
     throw new RequestFailure(415, 'JSON_REQUIRED', '请使用 JSON 提交')
@@ -104,9 +110,10 @@ function invalidate(requestId: string): Receipt {
   return { ok: false, code: 'INVALID_ACTOR', requestId }
 }
 
-export function createTableApi({ profile, now = Date.now, schedule = defaultSchedule, attachAi }: ApiOptions) {
+export function createTableApi({ profile, adjudicatorToken, now = Date.now, schedule = defaultSchedule, attachAi }: ApiOptions) {
   const rooms = new Map<string, RoomEntry>()
   const websocket = new WebSocketServer({ noServer: true, maxPayload: 1024 })
+  const adjudicatorAuthorization = adjudicatorToken ? Buffer.from(`Bearer ${adjudicatorToken}`) : null
   let closing = false
 
   function flush(entry: RoomEntry) {
@@ -198,9 +205,47 @@ export function createTableApi({ profile, now = Date.now, schedule = defaultSche
     return entry
   }
 
+  async function handleAdjudicator(request: IncomingMessage, response: ServerResponse, roomId: string, action: string) {
+    if (!adjudicatorAuthorization || !isLoopback(request)) {
+      throw new RequestFailure(404, 'NOT_FOUND', '未找到接口')
+    }
+    const authorization = Buffer.from(request.headers.authorization ?? '')
+    if (authorization.length !== adjudicatorAuthorization.length ||
+        !timingSafeEqual(authorization, adjudicatorAuthorization)) {
+      throw new RequestFailure(401, 'ADJUDICATOR_REQUIRED', '需要本机裁定凭据')
+    }
+
+    const entry = rooms.get(roomId)
+    if (!entry) throw new RequestFailure(404, 'ROOM_NOT_FOUND', '未找到房间，请检查房号')
+    if (action === 'view' && request.method === 'GET') {
+      const at = now()
+      advance(entry, at)
+      const view = entry.room.adjudicatorView(at)
+      if (!view) throw new RequestFailure(409, 'ROOM_NOT_STARTED', '对局尚未开始')
+      send(response, 200, view)
+      return
+    }
+    if (action === 'commands' && request.method === 'POST') {
+      const input = await readJson(request)
+      const at = now()
+      advance(entry, at)
+      const receipt = entry.room.adjudicatorCommand(input, at)
+      if (receipt.ok && !receipt.replayed) publish(entry)
+      arm(entry)
+      send(response, 200, receipt)
+      return
+    }
+    throw new RequestFailure(405, 'METHOD_NOT_ALLOWED', '此操作不支持请求方法')
+  }
+
   async function handle(request: IncomingMessage, response: ServerResponse) {
     if (!sameOrigin(request)) throw new RequestFailure(403, 'CROSS_ORIGIN', '请从房间页面提交')
     const path = pathOf(request)
+    const adjudicatorRoute = /^\/internal\/rooms\/([0-9A-F]{6})\/adjudicator\/(view|commands)$/.exec(path)
+    if (adjudicatorRoute) {
+      await handleAdjudicator(request, response, adjudicatorRoute[1]!, adjudicatorRoute[2]!)
+      return
+    }
     if (request.method === 'POST' && path === '/api/rooms') {
       const entry = createRoom(readName(await readJson(request)))
       createSession(response, entry, entry.room.host)
