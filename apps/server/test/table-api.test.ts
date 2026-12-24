@@ -1,0 +1,186 @@
+import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import { setTimeout as delay } from 'node:timers/promises'
+import test from 'node:test'
+import { WebSocket } from 'ws'
+import type { Receipt } from '../../../packages/contracts/src/index.ts'
+import type { TableAction, TableView } from '../../../packages/contracts/src/table.ts'
+import { createSimulatedPlayer } from '../../agent-worker/src/simulated-player.ts'
+import { createTableApi } from '../src/table-api.ts'
+import { createFixtureProfile } from './fixture.ts'
+
+const json = { 'Content-Type': 'application/json' }
+
+async function startApi(options: Partial<Parameters<typeof createTableApi>[0]> = {}) {
+  const api = createTableApi({ profile: createFixtureProfile(), ...options })
+  api.server.listen(0, '127.0.0.1')
+  await once(api.server, 'listening')
+  const address = api.server.address()
+  assert(address && typeof address !== 'string')
+  const base = `http://127.0.0.1:${address.port}`
+
+  async function post(path: string, body: unknown, cookie = '') {
+    return fetch(base + path, { method: 'POST', headers: { ...json, Cookie: cookie }, body: JSON.stringify(body) })
+  }
+  async function member(path: string, name: string) {
+    const response = await post(path, { name })
+    assert.equal(response.status, 201)
+    const cookie = response.headers.get('set-cookie')?.split(';', 1)[0]
+    assert(cookie)
+    const { roomId } = await response.json() as { roomId: string }
+    return { cookie, roomId }
+  }
+  async function view(roomId: string, cookie: string): Promise<TableView> {
+    const response = await fetch(`${base}/api/rooms/${roomId}/view`, { headers: { Cookie: cookie } })
+    assert.equal(response.status, 200)
+    return await response.json() as TableView
+  }
+  async function command(roomId: string, cookie: string, requestId: string, action: TableAction): Promise<Receipt> {
+    const response = await post(`/api/rooms/${roomId}/commands`, { requestId, epoch: 0, action }, cookie)
+    assert.equal(response.status, 200)
+    return await response.json() as Receipt
+  }
+
+  return { ...api, base, post, member, view, command }
+}
+
+function stream(base: string, roomId: string, cookie: string) {
+  const url = `${base.replace('http:', 'ws:')}/api/rooms/${roomId}/stream`
+  const socket = new WebSocket(url, { headers: { Cookie: cookie, Origin: base } })
+  const frames: TableView[] = []
+  socket.on('message', data => frames.push(JSON.parse(data.toString()) as TableView))
+  return { socket, frames }
+}
+
+async function until(condition: () => boolean) {
+  for (let attempt = 0; attempt < 100; attempt++) {
+    if (condition()) return
+    await delay(10)
+  }
+  assert.fail('没有收到预期的房间状态')
+}
+
+function hasPhase(view: TableView | undefined, phase: string) {
+  return view?.rule?.events.some(({ data }) =>
+    data.type === 'rule.effect' && data.kind === 'phase' && typeof data.data === 'object' &&
+    data.data !== null && 'phase' in data.data && data.data.phase === phase)
+}
+
+const chooseOpening = { type: 'rule.choose', windowId: 'opening-1', candidateId: 'confirm' } as const
+
+test('两席各自收取房间投影，第三席替身行动，私聊与重连保留正确历史', async t => {
+  let viewAi: (() => TableView | null) | undefined
+  const api = await startApi({
+    attachAi(options) {
+      assert.equal(options.seat, 3)
+      viewAi = options.tableView
+      return createSimulatedPlayer(options)
+    },
+  })
+  t.after(api.close)
+  const { roomId, cookie: host } = await api.member('/api/rooms', '晓')
+  const { cookie: guest } = await api.member(`/api/rooms/${roomId}/join`, '黎')
+  const path = `/api/rooms/${roomId}`
+  const first = stream(api.base, roomId, host)
+  const second = stream(api.base, roomId, guest)
+  await until(() => first.frames.length > 0 && second.frames.length > 0)
+  assert.equal(first.frames[0]?.viewer, 1)
+  assert.equal(second.frames[0]?.viewer, 2)
+  assert.equal((await fetch(api.base + path + '/view')).status, 401)
+  assert.equal((await api.post(path + '/join', { name: '重连' }, host)).status, 200)
+
+  async function command(cookie: string, requestId: string, action: TableAction) {
+    return api.command(roomId, cookie, requestId, action)
+  }
+  const start = { type: 'room.start' } as const
+  const ready = { type: 'room.ready', ready: true } as const
+  assert.deepEqual(await command(guest, 'guest-start', start), { ok: false, code: 'NOT_ALLOWED', requestId: 'guest-start' })
+  assert.deepEqual(await command(host, 'start', start), { ok: false, code: 'NOT_READY', requestId: 'start' })
+  assert.equal((await command(host, 'ready', ready)).ok, true)
+  assert.equal((await command(guest, 'ready', ready)).ok, true)
+  assert.equal((await command(host, 'start', start)).ok, true)
+  await until(() => hasPhase(first.frames.at(-1), 'opening') === true && hasPhase(second.frames.at(-1), 'opening') === true)
+  assert.equal(first.frames.at(-1)?.members[2]?.controller, 'ai')
+  assert.match(JSON.stringify(first.frames.at(-1)), /测试身份 1/)
+  assert.doesNotMatch(JSON.stringify(first.frames.at(-1)), /测试身份 [23]|opening-3|grimoire/)
+  assert.match(JSON.stringify(second.frames.at(-1)), /测试身份 2/)
+  assert.doesNotMatch(JSON.stringify(second.frames.at(-1)), /测试身份 [13]|opening-1|opening-3|grimoire/)
+
+  assert.deepEqual(await command(guest, 'foreign-choice', chooseOpening),
+    { ok: false, requestId: 'foreign-choice', code: 'NOT_ALLOWED' })
+  const injected = await api.post(path + '/commands', {
+    actor: 3, requestId: 'forged', epoch: 0, action: { type: 'rule.choose', windowId: 'opening-3', candidateId: 'confirm' },
+  }, host)
+  assert.equal((await injected.json() as Receipt).ok, false)
+  const attempts = await Promise.all([
+    command(host, 'opening', chooseOpening),
+    command(host, 'opening', chooseOpening),
+  ])
+  assert.deepEqual(attempts.map(item => item.ok && item.replayed).sort(), [false, true])
+  assert.deepEqual(await command(host, 'opening', { type: 'chat.public', text: '复用已接受的编号' }),
+    { ok: false, requestId: 'opening', code: 'REQUEST_CONFLICT' })
+  await until(() => hasPhase(first.frames.at(-1), 'discussion') === true && hasPhase(second.frames.at(-1), 'discussion') === true)
+  assert.equal(first.frames.at(-1)?.rule?.events.filter(({ data }) => data.type === 'rule.choice').length, 1)
+
+  assert.equal((await command(host, 'pub', { type: 'chat.public', text: '公开线索' })).ok, true)
+  assert.equal((await command(host, 'premature', { type: 'chat.private', seat: 2, text: '不能提前发送' })).ok, false)
+  assert.equal((await command(host, 'invite', { type: 'chat.invite', seat: 2 })).ok, true)
+  assert.equal((await command(guest, 'reply', { type: 'chat.reply', seat: 1, accept: true })).ok, true)
+  assert.equal((await command(host, 'private', { type: 'chat.private', seat: 2, text: '两席私密线索' })).ok, true)
+  const hasChat = (view?: TableView) => view?.events.some(item => item.kind === 'chat.private' && item.text === '两席私密线索')
+  await until(() => hasChat(first.frames.at(-1)) === true && hasChat(second.frames.at(-1)) === true)
+  assert.deepEqual(viewAi?.()?.events.map(event => event.kind), ['chat.public'])
+  assert.equal((await command(host, 'leave', { type: 'chat.leave', seat: 2 })).ok, true)
+  assert.equal((await command(host, 'after-leave', { type: 'chat.private', seat: 2, text: '不能退出后发送' })).ok, false)
+
+  second.socket.close()
+  await once(second.socket, 'close')
+  const reconnected = stream(api.base, roomId, guest)
+  await until(() => reconnected.frames.length > 0)
+  assert.deepEqual(reconnected.frames[0], await api.view(roomId, guest))
+  assert.equal(hasChat(reconnected.frames[0]), true)
+  assert.equal((await command(guest, 'discussion', { type: 'rule.choose', windowId: 'discussion-2', candidateId: 'confirm' })).ok, true)
+  await until(() => hasPhase(first.frames.at(-1), 'ended') === true && hasPhase(reconnected.frames.at(-1), 'ended') === true)
+})
+
+test('同一空席并发只分配一次，房间会话隔离，时钟在无请求时推进过期窗口', async t => {
+  let time = 10_000
+  let alarm: (() => void) | null = null
+  const api = await startApi({
+    now: () => time,
+    schedule(run) {
+      alarm = run
+      return () => { if (alarm === run) alarm = null }
+    },
+    profile: { ...createFixtureProfile(), seats: [1, 2, 3] },
+  })
+  t.after(api.close)
+  const one = await api.member('/api/rooms', '甲')
+  const two = await api.member('/api/rooms', '另一桌')
+  const join = `/api/rooms/${one.roomId}/join`
+  await api.member(join, '乙')
+  const claims = await Promise.all([api.post(join, { name: '丙' }), api.post(join, { name: '丁' })])
+  assert.deepEqual(claims.map(response => response.status).sort(), [201, 409])
+  assert.equal((await fetch(`${api.base}/api/rooms/${two.roomId}/view`, { headers: { Cookie: one.cookie } })).status, 401)
+  const wrongOrigin = await fetch(api.base + '/api/rooms', {
+    method: 'POST', headers: { ...json, Origin: 'http://example.test' }, body: JSON.stringify({ name: '外部页面' }),
+  })
+  assert.equal(wrongOrigin.status, 403)
+
+  const isolated = stream(api.base, two.roomId, two.cookie)
+  await until(() => isolated.frames.length > 0)
+  assert.equal((await api.command(two.roomId, two.cookie, 'ready', { type: 'room.ready', ready: true })).ok, true)
+  assert.equal((await api.command(two.roomId, two.cookie, 'start', { type: 'room.start' })).ok, true)
+  await until(() => hasPhase(isolated.frames.at(-1), 'opening') === true)
+  const onTime = alarm as (() => void) | null
+  assert(onTime)
+  time += 30_000
+  onTime()
+  await until(() => hasPhase(isolated.frames.at(-1), 'discussion') === true)
+  const view = isolated.frames.at(-1)
+  assert.equal(view?.rule?.windows.length, 0)
+  const choice = view?.rule?.events.find(({ data }) => data.type === 'rule.choice')?.data
+  assert(choice?.type === 'rule.choice' && choice.candidateId === null)
+  assert.equal((await api.command(two.roomId, two.cookie, 'too-late', chooseOpening)).ok, false)
+  assert.equal((await api.view(one.roomId, one.cookie)).phase, 'lobby')
+})

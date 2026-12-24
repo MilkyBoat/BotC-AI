@@ -1,0 +1,291 @@
+import { randomBytes } from 'node:crypto'
+import { createServer } from 'node:http'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import { WebSocket, WebSocketServer } from 'ws'
+import type { Receipt } from '../../../packages/contracts/src/index.ts'
+import type { RuleCommand, RuleView } from '../../../packages/contracts/src/rules.ts'
+import type { TableView } from '../../../packages/contracts/src/table.ts'
+import { TableRoom } from '../../../packages/room/src/table.ts'
+import type { TableProfile } from '../../../packages/room/src/table.ts'
+
+interface AiSeat {
+  wake(): void
+  stop(): void
+}
+
+interface AiSeatInput {
+  roomId: string
+  seat: number
+  now(): number
+  view(): RuleView | null
+  tableView(): TableView | null
+  submit(command: RuleCommand): Receipt
+}
+
+interface ApiOptions {
+  profile: TableProfile
+  now?(): number
+  schedule?(run: () => void, delay: number): () => void
+  attachAi?(seat: AiSeatInput): AiSeat
+}
+
+interface RoomEntry {
+  room: TableRoom
+  sessions: Map<string, number>
+  sockets: Map<WebSocket, { seat: number; last: string | null }>
+  ai: AiSeat[]
+  cancelTick: (() => void) | null
+  alarmAt: number | null
+  changed: boolean
+}
+
+class RequestFailure extends Error {
+  status: number
+  code: string
+
+  constructor(status: number, code: string, message: string) {
+    super(message)
+    this.status = status
+    this.code = code
+  }
+}
+
+const bodyLimit = 16_384
+const cookieName = 'table_session'
+
+function send(response: ServerResponse, status: number, body: unknown) {
+  response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
+  response.end(JSON.stringify(body))
+}
+
+function pathOf(request: IncomingMessage) {
+  return new URL(request.url ?? '/', 'http://localhost').pathname
+}
+
+function sameOrigin(request: IncomingMessage): boolean {
+  if (request.headers.origin === undefined) return true
+  return request.headers.origin === `http://${request.headers.host}` ||
+    request.headers.origin === `https://${request.headers.host}`
+}
+
+async function readJson(request: IncomingMessage): Promise<unknown> {
+  if (request.headers['content-type']?.split(';', 1)[0] !== 'application/json') {
+    throw new RequestFailure(415, 'JSON_REQUIRED', '请使用 JSON 提交')
+  }
+  const chunks: Buffer[] = []
+  let bytes = 0
+  for await (const chunk of request.iterator({ destroyOnReturn: false }) as AsyncIterable<Buffer>) {
+    bytes += chunk.length
+    if (bytes > bodyLimit) {
+      request.resume()
+      throw new RequestFailure(413, 'BODY_TOO_LARGE', '提交内容太大')
+    }
+    chunks.push(chunk)
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown
+  } catch {
+    throw new RequestFailure(400, 'INVALID_JSON', '无法读取提交的 JSON')
+  }
+}
+
+function readName(value: unknown): string {
+  if (typeof value === 'object' && value !== null && Object.keys(value).length === 1 && 'name' in value &&
+      typeof value.name === 'string' && value.name.trim() && value.name.length <= 24) return value.name.trim()
+  throw new RequestFailure(400, 'INVALID_NAME', '昵称需要 1 到 24 个字符')
+}
+
+function defaultSchedule(run: () => void, delay: number) {
+  const timer = setTimeout(run, delay)
+  return () => clearTimeout(timer)
+}
+
+function invalidate(requestId: string): Receipt {
+  return { ok: false, code: 'INVALID_ACTOR', requestId }
+}
+
+export function createTableApi({ profile, now = Date.now, schedule = defaultSchedule, attachAi }: ApiOptions) {
+  const rooms = new Map<string, RoomEntry>()
+  const websocket = new WebSocketServer({ noServer: true, maxPayload: 1024 })
+  let closing = false
+
+  function flush(entry: RoomEntry) {
+    entry.changed = false
+    if (closing) return
+    const time = now()
+    if (entry.room.tick(time)) arm(entry)
+    for (const [socket, client] of entry.sockets) {
+      if (socket.readyState !== WebSocket.OPEN) continue
+      const payload = JSON.stringify(entry.room.view(client.seat, time))
+      if (payload !== client.last) {
+        client.last = payload
+        socket.send(payload)
+      }
+    }
+    for (const ai of entry.ai) ai.wake()
+  }
+
+  function publish(entry: RoomEntry) {
+    if (entry.changed || closing) return
+    entry.changed = true
+    queueMicrotask(() => flush(entry))
+  }
+
+  function arm(entry: RoomEntry) {
+    const deadline = entry.room.deadline
+    if (deadline === entry.alarmAt) return
+    entry.cancelTick?.()
+    entry.alarmAt = deadline
+    entry.cancelTick = deadline === null ? null : schedule(() => {
+      entry.alarmAt = null
+      entry.cancelTick = null
+      advance(entry)
+    }, Math.min(Math.max(0, deadline - now()), 2_147_483_647))
+  }
+
+  function advance(entry: RoomEntry, at = now()) {
+    if (entry.room.tick(at)) publish(entry)
+    arm(entry)
+  }
+
+  function attachPlayers(entry: RoomEntry) {
+    if (!attachAi) return
+    const roomId = entry.room.id
+    entry.ai = entry.room.aiSeats.map(seat => {
+      const tableView = () => {
+        if (closing) return null
+        const at = now()
+        advance(entry, at)
+        return entry.room.view(seat, at)
+      }
+      return attachAi({
+        roomId, seat, now, tableView,
+        view: () => tableView()?.rule ?? null,
+        submit(command) {
+          if (closing) return invalidate(command.requestId)
+          const at = now()
+          advance(entry, at)
+          const receipt = entry.room.aiCommand(seat, command, at)
+          if (receipt.ok && !receipt.replayed) publish(entry)
+          arm(entry)
+          return receipt
+        },
+      })
+    })
+  }
+
+  function session(entry: RoomEntry, request: IncomingMessage): number | undefined {
+    const match = /(?:^|;\s*)table_session=([0-9a-f]{64})(?=;|$)/.exec(request.headers.cookie ?? '')
+    return match?.[1] ? entry.sessions.get(match[1]) : undefined
+  }
+
+  function createSession(response: ServerResponse, entry: RoomEntry, seat: number) {
+    const token = randomBytes(32).toString('hex')
+    entry.sessions.set(token, seat)
+    response.setHeader('Set-Cookie', `${cookieName}=${token}; Path=/api/rooms/${entry.room.id}; HttpOnly; SameSite=Strict`)
+    send(response, 201, { roomId: entry.room.id })
+  }
+
+  function createRoom(name: string) {
+    let id: string
+    do id = randomBytes(3).toString('hex').toUpperCase()
+    while (rooms.has(id))
+    const entry: RoomEntry = {
+      room: new TableRoom(id, name, profile), sessions: new Map(), sockets: new Map(),
+      ai: [], cancelTick: null, alarmAt: null, changed: false,
+    }
+    rooms.set(id, entry)
+    return entry
+  }
+
+  async function handle(request: IncomingMessage, response: ServerResponse) {
+    if (!sameOrigin(request)) throw new RequestFailure(403, 'CROSS_ORIGIN', '请从房间页面提交')
+    const path = pathOf(request)
+    if (request.method === 'POST' && path === '/api/rooms') {
+      const entry = createRoom(readName(await readJson(request)))
+      createSession(response, entry, entry.room.host)
+      return
+    }
+
+    const route = /^\/api\/rooms\/([0-9A-F]{6})\/(view|join|commands)$/.exec(path)
+    const entry = route?.[1] ? rooms.get(route[1]) : undefined
+    if (!entry) throw new RequestFailure(404, 'ROOM_NOT_FOUND', '未找到房间，请检查房号')
+    const action = route?.[2]
+    if (action === 'join' && request.method === 'POST') {
+      const name = readName(await readJson(request))
+      if (session(entry, request) !== undefined) {
+        send(response, 200, { roomId: entry.room.id })
+        return
+      }
+      if (entry.room.playing) throw new RequestFailure(409, 'ROOM_STARTED', '对局已经开始')
+      const seat = entry.room.join(name)
+      if (seat === null) throw new RequestFailure(409, 'ROOM_FULL', '房间已满')
+      createSession(response, entry, seat)
+      publish(entry)
+      return
+    }
+
+    const seat = session(entry, request)
+    if (seat === undefined) throw new RequestFailure(401, 'SESSION_REQUIRED', '请先加入此房间')
+    if (action === 'view' && request.method === 'GET') {
+      const at = now()
+      advance(entry, at)
+      send(response, 200, entry.room.view(seat, at))
+      return
+    }
+    if (action === 'commands' && request.method === 'POST') {
+      const input = await readJson(request)
+      const at = now()
+      advance(entry, at)
+      const playing = entry.room.playing
+      const receipt = entry.room.command(seat, input, at)
+      if (!playing && entry.room.playing) attachPlayers(entry)
+      if (receipt.ok && !receipt.replayed) publish(entry)
+      arm(entry)
+      send(response, 200, receipt)
+      return
+    }
+    throw new RequestFailure(405, 'METHOD_NOT_ALLOWED', '此操作不支持请求方法')
+  }
+
+  const server = createServer((request, response) => {
+    void handle(request, response).catch((error: unknown) => {
+      if (response.writableEnded) return
+      if (error instanceof RequestFailure) send(response, error.status, { code: error.code, message: error.message })
+      else send(response, 500, { code: 'INTERNAL_ERROR', message: '房间暂时无法完成操作' })
+    })
+  })
+
+  server.on('upgrade', (request, socket, head) => {
+    const id = /^\/api\/rooms\/([0-9A-F]{6})\/stream$/.exec(pathOf(request))?.[1]
+    const entry = id ? rooms.get(id) : undefined
+    const seat = entry ? session(entry, request) : undefined
+    if (!entry || seat === undefined || !sameOrigin(request) || closing) {
+      socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
+      return
+    }
+    websocket.handleUpgrade(request, socket, head, client => {
+      const at = now()
+      advance(entry, at)
+      const initial = JSON.stringify(entry.room.view(seat, at))
+      entry.sockets.set(client, { seat, last: initial })
+      client.on('close', () => { entry.sockets.delete(client) })
+      client.on('error', () => { client.terminate() })
+      client.send(initial)
+    })
+  })
+
+  function close() {
+    if (closing) return
+    closing = true
+    for (const entry of rooms.values()) {
+      entry.cancelTick?.()
+      for (const ai of entry.ai) ai.stop()
+      for (const socket of entry.sockets.keys()) socket.terminate()
+    }
+    websocket.close()
+    server.close()
+  }
+
+  return { server, close }
+}
