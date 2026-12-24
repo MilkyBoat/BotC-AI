@@ -94,6 +94,10 @@ function digest(script: ScriptDocument): string {
   return createHash('sha256').update(JSON.stringify(script.source)).digest('hex')
 }
 
+function draftVersion(scriptDigest: string, data: Extraction): string {
+  return createHash('sha256').update(scriptDigest).update(JSON.stringify(data)).digest('hex').slice(0, 16)
+}
+
 export function makeRuleDraft(value: unknown, script: ScriptDocument, inputs: string[]): RuleDraft {
   const result = extraction(value)
   const roleIds = new Set(script.roles.map(role => role.id))
@@ -116,8 +120,7 @@ export function makeRuleDraft(value: unknown, script: ScriptDocument, inputs: st
   return {
     schemaVersion: 1,
     // Hash the generated content as well as the script so successive extractions bind to distinct versions.
-    binding: { moduleId: 'local.rule-draft', version: createHash('sha256').update(scriptDigest)
-      .update(JSON.stringify(result)).digest('hex').slice(0, 16) },
+    binding: { moduleId: 'local.rule-draft', version: draftVersion(scriptDigest, result) },
     scriptDigest, inputs, reviewedSeats: null, ...result,
   }
 }
@@ -130,7 +133,9 @@ export function ruleModuleFromDraft(value: unknown): RuleModule<null> {
       (data.reviewedSeats !== null && (!Array.isArray(data.reviewedSeats) || !data.reviewedSeats.every(positiveInteger)))) {
     throw new Error('规则文件的版本或复核字段无效')
   }
-  const { gaps, privateOpeningChoice: choice } = extraction(data)
+  const rule = extraction(data)
+  if (data.binding.version !== draftVersion(data.scriptDigest, rule)) throw new Error('规则草稿内容与绑定版本不匹配')
+  const { gaps, privateOpeningChoice: choice } = rule
   const roleIds = choice ? [choice.roleId] : []
   const binding = { ...data.binding }
   return {

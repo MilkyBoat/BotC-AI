@@ -15,11 +15,12 @@
 ```bash
 pnpm script:compile ./script.json --out ./.runs/rules.json \
   --text ./role-a.md --text ./role-b.txt
+RULE_VERSION=$(node -p 'require("./.runs/rules.json").binding.version')
 pnpm script:check ./script.json --seats 1,2 --draft ./.runs/rules.json \
-  --module-id local.rule-draft --version <生成结果打印的版本>
+  --module-id local.rule-draft --version "$RULE_VERSION"
 ```
 
-规则文件保留候选字段、输入来源和角色缺项。`reviewedSeats` 初始为 `null`，因此原始产物只能用于预检。当前适配器执行单角色、指定席位、带期限的开场私有选择。验证这条规则的回放后，可以在同一规则文件中填入已复核的席位数组，例如 `[1, 2]`，再重跑预检。预检要求原剧本内容、绑定版本及已复核席位均相符。结果可以包含其他角色的候选字段，但对应规则及交互仍记作未覆盖。适配器通过 `ruleModuleFromDraft` 返回现有 `RuleModule`，可交给 `RuleMatch.start` 重验后运行。[本地规则适配器](../../../packages/engine/src/rule-draft.ts)
+规则文件保留候选字段、输入来源和角色缺项。`reviewedSeats` 初始为 `null`，因此原始产物只能用于预检。当前适配器执行单角色、指定席位、带期限的开场私有选择。复核时可在本地副本填入拟验证的席位数组，例如 `[1, 2]`，运行预检与对局回放后确认是否保留为已复核产物。预检要求原剧本、候选内容、绑定版本及已复核席位均相符。结果可以包含其他角色的候选字段，但对应规则及交互仍记作未覆盖。适配器通过 `ruleModuleFromDraft` 返回现有 `RuleModule`，可交给 `RuleMatch.start` 重验后运行。[本地规则适配器](../../../packages/engine/src/rule-draft.ts)
 
 ## 验收
 

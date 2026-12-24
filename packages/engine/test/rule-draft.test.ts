@@ -22,6 +22,9 @@ test('a rule draft requires review of the exact script and seats before running 
   const draft = makeRuleDraft(result, script, ['text:1:rules.txt'])
   const config = { script, seats, binding: draft.binding }
   assert.equal(RuleMatch.start({ ...config, module: ruleModuleFromDraft(draft) }, 0).ok, false)
+  assert.throws(() => ruleModuleFromDraft({ ...draft, reviewedSeats: seats,
+    privateOpeningChoice: { ...result.privateOpeningChoice, options: [{ id: 'blue', label: 'Blue', message: 'changed' }] },
+  }), /版本不匹配/)
 
   const module = ruleModuleFromDraft({ ...draft, reviewedSeats: seats })
   assert.equal(RuleMatch.start({ ...config, seats: [1, 3], module }, 0).ok, false)
