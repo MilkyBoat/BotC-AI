@@ -1,0 +1,170 @@
+import { createHash } from 'node:crypto'
+import { isRuleId } from '../../contracts/src/rules.ts'
+import type { RuleWindow } from '../../contracts/src/rules.ts'
+import type { ScriptDocument } from '../../script-format/src/index.ts'
+import type { ModuleCoverageIssue, RuleBinding, RuleModule } from './rule-module.ts'
+
+interface Candidate {
+  roleId: string
+  sources: string[]
+  trigger: string | null
+  conditions: string[]
+  target: string | null
+  effects: string[]
+  audience: string | null
+}
+
+interface Choice {
+  roleId: string
+  seat: number
+  timeoutMs: number
+  options: { id: string; label: string; message: string }[]
+}
+
+interface Extraction {
+  candidates: Candidate[]
+  gaps: { roleId: string; message: string }[]
+  privateOpeningChoice: Choice | null
+}
+
+interface RuleDraft extends Extraction {
+  schemaVersion: 1
+  binding: RuleBinding
+  scriptDigest: string
+  inputs: string[]
+  reviewedSeats: number[] | null
+}
+
+const string = { type: 'string' }
+const optionalText = { type: ['string', 'null'] }
+const integer = { type: 'integer' }
+const array = (items: object) => ({ type: 'array', items })
+const object = (properties: Record<string, object>) => ({
+  type: 'object', properties, required: Object.keys(properties), additionalProperties: false,
+})
+
+export const extractionSchema = object({
+  candidates: array(object({
+    roleId: string, sources: array(string), trigger: optionalText, conditions: array(string),
+    target: optionalText, effects: array(string), audience: optionalText,
+  })),
+  gaps: array(object({ roleId: string, message: string })),
+  privateOpeningChoice: { anyOf: [object({
+    roleId: string, seat: integer, timeoutMs: integer,
+    options: array(object({ id: string, label: string, message: string })),
+  }), { type: 'null' }] },
+})
+
+function text(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0
+}
+
+function texts(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every(text)
+}
+
+function optional(value: unknown): boolean {
+  return value === null || text(value)
+}
+
+function positiveInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+}
+
+function validChoice(choice: Choice | null): boolean {
+  return choice === null || (choice != null && isRuleId(choice.roleId) && positiveInteger(choice.seat) &&
+    positiveInteger(choice.timeoutMs) && choice.timeoutMs <= 86_400_000 && Array.isArray(choice.options) &&
+    choice.options.length > 0 && choice.options.every(option => option && isRuleId(option.id) &&
+      text(option.label) && text(option.message)) && new Set(choice.options.map(option => option.id)).size === choice.options.length)
+}
+
+function extraction(value: unknown): Extraction {
+  const data = value as Partial<Extraction> | null
+  if (!data || !Array.isArray(data.candidates) || !data.candidates.every(item =>
+    item && isRuleId(item.roleId) && texts(item.sources) && optional(item.trigger) && texts(item.conditions) &&
+    optional(item.target) && texts(item.effects) && optional(item.audience)) ||
+    !Array.isArray(data.gaps) || !data.gaps.every(item => item && isRuleId(item.roleId) && text(item.message)) ||
+    data.privateOpeningChoice === undefined || !validChoice(data.privateOpeningChoice)) {
+    throw new Error('规则候选结构无效')
+  }
+  return { candidates: data.candidates, gaps: [...data.gaps], privateOpeningChoice: data.privateOpeningChoice }
+}
+
+function digest(script: ScriptDocument): string {
+  return createHash('sha256').update(JSON.stringify(script.source)).digest('hex')
+}
+
+export function makeRuleDraft(value: unknown, script: ScriptDocument, inputs: string[]): RuleDraft {
+  const result = extraction(value)
+  const roleIds = new Set(script.roles.map(role => role.id))
+  const extracted = new Set<string>()
+  for (const { roleId, sources } of result.candidates) {
+    if (!roleIds.has(roleId) || extracted.has(roleId) || sources.some(source => !inputs.includes(source))) {
+      throw new Error('候选含不属于本次输入的角色、来源或重复角色')
+    }
+    extracted.add(roleId)
+  }
+  if (result.gaps.some(gap => !roleIds.has(gap.roleId)) ||
+      (result.privateOpeningChoice && !extracted.has(result.privateOpeningChoice.roleId))) {
+    throw new Error('缺项或行动引用了本次未提供的角色')
+  }
+  const reported = new Set(result.gaps.map(gap => gap.roleId))
+  for (const roleId of roleIds) {
+    if (!extracted.has(roleId) && !reported.has(roleId)) result.gaps.push({ roleId, message: '模型未提取此角色的规则' })
+  }
+  const scriptDigest = digest(script)
+  return {
+    schemaVersion: 1,
+    // Hash the generated content as well as the script so successive extractions bind to distinct versions.
+    binding: { moduleId: 'local.rule-draft', version: createHash('sha256').update(scriptDigest)
+      .update(JSON.stringify(result)).digest('hex').slice(0, 16) },
+    scriptDigest, inputs, reviewedSeats: null, ...result,
+  }
+}
+
+/** Trusted tooling adapts one fixed action. Candidates are data and never executed as code. */
+export function ruleModuleFromDraft(value: unknown): RuleModule<null> {
+  const data = structuredClone(value) as RuleDraft | null
+  if (!data || data.schemaVersion !== 1 || !isRuleId(data.binding?.moduleId) || !isRuleId(data.binding?.version) ||
+      typeof data.scriptDigest !== 'string' || !/^[a-f0-9]{64}$/.test(data.scriptDigest) ||
+      (data.reviewedSeats !== null && (!Array.isArray(data.reviewedSeats) || !data.reviewedSeats.every(positiveInteger)))) {
+    throw new Error('规则文件的版本或复核字段无效')
+  }
+  const { gaps, privateOpeningChoice: choice } = extraction(data)
+  const roleIds = choice ? [choice.roleId] : []
+  const binding = { ...data.binding }
+  return {
+    binding, roleIds,
+    assess({ script, seats }) {
+      const ids = script.roles.map(role => role.id)
+      const issues: ModuleCoverageIssue[] = []
+      if (digest(script) !== data.scriptDigest) {
+        issues.push({ code: 'SCRIPT_UNSUPPORTED', roleIds: ids, message: '规则文件与原剧本内容不匹配' })
+      }
+      for (const { roleId, message } of gaps) issues.push({ code: 'ROLE_UNVERIFIED', roleIds: [roleId], message })
+      if (!choice || ids.length !== 1 || ids[0] !== choice.roleId) {
+        issues.push({ code: 'INTERACTION_UNVERIFIED', roleIds: ids, message: '仅支持单规则的开场私有选择，其他交互待实现和复核' })
+      }
+      if (data.reviewedSeats === null || JSON.stringify(seats) !== JSON.stringify(data.reviewedSeats) ||
+          (choice && !seats.includes(choice.seat))) {
+        issues.push({ code: 'SEATS_UNSUPPORTED', roleIds: [], message: '当前席位未按规则文件中的开场选择复核' })
+      }
+      return issues.length ? { outcome: 'incomplete', issues } : { outcome: 'covered' }
+    },
+    initialize(_setup, now) {
+      const windows: RuleWindow[] = choice ? [{
+        id: 'opening-choice', actor: choice.seat, expiresAt: now + choice.timeoutMs,
+        candidates: choice.options.map(({ id, label }) => ({ id, label })),
+      }] : []
+      return { state: null, windows, events: [] }
+    },
+    resolve(_state, resolution) {
+      const option = choice && resolution.type === 'choice' && choice.options.find(({ id }) => id === resolution.candidateId)
+      const events = option && choice ? [{
+        audience: [choice.seat],
+        data: { type: 'rule.effect' as const, kind: 'private-opening-choice', data: { message: option.message } },
+      }] : []
+      return { state: null, windows: [], events }
+    },
+  }
+}

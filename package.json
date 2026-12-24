@@ -11,7 +11,8 @@
     "typecheck": "tsc --noEmit",
     "test": "node --test packages/*/test/*.test.ts",
     "simulate": "node packages/simulation/src/play.ts",
-    "script:check": "node packages/engine/src/inspect-script.ts"
+    "script:check": "node packages/engine/src/inspect-script.ts",
+    "script:compile": "node packages/engine/src/compile-script.ts"
   },
   "devDependencies": {
     "@types/node": "24.10.1",

@@ -8,6 +8,19 @@
 
 实现从当前分支的契约出发。首版范围为本地脚本、产物及入门适配，联机、生产服务和通用解释框架留给后续任务。
 
+## 本地运行
+
+通过官方 Codex CLI 登录 ChatGPT 后运行以下命令。`--text` 可重复，也可省略。输入正文会随单次生成请求发给 Codex。输出路径需尚未存在。
+
+```bash
+pnpm script:compile ./script.json --out ./.runs/rules.json \
+  --text ./role-a.md --text ./role-b.txt
+pnpm script:check ./script.json --seats 1,2 --draft ./.runs/rules.json \
+  --module-id local.rule-draft --version <生成结果打印的版本>
+```
+
+规则文件保留候选字段、输入来源和角色缺项。`reviewedSeats` 初始为 `null`，因此原始产物只能用于预检。当前适配器执行单角色、指定席位、带期限的开场私有选择。验证这条规则的回放后，可以在同一规则文件中填入已复核的席位数组，例如 `[1, 2]`，再重跑预检。预检要求原剧本内容、绑定版本及已复核席位均相符。结果可以包含其他角色的候选字段，但对应规则及交互仍记作未覆盖。适配器通过 `ruleModuleFromDraft` 返回现有 `RuleModule`，可交给 `RuleMatch.start` 重验后运行。[本地规则适配器](../../../packages/engine/src/rule-draft.ts)
+
 ## 验收
 
 - 优先用用户提供的《黯月初升》核对读取和缺项，用其他附件复核输入兼容。记录是否实际完成订阅调用。
