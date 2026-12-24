@@ -1,6 +1,6 @@
 # RULE-002 本地技能规则生成
 
-做一个一次性生成规则库的本地 CLI。输入用户提供的剧本 JSON，可选传入与部分角色对应的本地 Wiki 文本或其他文本。工具读取这些文件并在一次模型调用中交给 AI 直接提取字段和规则信息。输入按已准备好的干净文本处理。[剧本与模块契约](../../03-contracts/scripts.md)
+做一个一次性生成规则库的本地 CLI。输入用户提供的剧本 JSON，可选传入角色说明目录。每个 Markdown 文件对应一个角色，也可以直接提供本地文本文件。工具读取这些文件并在一次模型调用中交给 AI 直接提取字段和规则信息。[剧本与模块契约](../../03-contracts/scripts.md)
 
 - **模型调用。** 使用官方 Codex CLI 的 ChatGPT 登录与订阅，通过 `codex exec` 请求按 JSON Schema 返回结构化结果。文件内容作为资料传入。无需网页自动化、API Key、Wiki 抓取或专用文本解析器。缺少 CLI、登录或联网条件时，按实际情况报告运行失败，保留离线测试的独立结果。
 - **输出。** 保存机器可读的声明式候选规则，保留角色 ID、材料出处及缺项。脚本只做简单形状和剧本角色 ID 校验。文本未提供的行为或交互留为缺项。
@@ -10,11 +10,11 @@
 
 ## 本地运行
 
-通过官方 Codex CLI 登录 ChatGPT 后运行以下命令。`--text` 可重复，也可省略。输入正文会随单次生成请求发给 Codex。输出路径需尚未存在。
+通过官方 Codex CLI 登录 ChatGPT 后运行以下命令。目录内只读取直接包含的 `.md` 文件，按文件名排序，保留每篇文件名作为来源。`--text` 也接受单个文件，可重复或省略。输入正文会随单次生成请求发给 Codex。输出路径需尚未存在。
 
 ```bash
 pnpm script:compile ./script.json --out ./.runs/rules.json \
-  --text ./role-a.md --text ./role-b.txt
+  --text ./角色说明
 RULE_VERSION=$(node -p 'require("./.runs/rules.json").binding.version')
 pnpm script:check ./script.json --seats 1,2 --draft ./.runs/rules.json \
   --module-id local.rule-draft --version "$RULE_VERSION"
