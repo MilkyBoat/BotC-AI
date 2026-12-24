@@ -25,6 +25,7 @@ interface AiSeatInput {
 interface ApiOptions {
   profile: TableProfile
   adjudicatorToken?: string | undefined
+  playerAgentToken?: string | undefined
   now?(): number
   schedule?(run: () => void, delay: number): () => void
   attachAi?(seat: AiSeatInput): AiSeat
@@ -69,9 +70,13 @@ function sameOrigin(request: IncomingMessage): boolean {
     request.headers.origin === `https://${request.headers.host}`
 }
 
-function isLoopback(request: IncomingMessage): boolean {
+function requireLocalAgent(request: IncomingMessage, expected: Buffer | null, missing: RequestFailure) {
   const address = request.socket.remoteAddress
-  return address === '127.0.0.1' || address === '::1' || address === '::ffff:127.0.0.1'
+  if (!expected || (address !== '127.0.0.1' && address !== '::1' && address !== '::ffff:127.0.0.1')) {
+    throw new RequestFailure(404, 'NOT_FOUND', '未找到接口')
+  }
+  const authorization = Buffer.from(request.headers.authorization ?? '')
+  if (authorization.length !== expected.length || !timingSafeEqual(authorization, expected)) throw missing
 }
 
 async function readJson(request: IncomingMessage): Promise<unknown> {
@@ -110,10 +115,14 @@ function invalidate(requestId: string): Receipt {
   return { ok: false, code: 'INVALID_ACTOR', requestId }
 }
 
-export function createTableApi({ profile, adjudicatorToken, now = Date.now, schedule = defaultSchedule, attachAi }: ApiOptions) {
+export function createTableApi({
+  profile, adjudicatorToken, playerAgentToken, now = Date.now, schedule = defaultSchedule, attachAi,
+}: ApiOptions) {
+  if (playerAgentToken && playerAgentToken === adjudicatorToken) throw new Error('玩家和裁定凭据必须不同')
   const rooms = new Map<string, RoomEntry>()
   const websocket = new WebSocketServer({ noServer: true, maxPayload: 1024 })
   const adjudicatorAuthorization = adjudicatorToken ? Buffer.from(`Bearer ${adjudicatorToken}`) : null
+  const playerAgentAuthorization = playerAgentToken ? Buffer.from(`Bearer ${playerAgentToken}`) : null
   let closing = false
 
   function flush(entry: RoomEntry) {
@@ -156,7 +165,7 @@ export function createTableApi({ profile, adjudicatorToken, now = Date.now, sche
   }
 
   function attachPlayers(entry: RoomEntry) {
-    if (!attachAi) return
+    if (!attachAi || playerAgentAuthorization) return
     const roomId = entry.room.id
     entry.ai = entry.room.aiSeats.map(seat => {
       const tableView = () => {
@@ -205,22 +214,24 @@ export function createTableApi({ profile, adjudicatorToken, now = Date.now, sche
     return entry
   }
 
-  async function handleAdjudicator(request: IncomingMessage, response: ServerResponse, roomId: string, action: string) {
-    if (!adjudicatorAuthorization || !isLoopback(request)) {
-      throw new RequestFailure(404, 'NOT_FOUND', '未找到接口')
+  async function handleLocalAgent(
+    request: IncomingMessage, response: ServerResponse, roomId: string, action: string, seat: number | null,
+  ) {
+    if (seat === null) {
+      requireLocalAgent(request, adjudicatorAuthorization, new RequestFailure(401, 'ADJUDICATOR_REQUIRED', '需要本机裁定凭据'))
+    } else {
+      requireLocalAgent(request, playerAgentAuthorization, new RequestFailure(401, 'PLAYER_AGENT_REQUIRED', '需要本机玩家凭据'))
     }
-    const authorization = Buffer.from(request.headers.authorization ?? '')
-    if (authorization.length !== adjudicatorAuthorization.length ||
-        !timingSafeEqual(authorization, adjudicatorAuthorization)) {
-      throw new RequestFailure(401, 'ADJUDICATOR_REQUIRED', '需要本机裁定凭据')
-    }
-
     const entry = rooms.get(roomId)
     if (!entry) throw new RequestFailure(404, 'ROOM_NOT_FOUND', '未找到房间，请检查房号')
+    if (seat !== null) {
+      if (!entry.room.playing) throw new RequestFailure(409, 'ROOM_NOT_STARTED', '对局尚未开始')
+      if (!entry.room.isAiSeat(seat)) throw new RequestFailure(403, 'AI_SEAT_REQUIRED', '只能访问 AI 席位')
+    }
     if (action === 'view' && request.method === 'GET') {
       const at = now()
       advance(entry, at)
-      const view = entry.room.adjudicatorView(at)
+      const view = seat === null ? entry.room.adjudicatorView(at) : entry.room.view(seat, at)
       if (!view) throw new RequestFailure(409, 'ROOM_NOT_STARTED', '对局尚未开始')
       send(response, 200, view)
       return
@@ -229,7 +240,7 @@ export function createTableApi({ profile, adjudicatorToken, now = Date.now, sche
       const input = await readJson(request)
       const at = now()
       advance(entry, at)
-      const receipt = entry.room.adjudicatorCommand(input, at)
+      const receipt = seat === null ? entry.room.adjudicatorCommand(input, at) : entry.room.aiCommand(seat, input, at)
       if (receipt.ok && !receipt.replayed) publish(entry)
       arm(entry)
       send(response, 200, receipt)
@@ -243,7 +254,12 @@ export function createTableApi({ profile, adjudicatorToken, now = Date.now, sche
     const path = pathOf(request)
     const adjudicatorRoute = /^\/internal\/rooms\/([0-9A-F]{6})\/adjudicator\/(view|commands)$/.exec(path)
     if (adjudicatorRoute) {
-      await handleAdjudicator(request, response, adjudicatorRoute[1]!, adjudicatorRoute[2]!)
+      await handleLocalAgent(request, response, adjudicatorRoute[1]!, adjudicatorRoute[2]!, null)
+      return
+    }
+    const playerAgentRoute = /^\/internal\/rooms\/([0-9A-F]{6})\/player-agents\/([1-9][0-9]*)\/(view|commands)$/.exec(path)
+    if (playerAgentRoute) {
+      await handleLocalAgent(request, response, playerAgentRoute[1]!, playerAgentRoute[3]!, Number(playerAgentRoute[2]))
       return
     }
     if (request.method === 'POST' && path === '/api/rooms') {

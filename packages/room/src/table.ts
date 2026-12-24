@@ -1,6 +1,5 @@
 import type { Receipt, Rejection } from '../../contracts/src/index.ts'
 import { parseRuleCommand } from '../../contracts/src/rules.ts'
-import type { RuleCommand } from '../../contracts/src/rules.ts'
 import { parseTableCommand } from '../../contracts/src/table.ts'
 import type { TableAction, TableEvent, TableMember, TableView } from '../../contracts/src/table.ts'
 import type { RuleMatch } from '../../engine/src/rule-match.ts'
@@ -50,6 +49,10 @@ export class TableRoom {
     return [...this.#members.values()].filter(member => member.controller === 'ai').map(member => member.seat)
   }
 
+  isAiSeat(seat: number): boolean {
+    return this.#members.get(seat)?.controller === 'ai'
+  }
+
   join(name: string): number | null {
     if (this.playing) return null
     const seat = this.#profile.seats.find(id => !this.#members.has(id))
@@ -92,10 +95,11 @@ export class TableRoom {
     return { ok: true, requestId, replayed: false }
   }
 
-  aiCommand(seat: number, command: RuleCommand, now: number): Receipt {
-    if (this.#members.get(seat)?.controller !== 'ai') {
-      return { ok: false, code: 'INVALID_ACTOR', requestId: command.requestId }
-    }
+  aiCommand(seat: number, input: unknown, now: number): Receipt {
+    const command = parseRuleCommand(input)
+    if (!command) return { ok: false, code: 'INVALID_COMMAND', requestId: '' }
+    if (!this.isAiSeat(seat)) return { ok: false, code: 'INVALID_ACTOR', requestId: command.requestId }
+    if (command.action.type !== 'rule.choose') return { ok: false, code: 'NOT_ALLOWED', requestId: command.requestId }
     return this.command(seat, command, now)
   }
 

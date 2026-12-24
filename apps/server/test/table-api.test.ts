@@ -89,6 +89,7 @@ test('两席各自收取房间投影，第三席替身行动，私聊与重连�
   assert.equal(second.frames[0]?.viewer, 2)
   assert.equal((await fetch(api.base + path + '/view')).status, 401)
   assert.equal((await fetch(`${api.base}/internal/rooms/${roomId}/adjudicator/view`)).status, 404)
+  assert.equal((await fetch(`${api.base}/internal/rooms/${roomId}/player-agents/3/view`)).status, 404)
   assert.equal((await api.post(path + '/join', { name: '重连' }, host)).status, 200)
 
   async function command(cookie: string, requestId: string, action: TableAction) {
@@ -264,4 +265,76 @@ test('独立裁定入口只向受权主持开放当前资料，裁定一次后�
   assert.deepEqual(await oldWindow.json(), { ok: false, code: 'NOT_ALLOWED', requestId: 'outdated-setup' })
   assert.equal((await api.command(roomId, host, 'opening', chooseOpening)).ok, true)
   await until(() => hasPhase(first.frames.at(-1), 'discussion') === true && hasPhase(second.frames.at(-1), 'discussion') === true)
+})
+
+test('外部玩家只接管 AI 席位，以房间时钟校验本席行动和重复提交', async t => {
+  const playerToken = 'test-player-token'
+  const adjudicatorToken = 'test-adjudicator-token'
+  assert.throws(() => createTableApi({
+    profile: createFixtureProfile(), adjudicatorToken, playerAgentToken: adjudicatorToken,
+  }), /凭据必须不同/)
+  let time = 10_000
+  const api = await startApi({
+    now: () => time, playerAgentToken: playerToken, adjudicatorToken,
+    attachAi: () => assert.fail('外部控制开启时不应启动内置替身'),
+  })
+  t.after(api.close)
+  const player = { Authorization: `Bearer ${playerToken}` }
+  const adjudicator = { Authorization: `Bearer ${adjudicatorToken}` }
+  const { roomId, cookie: host } = await api.member('/api/rooms', '房主')
+  const { cookie: guest } = await api.member(`/api/rooms/${roomId}/join`, '另一位玩家')
+  const internal = `${api.base}/internal/rooms/${roomId}`
+  const agent = `${internal}/player-agents/3`
+  assert.equal((await fetch(`${agent}/view`, { headers: { Cookie: host } })).status, 401)
+  assert.equal((await fetch(`${agent}/view`, { headers: adjudicator })).status, 401)
+  assert.equal((await fetch(`${internal}/adjudicator/view`, { headers: player })).status, 401)
+  const waiting = await fetch(`${agent}/view`, { headers: player })
+  assert.equal(waiting.status, 409)
+  assert.equal((await waiting.json() as { code: string }).code, 'ROOM_NOT_STARTED')
+
+  const ready = { type: 'room.ready', ready: true } as const
+  const start = { type: 'room.start' } as const
+  assert.equal((await api.command(roomId, host, 'ready', ready)).ok, true)
+  assert.equal((await api.command(roomId, guest, 'ready', ready)).ok, true)
+  assert.equal((await api.command(roomId, host, 'start', start)).ok, true)
+  assert.equal((await fetch(`${internal}/player-agents/1/view`, { headers: player })).status, 403)
+  assert.equal((await fetch(`${internal}/player-agents/8/view`, { headers: player })).status, 403)
+  const available = await fetch(`${agent}/view`, { headers: player })
+  assert.equal(available.status, 200)
+  assert.equal(available.headers.get('cache-control'), 'no-store')
+  const view = await available.json() as TableView
+  assert.equal(view.viewer, 3)
+  assert.equal(view.rule?.viewer, 3)
+  assert.equal(view.rule.windows[0]?.id, 'opening-3')
+  assert.match(JSON.stringify(view), /测试身份 3/)
+  assert.doesNotMatch(JSON.stringify(view), /测试身份 [12]|opening-1|grimoire/)
+
+  const choice = { type: 'rule.choose', windowId: 'opening-3', candidateId: 'confirm' } as const
+  const command = { requestId: 'ai-choice', epoch: view.epoch, action: choice }
+  function submit(body: unknown, prefix = agent) {
+    return fetch(`${prefix}/commands`, { method: 'POST', headers: { ...json, ...player }, body: JSON.stringify(body) })
+  }
+  assert.equal((await submit(command, `${internal}/player-agents/1`)).status, 403)
+  assert.equal((await submit(command, `${internal}/adjudicator`)).status, 401)
+  assert.deepEqual(await (await submit({ ...command, actor: 1 })).json(),
+    { ok: false, code: 'INVALID_COMMAND', requestId: '' })
+  assert.deepEqual(await (await submit({ ...command, action: { type: 'tick' } })).json(),
+    { ok: false, code: 'NOT_ALLOWED', requestId: command.requestId })
+  assert.deepEqual(await (await submit({ ...command, action: chooseOpening })).json(),
+    { ok: false, code: 'NOT_ALLOWED', requestId: command.requestId })
+  assert.deepEqual(await (await submit({ ...command, epoch: view.epoch + 1 })).json(),
+    { ok: false, code: 'STALE_CONTROL', requestId: command.requestId })
+  const receipts = await Promise.all([submit(command), submit(command)])
+  const results = await Promise.all(receipts.map(response => response.json() as Promise<Receipt>))
+  assert.deepEqual(results.map(item => item.ok && item.replayed).sort(), [false, true])
+  assert.equal((await api.command(roomId, host, 'opening', chooseOpening)).ok, true)
+  assert.equal(hasPhase(await api.view(roomId, guest), 'discussion'), true)
+
+  const later = await api.member('/api/rooms', '另一桌')
+  assert.equal((await api.command(later.roomId, later.cookie, 'ready', ready)).ok, true)
+  assert.equal((await api.command(later.roomId, later.cookie, 'start', start)).ok, true)
+  time += 30_000
+  const overdue = await submit(command, `${api.base}/internal/rooms/${later.roomId}/player-agents/3`)
+  assert.equal((await overdue.json() as Receipt).ok, false)
+  assert.equal(hasPhase(await api.view(later.roomId, later.cookie), 'discussion'), true)
 })

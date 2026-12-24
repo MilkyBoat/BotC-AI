@@ -22,6 +22,7 @@ try {
     const profile = await readLocalTableProfile(script, values.rules, values)
     const { server, close } = createTableApi({
       profile, attachAi: createSimulatedPlayer, adjudicatorToken: process.env.BOTC_ADJUDICATOR_TOKEN,
+      playerAgentToken: process.env.BOTC_PLAYER_AGENT_TOKEN,
     })
     process.once('SIGINT', close)
     process.once('SIGTERM', close)
