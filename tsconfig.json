@@ -12,5 +12,5 @@
     "noEmit": true,
     "types": ["node"]
   },
-  "include": ["packages/**/*.ts", "apps/**/*.ts", "tooling/rules/**/*.ts"]
+  "include": ["packages/**/*.ts", "apps/**/*.ts", "tooling/rules/**/*.ts", ".claude/skills/role-rules/**/*.ts"]
 }

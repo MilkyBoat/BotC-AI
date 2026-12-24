@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { Ajv } from 'ajv'
 import { isRuleId } from '../../contracts/src/rules.ts'
-import type { RuleAudience, RuleEffectEvent, RuleViewer, RuleWindow } from '../../contracts/src/rules.ts'
+import type { EffectExpiry, EffectPolicy, GrimoireTool, Json, RuleAudience, RuleEffectEvent, RuleRuling, RuleViewer, RuleWindow } from '../../contracts/src/rules.ts'
 import type { ScriptDocument } from '../../script-format/src/index.ts'
 import { baseMechanismsSchema, mechanismRulesSchema } from './mechanism-schema.ts'
 import type { BaseMechanisms, Expression, Hook, MechanismRules, Step, Value } from './mechanism-schema.ts'
@@ -23,8 +23,25 @@ export function readMechanismRules(value: unknown): MechanismRules {
       new Set(value.roles.map(role => role.id)).size !== value.roles.length || !value.roles.length) {
     throw new Error('规则 JSON 需要唯一的角色和流程 ID，以及 start 流程')
   }
+  function checkExpression(expr: Expression) {
+    if (Array.isArray(expr)) { for (const item of expr) checkExpression(item); return }
+    if (typeof expr !== 'object' || expr === null) return
+    const { fn, args } = expr
+    const variadic = ['add', 'mul', 'and', 'or', 'concat']
+    const zero = ['actor', 'players', 'roleIds']
+    const unary = ['get', 'role', 'team', 'name', 'roleTeam', 'roleName', 'alignment', 'active', 'not', 'unique', 'count', 'record']
+    if ((!variadic.includes(fn) && args.length !== (zero.includes(fn) ? 0 : unary.includes(fn) ? 1 : 2)) ||
+        (variadic.includes(fn) && !args.length)) throw new Error(`表达式 ${fn} 的参数数量无效`)
+    for (const arg of args) checkExpression(arg)
+  }
   function check(steps: Step[]) {
     for (const step of steps) {
+      for (const [key, expr] of Object.entries(step)) {
+        if (['value', 'audience', 'data', 'actor', 'candidates', 'test', 'items', 'players', 'player', 'role', 'alignment'].includes(key) ||
+            (step.op === 'set' && key === 'key')) checkExpression(expr as Expression)
+      }
+      if (step.op === 'set' && (typeof step.key !== 'string' && (typeof step.key !== 'object' || step.key === null || Array.isArray(step.key)) ||
+          typeof step.key === 'string' && !step.key.trim())) throw new Error('状态变量键需要非空字符串或表达式')
       if (step.op === 'call' && !flows.has(step.flow)) throw new Error(`未定义流程 ${step.flow}`)
       if (step.op === 'choose' && (step.timeoutMs <= 0 || step.timeoutMs > 86_400_000)) {
         throw new Error('行动期限需要在 1 毫秒与 24 小时之间')
@@ -38,6 +55,7 @@ export function readMechanismRules(value: unknown): MechanismRules {
     if (!role.sources.length || role.sources.some(source => !value.inputs.includes(source))) {
       throw new Error(`角色 ${role.id} 的规则缺少有效来源`)
     }
+    if (role.adjudication && !role.adjudication.rules.trim()) throw new Error(`角色 ${role.id} 缺少裁定资料`)
     for (const steps of Object.values(role.steps)) check(steps)
   }
   return value
@@ -53,20 +71,41 @@ export function mechanismScriptDigest(script: ScriptDocument): string {
   return createHash('sha256').update(JSON.stringify(script.source)).digest('hex')
 }
 
+type ExecutionStep = Step | { op: 'grimoire'; tool: GrimoireTool; sourceSeat: number; roleId: string } | { op: 'settled'; check: boolean }
 interface Frame {
-  steps: Step[]
+  steps: ExecutionStep[]
   at: number
   actor: number | null
   bind?: { name: string; value: Value }
   role?: string
+  hook?: Hook
+  restore?: Map<string, Value>
+  deathContext?: Map<string, Value>
+  publishIdentity?: boolean
+  adjudicated?: boolean
+  allowDead?: boolean
+  flow?: string
 }
 interface State {
   variables: Map<string, Value>
   roster: Map<number, string>
-  definitions: Map<string, { name: Value; team: Value; firstNight: number; night: number }>
+  alignments: Map<number, Value>
+  identitiesReady: boolean
+  definitions: Map<string, { name: Value; team: Value; ability: string; firstNight: number; night: number }>
   frames: Frame[]
   nextWindow: number
   choice: { window: RuleWindow; save: string; candidates: Map<string, Value> } | null
+  tokens: Map<string, { sourceSeat: number; roleId: string; target: number; label: string; value: Json; expires: EffectExpiry }>
+  effects: Map<string, { sourceSeat: number; roleId: string; target: number; status: string; expires: EffectExpiry; policy: EffectPolicy }>
+  winHolds: Map<number, string>
+  adjudications: Set<string>
+  intervention: { window: RuleWindow; frames: Frame[]; choice: State['choice']; ownerAlive: boolean; ownerRole: string | null; dayOpen: Value } | null
+  pendingEvents: RuleTransition<State>['events'][number][]
+  dirtyIdentity: Set<number>
+  inquiry: RuleWindow | null
+  answers: { seat: number; roleId: string; target: number; question: string; answer: Value }[]
+  abilities: Map<number, string>
+  toolDepth: number
 }
 
 const list = (value: Value) => {
@@ -81,8 +120,8 @@ const number = (value: Value) => {
 export function createMechanismModule(input: unknown, deal: readonly string[]): RuleModule<State> {
   const rules = readMechanismRules(structuredClone(input))
   const roles = new Map(rules.roles.map(role => [role.id, role]))
-  if (deal.length !== roles.size || new Set(deal).size !== roles.size || deal.some(role => !roles.has(role))) {
-    throw new Error('发给玩家的角色必须和规则文件的阵容一致')
+  if (!deal.length || new Set(deal).size !== deal.length || deal.some(role => !roles.has(role))) {
+    throw new Error('发给玩家的角色必须是规则池中不重复的角色')
   }
   const flows = new Map(rules.game.flows.map(flow => [flow.id, flow.steps]))
   const binding = {
@@ -91,21 +130,86 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
   }
   const assigned = [...deal]
 
+  function statuses(state: State, key: string): Value[] {
+    const enabled = (id: string, visiting: Set<string>): boolean => {
+      if (visiting.has(id)) return false
+      const effect = state.effects.get(id)!
+      if (effect.policy !== 'source-active') return true
+      if (!alive(state, effect.sourceSeat)) return false
+      const next = new Set([...visiting, id])
+      return !['poisoned', 'drunken', 'disabled'].some(status =>
+        list(state.variables.get(status) ?? []).includes(effect.sourceSeat) || [...state.effects].some(([otherId, other]) =>
+          otherId !== id && other.target === effect.sourceSeat && other.status === status && enabled(otherId, next)))
+    }
+    return [...new Set([...list(state.variables.get(key) ?? []),
+      ...[...state.effects].filter(([id, effect]) => effect.status === key && enabled(id, new Set())).map(([, effect]) => effect.target)])]
+  }
+  function capable(state: State, seat: number) {
+    return !['poisoned', 'drunken', 'disabled'].some(key => statuses(state, key).includes(seat))
+  }
+  function alive(state: State, seat: number) {
+    return list(state.variables.get('alive') ?? []).includes(seat)
+  }
+  function reconcile(state: State, boundary?: string) {
+    const day = Number(state.variables.get('dayNumber'))
+    for (const [id, token] of state.tokens) {
+      if (token.expires && (day > token.expires.day || day === token.expires.day && boundary === token.expires.phase)) state.tokens.delete(id)
+    }
+    for (const [seat, roleId] of state.winHolds) if (state.roster.get(seat) !== roleId) state.winHolds.delete(seat)
+    let changed = true
+    while (changed) {
+      changed = false
+      for (const [id, effect] of state.effects) {
+        const expired = effect.expires && (day > effect.expires.day || day === effect.expires.day && boundary === effect.expires.phase)
+        const lost = effect.policy !== 'persistent' && state.roster.get(effect.sourceSeat) !== effect.roleId ||
+          effect.policy === 'source-alive' && !alive(state, effect.sourceSeat)
+        if (expired || lost) { state.effects.delete(id); changed = true }
+      }
+    }
+  }
   function value(state: State, actor: number | null, expr: Expression): Value {
     if (Array.isArray(expr)) return expr.map(item => value(state, actor, item))
     if (typeof expr !== 'object' || expr === null) return expr
     const args = expr.args.map(item => value(state, actor, item))
     const [a = null, b = null] = args
     switch (expr.fn) {
-      case 'get': return state.variables.get(String(a)) ?? null
+      case 'get': return a === 'publicAlive' ? list(state.variables.get('alive') ?? []).filter(seat => !statuses(state, 'apparentDead').includes(seat))
+        : a === 'winHeld' ? state.winHolds.size > 0 : ['poisoned', 'drunken', 'disabled', 'protected', 'suppressed', 'abilityAfterDeath', 'apparentDead'].includes(String(a))
+        ? statuses(state, String(a)) : state.variables.get(String(a)) ?? null
       case 'actor': return actor
       case 'players': return [...state.roster.keys()]
       case 'role': return typeof a === 'number' ? state.roster.get(a) ?? null : null
       case 'team': return typeof a === 'number' ? state.definitions.get(state.roster.get(a) ?? '')?.team ?? null : null
       case 'name': return typeof a === 'number' ? state.definitions.get(state.roster.get(a) ?? '')?.name ?? null : null
+      case 'roleIds': return [...roles.keys()]
+      case 'roleTeam': return state.definitions.get(String(a))?.team ?? null
+      case 'roleName': return state.definitions.get(String(a))?.name ?? null
+      case 'alignment': return typeof a === 'number' ? state.alignments.get(a) ?? null : null
+      case 'active': return typeof a === 'number' && (alive(state, a) || statuses(state, 'abilityAfterDeath').includes(a)) && capable(state, a)
+      case 'neighbors': {
+        const seats = [...state.roster.keys()]
+        const index = seats.indexOf(number(a))
+        const alive = list(b).filter(seat => !statuses(state, 'apparentDead').includes(seat))
+        const nearest = (direction: number) => {
+          for (let offset = 1; offset < seats.length; offset++) {
+            const seat = seats[(index + direction * offset + seats.length) % seats.length]!
+            if (alive.includes(seat)) return seat
+          }
+          return null
+        }
+        return [...new Set([nearest(-1), nearest(1)].filter(seat => seat !== null))]
+      }
+      case 'distance': {
+        const seats = [...state.roster.keys()]
+        const distance = Math.abs(seats.indexOf(number(a)) - seats.indexOf(number(b)))
+        return Math.min(distance, seats.length - distance)
+      }
       case 'hasHook': {
         const steps = typeof a === 'number' ? roles.get(state.roster.get(a) ?? '')?.steps : undefined
-        return Boolean(steps && Object.hasOwn(steps, String(b)) && steps[b as Hook].length)
+        return Boolean(steps && Object.hasOwn(steps, String(b)) && steps[b as Hook].length ||
+          typeof a === 'number' && roles.get(state.roster.get(a) ?? '')?.adjudication?.hooks.includes(b as Hook) ||
+          typeof a === 'number' && state.abilities.has(a) && (roles.get(state.abilities.get(a)!)?.steps[b as Hook]?.length ||
+            roles.get(state.abilities.get(a)!)?.adjudication?.hooks.includes(b as Hook)))
       }
       case 'eq': return a === b
       case 'not': return !a
@@ -113,6 +217,10 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
       case 'or': return args.some(Boolean)
       case 'gt': return number(a) > number(b)
       case 'gte': return number(a) >= number(b)
+      case 'lt': return number(a) < number(b)
+      case 'lte': return number(a) <= number(b)
+      case 'sub': return number(a) - number(b)
+      case 'mul': return args.reduce<number>((product, next) => product * number(next), 1)
       case 'add': return args.reduce<number>((sum, next) => sum + number(next), 0)
       case 'mod': return number(a) % number(b)
       case 'includes': return list(a).includes(b)
@@ -122,6 +230,9 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
       case 'take': return list(a).slice(0, number(b))
       case 'count': return list(a).length
       case 'at': return list(a)[number(b)] ?? null
+      case 'field': return typeof a === 'object' && a !== null ? (a as Record<string, Value>)[String(b)] ?? null : null
+      case 'concat': return args.map(String).join('')
+      case 'indexOf': return list(a).indexOf(b)
       case 'record': return Object.fromEntries(list(a).map(pair => {
         const [key, item = null] = list(pair)
         return [String(key), item]
@@ -129,38 +240,285 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
     }
   }
 
-  function identity(state: State, player: number): RuleTransition<State>['events'][number] {
-    const roleId = state.roster.get(player)!
-    const definition = state.definitions.get(roleId)
-    return {
-      audience: [player, 'moderator'],
-      data: { type: 'rule.effect', kind: 'identity', data: {
+  function identity(state: State, player: number): RuleTransition<State>['events'] {
+    const actual = state.roster.get(player)!
+    const perceived = state.variables.get(`perceived:${player}`)
+    const visible = typeof perceived === 'string' ? perceived : actual
+    const make = (roleId: string, audience: RuleAudience) => {
+      const definition = state.definitions.get(roleId)
+      return { audience, data: { type: 'rule.effect' as const, kind: 'identity', data: {
         player, roleId, name: definition?.name ?? roleId, team: definition?.team ?? null,
-      } },
+        alignment: audience === 'public' || audience.includes('moderator') ? state.alignments.get(player) ?? null
+          : state.variables.get(`perceivedAlignment:${player}`) ?? state.alignments.get(player) ?? null,
+      } } }
     }
+    return visible === actual && !state.variables.has(`perceivedAlignment:${player}`) ? [make(actual, [player, 'moderator'])]
+      : [make(visible, [player]), make(actual, ['moderator'])]
   }
 
+  function identityChanged(state: State, player: number, events: RuleTransition<State>['events'][number][]) {
+    if (!state.identitiesReady) return
+    if (state.toolDepth > 0) state.dirtyIdentity.add(player)
+    else events.push(...identity(state, player))
+  }
+  function rulingWindow(state: State, seat: number, hook: string, now: number): RuleWindow {
+    const roleId = state.roster.get(seat)!
+    const role = roles.get(roleId)!
+    const copy = state.abilities.get(seat)
+    const copied = copy ? roles.get(copy) : undefined
+    const definition = copy ? state.definitions.get(copy) : undefined
+    return { id: `mechanism-${++state.nextWindow}`, actor: 'moderator', expiresAt: now + 600_000,
+      candidates: [{ id: 'adjudicate', label: '提交工具裁定' }],
+      adjudication: { seat, roleId, hook, rules: [role.adjudication?.rules ??
+        `${String(state.definitions.get(roleId)?.name)}：${state.definitions.get(roleId)?.ability ?? ''}\n${role.assumptions.join('\n')}`,
+        ...(copied ? [`获得能力 ${copy}：${String(definition?.name)}。`, copied.adjudication?.rules ?? `${state.definitions.get(copy!)?.ability ?? ''}\n${copied.assumptions.join('\n')}`] : [])].join('\n'),
+        reminders: [...(role.adjudication?.reminders ?? []), ...role.gaps,
+          ...(copied ? [...(copied.adjudication?.reminders ?? []), ...copied.gaps] : [])] } }
+  }
+  function pause(state: State, window: RuleWindow) {
+    state.choice = { window, save: '', candidates: new Map() }
+  }
+  function snapshot(state: State): Json {
+    return { phase: state.variables.get('phase') ?? null, day: state.variables.get('dayNumber') ?? 0,
+      players: [...state.roster].map(([seat, roleId]) => ({ seat, roleId,
+        alignment: state.alignments.get(seat) ?? null, alive: alive(state, seat),
+        ability: state.abilities.get(seat) ?? null,
+        perceivedAlignment: state.variables.get(`perceivedAlignment:${seat}`) ?? state.alignments.get(seat) ?? null,
+        perceived: state.variables.get(`perceived:${seat}`) ?? roleId,
+        statuses: ['poisoned', 'drunken', 'disabled', 'protected', 'suppressed', 'abilityAfterDeath', 'apparentDead']
+          .filter(key => statuses(state, key).includes(seat)) })),
+      answers: state.answers,
+      marks: [...state.tokens].map(([id, token]) => ({ id, ...token })),
+      effects: [...state.effects].map(([id, effect]) => ({ id, ...effect })),
+      winHolds: [...state.winHolds].map(([seat, roleId]) => ({ seat, roleId })),
+      context: Object.fromEntries(['victim', 'deathCause', 'deathActor', 'deathRole', 'aliveBeforeDeath', 'preventDeath',
+        'nominationActor', 'nominationTarget', 'executed', 'executedPlayer', 'lastExecutedRole', 'voteHistory',
+        'nominationHistory', 'woke', 'nightDeaths',
+        ...(state.choice?.window.adjudication?.hook === 'afterVote' ? ['yesVotes'] : [])]
+        .map(key => [key, state.variables.get(key) ?? null])) }
+  }
+  function toolsValid(state: State, window: RuleWindow, ruling: RuleRuling) {
+    const context = window.adjudication!
+    const role = roles.get(context.roleId)!
+    const copy = state.abilities.get(context.seat)
+    const sources = [...role.sources, ...(copy ? roles.get(copy)!.sources : [])]
+    if (ruling.sources.some(source => !sources.includes(source))) return false
+    if (ruling.tools.some(tool => tool.op === 'ask') && ruling.tools.length !== 1) return false
+    const owned = new Map([...state.tokens, ...state.effects].map(([id, token]) => [id, token.sourceSeat]))
+    for (const tool of ruling.tools) {
+      if ('target' in tool && !state.roster.has(tool.target)) return false
+      if ('expires' in tool && tool.expires && tool.expires.day < Number(state.variables.get('dayNumber'))) return false
+      if (tool.op === 'role' || (tool.op === 'perceived' || tool.op === 'ability') && tool.roleId !== null) {
+        if (!roles.has(tool.roleId!)) return false
+        const next = roles.get(tool.roleId!)!
+        if (next.gaps.length && !next.adjudication) return false
+      }
+      if (tool.op === 'message' && tool.audience !== 'public' && tool.audience.some(seat => seat !== 'moderator' && !state.roster.has(seat))) return false
+      if (tool.op === 'win' && ruling.tools.at(-1) !== tool) return false
+      if (tool.op === 'death' && context.hook !== 'beforeDeath') return false
+      if (tool.op === 'vote' && context.hook !== 'afterVote') return false
+      if (tool.op === 'nomination' && context.hook !== 'nomination') return false
+      if (tool.op === 'mark' || tool.op === 'effect') {
+        if (owned.has(tool.id) && ruling.mode !== 'exception' && owned.get(tool.id) !== context.seat) return false
+        owned.set(tool.id, context.seat)
+      }
+      if (tool.op === 'remove') {
+        if (!owned.has(tool.id) || ruling.mode !== 'exception' && owned.get(tool.id) !== context.seat) return false
+        owned.delete(tool.id)
+      }
+    }
+    return true
+  }
+  function applyTool(state: State, tool: GrimoireTool, sourceSeat: number, roleId: string,
+    events: RuleTransition<State>['events'][number][]) {
+    const put = (key: string, next: Value) => {
+      state.variables.set(key, next)
+      state.frames.findLast(frame => frame.deathContext)?.deathContext?.set(key, next)
+    }
+    switch (tool.op) {
+      case 'mark':
+        state.effects.delete(tool.id)
+        state.tokens.set(tool.id, { sourceSeat, roleId, target: tool.target, label: tool.label, value: tool.value, expires: tool.expires })
+        break
+      case 'effect': {
+        const wasAlive = alive(state, tool.target)
+        const wasApparentDead = statuses(state, 'apparentDead').includes(tool.target)
+        state.tokens.delete(tool.id)
+        state.effects.set(tool.id, { sourceSeat, roleId, target: tool.target, status: tool.status, expires: tool.expires, policy: tool.policy })
+        if (tool.status === 'apparentDead' && !wasApparentDead) {
+          if (!alive(state, tool.target)) state.variables.set('alive',
+            [...list(state.variables.get('alive') ?? []), tool.target].sort((a, b) => number(a) - number(b)))
+          if (state.variables.get('phase') === 'night') state.variables.set('nightDeaths',
+            [...new Set([...list(state.variables.get('nightDeaths') ?? []), tool.target])])
+          else if (wasAlive) events.push({ audience: 'public', data: { type: 'rule.effect', kind: 'player-died', data: { player: tool.target, cause: 'ability' } } })
+        }
+        break
+      }
+      case 'remove': state.tokens.delete(tool.id); state.effects.delete(tool.id); break
+      case 'ability':
+        if (tool.roleId === null) state.abilities.delete(tool.target)
+        else state.abilities.set(tool.target, tool.roleId)
+        break
+      case 'role': {
+        state.abilities.delete(tool.target)
+        const oldRole = state.roster.get(tool.target)!
+        state.roster.set(tool.target, tool.roleId)
+        for (const [id, effect] of state.effects) if (effect.sourceSeat === tool.target && effect.roleId === oldRole &&
+          effect.policy !== 'persistent') state.effects.delete(id)
+        for (const key of state.variables.keys()) if (key.startsWith(`${tool.roleId}:${tool.target}:`)) state.variables.delete(key)
+        for (const [id, token] of state.tokens) if (token.sourceSeat === tool.target) state.tokens.delete(id)
+        state.variables.delete(`perceived:${tool.target}`)
+        state.variables.delete(`perceivedAlignment:${tool.target}`)
+        identityChanged(state, tool.target, events)
+        break
+      }
+      case 'alignment':
+        state.alignments.set(tool.target, tool.alignment)
+        identityChanged(state, tool.target, events)
+        break
+      case 'perceived':
+        for (const [key, item] of [[`perceived:${tool.target}`, tool.roleId], [`perceivedAlignment:${tool.target}`, tool.alignment]] as const) {
+          if (item === null) state.variables.delete(key)
+          else state.variables.set(key, item)
+        }
+        identityChanged(state, tool.target, events)
+        break
+      case 'wake': {
+        const woke = list(state.variables.get('woke') ?? []).filter(seat => seat !== tool.target)
+        state.variables.set('woke', tool.awake ? [...woke, tool.target] : woke)
+        break
+      }
+      case 'kill': {
+        if (tool.cause === 'execution') {
+          if (state.variables.get('phase') === 'day') {
+            state.variables.set('executed', true); state.variables.set('executedPlayer', tool.target)
+            state.variables.set('lastExecutedRole', state.roster.get(tool.target)!)
+            state.variables.set('dayOpen', false); state.variables.set('ballotCancelled', true)
+          }
+          events.push({ audience: 'public', data: { type: 'rule.effect', kind: 'player-executed', data: { player: tool.target } } })
+        }
+        if (!alive(state, tool.target)) break
+        state.frames.push({ actor: sourceSeat, at: 0, steps: [
+          { op: 'set', key: 'victim', value: tool.target }, { op: 'set', key: 'deathCause', value: tool.cause },
+          { op: 'set', key: 'deathActor', value: sourceSeat }, { op: 'call', flow: 'eliminate' },
+        ] })
+        break
+      }
+      case 'revive': {
+        if (alive(state, tool.target)) break
+        state.variables.set('alive', [...list(state.variables.get('alive') ?? []), tool.target].sort((a, b) => number(a) - number(b)))
+        state.variables.set('ghostVotes', [...new Set([...list(state.variables.get('ghostVotes') ?? []), tool.target])])
+        state.variables.set('nightDeaths', list(state.variables.get('nightDeaths') ?? []).filter(seat => seat !== tool.target))
+        for (const [id, effect] of state.effects) if (effect.target === tool.target && effect.status === 'apparentDead') state.effects.delete(id)
+        if (tool.resetAbility) {
+          for (const key of state.variables.keys()) if (key.startsWith(`${state.roster.get(tool.target)}:${tool.target}:`)) state.variables.delete(key)
+          for (const [id, token] of state.tokens) if (token.sourceSeat === tool.target) state.tokens.delete(id)
+          for (const [id, effect] of state.effects) if (effect.sourceSeat === tool.target) state.effects.delete(id)
+        }
+        events.push({ audience: 'public', data: { type: 'rule.effect', kind: 'player-revived', data: { player: tool.target } } })
+        break
+      }
+      case 'death': put('victim', tool.target); put('preventDeath', tool.prevent); break
+      case 'vote': {
+        const votes = list(state.variables.get('yesVotes') ?? []).filter(seat => seat !== tool.target)
+        state.variables.set('yesVotes', tool.counts ? [...votes, tool.target] : votes)
+        break
+      }
+      case 'nomination': state.variables.set('ballotCancelled', tool.cancel); break
+      case 'schedule': {
+        const copy = state.abilities.get(tool.target)
+        const mechanism = roles.get(copy ?? state.roster.get(tool.target)!)!
+        state.frames.push({ actor: tool.target, at: 0, role: state.roster.get(tool.target)!, hook: tool.hook, allowDead: true,
+          steps: mechanism.adjudication || copy ? [] : mechanism.steps[tool.hook] })
+        break
+      }
+      case 'holdWin':
+        if (tool.hold) state.winHolds.set(sourceSeat, roleId)
+        else state.winHolds.delete(sourceSeat)
+        break
+      case 'win':
+        for (const player of state.dirtyIdentity) events.push(...identity(state, player))
+        state.dirtyIdentity.clear()
+        events.push({ audience: 'public', data: { type: 'rule.effect', kind: 'game-over', data: { winner: tool.winner } } })
+        state.frames = []; state.choice = null; state.intervention = null; state.toolDepth = 0
+        break
+      case 'ask': throw new Error('玩家询问必须单独提交')
+      case 'message': events.push({ audience: tool.audience, data: { type: 'rule.effect', kind: 'adjudicated-message', data: { text: tool.text } } }); break
+    }
+    reconcile(state)
+  }
   function advance(state: State, now: number, events: RuleTransition<State>['events'][number][]): RuleTransition<State> {
     let budget = 5_000
     while (!state.choice && state.frames.length) {
       if (--budget === 0) throw new Error('规则流程未在限定步骤内暂停或结束')
       const frame = state.frames.at(-1)!
-      if (frame.at === 0 && frame.role && state.roster.get(frame.actor!) !== frame.role) {
-        state.frames.pop()
-        continue
+      reconcile(state)
+      if (frame.at === 0 && frame.role) {
+        const night = frame.hook === 'firstNight' || frame.hook === 'night'
+        if (state.roster.get(frame.actor!) !== frame.role || (night &&
+            ((!frame.allowDead && !alive(state, frame.actor!) && !statuses(state, 'abilityAfterDeath').includes(frame.actor!)) ||
+             (!roles.get(frame.role)?.adjudication && statuses(state, 'suppressed').includes(frame.actor!))))) {
+          state.frames.pop()
+          continue
+        }
+        const adjudication = roles.get(frame.role)?.adjudication
+        if ((adjudication || state.abilities.has(frame.actor!)) && frame.hook && !frame.adjudicated) {
+          frame.adjudicated = true
+          pause(state, rulingWindow(state, frame.actor!, frame.hook, now))
+          events.push({ audience: ['moderator'], data: { type: 'rule.effect', kind: 'adjudication-required',
+            data: { seat: frame.actor!, roleId: frame.role, hook: frame.hook } } })
+          continue
+        }
       }
       if (frame.bind) {
         state.variables.set(frame.bind.name, frame.bind.value)
         delete frame.bind
       }
       const step = frame.steps[frame.at++]
-      if (!step) { state.frames.pop(); continue }
+      if (!step) {
+        if (frame.restore) for (const [key, item] of frame.restore) state.variables.set(key, item)
+        if (frame.publishIdentity) {
+          state.identitiesReady = true
+          for (const seat of state.roster.keys()) events.push(...identity(state, seat))
+        }
+        state.frames.pop()
+        continue
+      }
       const evaluate = (expr: Expression) => value(state, frame.actor, expr)
       const push = (steps: Step[]) => state.frames.push({ steps, at: 0, actor: frame.actor })
       switch (step.op) {
-        case 'set':
-          state.variables.set(step.key, evaluate(step.value))
+        case 'grimoire': applyTool(state, step.tool, step.sourceSeat, step.roleId, events); break
+        case 'settled':
+          state.toolDepth--
+          if (state.toolDepth === 0) {
+            for (const player of state.dirtyIdentity) events.push(...identity(state, player))
+            state.dirtyIdentity.clear()
+          }
+          if (step.check && state.toolDepth === 0 && !state.frames.some(frame => frame.deathContext)) {
+            state.frames.push({ steps: flows.get('check-win')!, at: 0, actor: null })
+          }
           break
+        case 'set': {
+          const name = evaluate(step.key)
+          if (typeof name !== 'string' || !name.trim()) throw new Error('状态变量键需要非空字符串')
+          const key = name
+          const next = evaluate(step.value)
+          state.variables.set(key, next)
+          if (key === 'phase' && next === 'night') reconcile(state, 'night')
+          if (key === 'alive') reconcile(state)
+          if (['preventDeath', 'deathRole', 'aliveBeforeDeath', 'deathCheckedTarget'].includes(key)) {
+            const context = state.frames.findLast(item => item.deathContext)?.deathContext
+            context?.set(key, next)
+            if (key === 'deathRole') {
+              for (const name of ['victim', 'deathCause', 'deathActor']) context?.set(name, state.variables.get(name) ?? null)
+            }
+          }
+          if (state.identitiesReady && key.startsWith('perceived:')) {
+            const seat = Number(key.slice('perceived:'.length))
+            if (state.roster.has(seat)) events.push(...identity(state, seat))
+          }
+          break
+        }
         case 'emit': {
           const audience = evaluate(step.audience) as RuleAudience
           const data: RuleEffectEvent = { type: 'rule.effect', kind: step.kind, data: evaluate(step.data) }
@@ -196,30 +554,56 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
             state.frames.push({ steps: step.steps, at: 0, actor: frame.actor, bind: { name: step.save, value: item } })
           }
           break
-        case 'call':
-          push(flows.get(step.flow)!)
+        case 'call': {
+          if (step.flow === 'check-win' && state.toolDepth > 0) break
+          const next: Frame = { steps: flows.get(step.flow)!, at: 0, actor: frame.actor, flow: step.flow }
+          if (step.flow === 'eliminate') {
+            const keys = ['victim', 'deathCause', 'deathActor', 'preventDeath', 'deathRole', 'aliveBeforeDeath', 'deathCheckedTarget']
+            const current = new Map(keys.map(key => [key, state.variables.get(key) ?? null]))
+            next.restore = new Map(state.frames.findLast(item => item.deathContext)?.deathContext ?? current)
+            next.deathContext = current
+          }
+          state.frames.push(next)
           break
+        }
         case 'hook': {
+          reconcile(state, step.hook)
           const players = list(evaluate(step.players)).map(number)
           const field = step.hook === 'firstNight' || step.hook === 'night' ? step.hook : null
-          const order = (seat: number) => field ? state.definitions.get(state.roster.get(seat) ?? '')?.[field] ?? 0 : 0
+          const order = (seat: number) => field ? state.definitions.get(state.abilities.get(seat) ?? state.roster.get(seat) ?? '')?.[field] ?? 0 : 0
           for (const seat of players.sort((a, b) => order(b) - order(a) || b - a)) {
             const role = state.roster.get(seat)
-            const steps = role ? roles.get(role)?.steps[step.hook] : undefined
-            if (!steps?.length || !role) continue
+            const mechanism = role ? roles.get(role) : undefined
+            const copied = state.abilities.has(seat) ? roles.get(state.abilities.get(seat)!) : undefined
+            const mediated = mechanism?.adjudication?.hooks.includes(step.hook) || copied?.adjudication?.hooks.includes(step.hook) ||
+              copied?.steps[step.hook].length
+            const steps = mechanism?.adjudication || copied ? [] : mechanism?.steps[step.hook]
+            if ((!mediated && !steps?.length) || !role) continue
             const trace: Step[] = step.track ? [{
               op: 'set', key: step.track, value: { fn: 'append', args: [{ fn: 'get', args: [step.track] }, seat] },
             }] : []
-            state.frames.push({ steps: [...trace, ...steps], at: 0, actor: seat, role })
+            state.frames.push({ steps: mechanism?.adjudication || copied ? [] : [...trace, ...steps!], at: 0, actor: seat, role, hook: step.hook })
           }
           break
         }
         case 'assign': {
           const player = number(evaluate(step.player))
           const role = String(evaluate(step.role))
-          if (!state.roster.has(player) || !roles.has(role)) throw new Error('规则试图分配阵容外的角色或玩家')
+          if (!state.roster.has(player) || !roles.has(role)) throw new Error('规则试图分配规则池外的角色或玩家')
+          if (roles.get(role)!.gaps.length && !roles.get(role)!.adjudication) throw new Error(`角色 ${role} 尚有未覆盖规则，不能分配`)
           state.roster.set(player, role)
-          events.push(identity(state, player))
+          state.variables.delete(`perceived:${player}`)
+          identityChanged(state, player, events)
+          break
+        }
+        case 'setAlignment': {
+          const player = number(evaluate(step.player))
+          const alignment = evaluate(step.alignment)
+          if (!state.roster.has(player) || (alignment !== 'good' && alignment !== 'evil')) {
+            throw new Error('规则试图设置无效玩家或阵营')
+          }
+          state.alignments.set(player, alignment)
+          identityChanged(state, player, events)
           break
         }
         case 'stop':
@@ -227,10 +611,43 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
           break
       }
     }
-    return { state, windows: state.choice ? [state.choice.window] : [], events }
+    if (!state.choice && !state.frames.length && state.intervention) {
+      const suspended = state.intervention
+      state.intervention = null
+      state.frames = suspended.frames
+      if (suspended.choice) {
+        const owner = suspended.window.actor
+        const closedDay = state.variables.get('dayOpen') === false && suspended.dayOpen !== false
+        const changedOwner = typeof owner === 'number' &&
+          (suspended.ownerAlive && !alive(state, owner) || suspended.ownerRole !== state.roster.get(owner))
+        if (closedDay || changedOwner) {
+          state.variables.set(suspended.choice.save, null)
+          if (closedDay) {
+            const day = state.frames.findLastIndex(frame => frame.flow === 'day')
+            if (day >= 0) state.frames = state.frames.slice(0, day + 1)
+          }
+          return advance(state, now, events)
+        }
+        state.choice = { ...suspended.choice, window: { ...suspended.window,
+          id: `mechanism-${++state.nextWindow}`, expiresAt: now + 600_000 } }
+      }
+    }
+    let delivered = events
+    if (state.toolDepth > 0) {
+      delivered = []
+      for (const event of events) {
+        if (event.audience !== 'public' && event.audience.every(viewer => viewer === 'moderator')) delivered.push(event)
+        else state.pendingEvents.push(event)
+      }
+    } else if (state.pendingEvents.length) {
+      delivered = [...state.pendingEvents, ...events]
+      state.pendingEvents = []
+    }
+    return { state, windows: state.choice ? [state.choice.window] : [], events: delivered }
   }
 
   return {
+    ...(rules.roles.some(role => role.adjudication) ? { execution: 'adjudicated' as const } : {}),
     binding,
     roleIds: [...roles.keys()],
     assess({ script, seats }) {
@@ -240,8 +657,8 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
           script.roles.some(role => !roles.has(role.id) || role.kind !== 'definition')) {
         issues.push({ code: 'SCRIPT_UNSUPPORTED', roleIds: [], message: '剧本角色或内容与外部规则不一致' })
       }
-      for (const role of roles.values()) {
-        for (const message of role.gaps) issues.push({ code: 'ROLE_UNVERIFIED', roleIds: [role.id], message })
+      for (const id of assigned) {
+        if (!roles.get(id)!.adjudication) for (const message of roles.get(id)!.gaps) issues.push({ code: 'ROLE_UNVERIFIED', roleIds: [id], message })
       }
       return issues.length ? { outcome: 'incomplete', issues } : { outcome: 'covered' }
     },
@@ -250,18 +667,92 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
       for (const { id, source } of script.roles) {
         if (typeof source === 'string') throw new Error(`缺少角色 ${id} 的剧本定义`)
         definitions.set(id, {
-          name: source.name ?? id, team: source.team ?? null,
+          name: source.name ?? id, team: source.team ?? null, ability: String(source.ability ?? ''),
           firstNight: Number(source.firstNight ?? 0), night: Number(source.otherNight ?? 0),
         })
       }
+      const roster = new Map(seats.map((seat, index) => [seat, assigned[index]!]))
+      const variables = new Map<string, Value>([
+        ['alive', [...seats]], ['ghostVotes', [...seats]], ['dayNumber', 0], ['phase', 'night'],
+        ['poisoned', []], ['drunken', []], ['suppressed', []], ['disabled', []],
+        ['protected', []], ['woke', []], ['nightDeaths', []], ['voteHistory', []],
+        ['nominationHistory', []], ['nominated', []], ['nominators', []], ['daySkillsUsed', []],
+        ['executed', false], ['executedPlayer', null], ['lastExecutedRole', null],
+        ['victim', null], ['deathCause', null], ['deathActor', null], ['preventDeath', false],
+        ['deathRole', null], ['aliveBeforeDeath', seats.length], ['winBlocked', false],
+      ])
+      const alignments = new Map(seats.map(seat => [seat,
+        ['minion', 'demon'].includes(String(definitions.get(roster.get(seat)!)?.team)) ? 'evil' : 'good']))
       const state: State = {
-        variables: new Map(), roster: new Map(seats.map((seat, index) => [seat, assigned[index]!])),
-        definitions, frames: [{ steps: flows.get('start')!, at: 0, actor: null }], nextWindow: 0, choice: null,
+        variables, roster, alignments, identitiesReady: false, definitions,
+        frames: [
+          { steps: flows.get('start')!, at: 0, actor: null },
+          { steps: [{ op: 'hook', hook: 'setup', players: { fn: 'players', args: [] }, track: null }],
+            at: 0, actor: null, publishIdentity: true },
+        ], nextWindow: 0, choice: null, tokens: new Map(), effects: new Map(), winHolds: new Map(),
+        adjudications: new Set(), intervention: null, inquiry: null, pendingEvents: [], dirtyIdentity: new Set(), answers: [], abilities: new Map(), toolDepth: 0,
       }
-      return advance(state, now, seats.map(seat => identity(state, seat)))
+      return advance(state, now, [])
+    },
+    grimoire(state) { return snapshot(state) },
+    intervene(state, window, sourceSeat, reason, now) {
+      if (state.intervention || state.choice?.window.id !== window.id || window.adjudication || !state.roster.has(sourceSeat)) return null
+      const role = roles.get(state.roster.get(sourceSeat)!)!
+      if (!role.adjudication) return null
+      state.intervention = { window, frames: state.frames, choice: state.choice,
+        ownerAlive: typeof window.actor === 'number' && alive(state, window.actor),
+        ownerRole: typeof window.actor === 'number' ? state.roster.get(window.actor)! : null,
+        dayOpen: state.variables.get('dayOpen') ?? null }
+      state.frames = []
+      pause(state, rulingWindow(state, sourceSeat, 'intervention', now))
+      return { state, windows: [state.choice!.window], events: [{ audience: ['moderator'],
+        data: { type: 'rule.effect', kind: 'adjudication-intervention', data: { sourceSeat, roleId: role.id, reason } } }] }
+    },
+    adjudicate(state, window, ruling, now) {
+      const context = window.adjudication
+      if (!context || state.choice?.window.id !== window.id || state.adjudications.has(window.id) ||
+          state.roster.get(context.seat) !== context.roleId || !toolsValid(state, window, ruling)) return null
+      if (context.hook === 'intervention' && ruling.mode !== 'exception') return null
+      state.adjudications.add(window.id)
+      state.choice = null
+      const events: RuleTransition<State>['events'][number][] = [{ audience: ['moderator'],
+        data: { type: 'rule.effect', kind: 'adjudication-applied', data: { windowId: window.id,
+          sourceSeat: context.seat, roleId: context.roleId, hook: context.hook, ...ruling } } }]
+      const ask = ruling.tools.find(tool => tool.op === 'ask')
+      if (ask) {
+        state.inquiry = window
+        state.answers.push({ seat: context.seat, roleId: context.roleId, target: ask.target, question: ask.question, answer: null })
+        const next: RuleWindow = { id: `mechanism-${++state.nextWindow}`, actor: ask.target, expiresAt: now + 120_000,
+          candidates: ask.candidates.map(id => ({ id, label: id })) }
+        state.choice = { window: next, save: '', candidates: new Map(ask.candidates.map(id => [id, id])) }
+        events.push({ audience: [ask.target, 'moderator'], data: { type: 'rule.effect', kind: 'ability-question', data: { text: ask.question } } })
+        return { state, windows: [next], events }
+      }
+      const steps: ExecutionStep[] = ruling.tools.map(tool => ({ op: 'grimoire', tool, sourceSeat: context.seat, roleId: context.roleId }))
+      if (ruling.tools.length) {
+        state.toolDepth++
+        steps.push({ op: 'settled', check: !['setup', 'checkWin', 'beforeDeath', 'afterVote', 'nomination'].includes(context.hook) })
+      }
+      state.frames.push({ steps, at: 0, actor: context.seat })
+      return advance(state, now, events)
     },
     resolve(state, resolution, now) {
       const choice = state.choice!
+      if (choice.window.adjudication) {
+        const window = rulingWindow(state, choice.window.adjudication.seat, choice.window.adjudication.hook, now)
+        pause(state, window)
+        return { state, windows: [window], events: [{ audience: ['moderator'],
+          data: { type: 'rule.effect', kind: 'adjudication-timeout', data: { previousWindow: choice.window.id } } }] }
+      }
+      if (state.inquiry) {
+        const prior = state.inquiry.adjudication!
+        const answer = resolution.type === 'choice' ? choice.candidates.get(resolution.candidateId)! : null
+        state.answers.at(-1)!.answer = answer
+        state.inquiry = null
+        pause(state, rulingWindow(state, prior.seat, prior.hook, now))
+        return { state, windows: [state.choice!.window], events: [{ audience: [choice.window.actor, 'moderator'],
+          data: { type: 'rule.effect', kind: 'ability-answer', data: { target: choice.window.actor, answer } } }] }
+      }
       state.variables.set(choice.save, resolution.type === 'choice' ? choice.candidates.get(resolution.candidateId)! : null)
       state.choice = null
       return advance(state, now, [])

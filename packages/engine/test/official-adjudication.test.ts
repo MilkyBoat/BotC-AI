@@ -1,0 +1,296 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { test } from 'node:test'
+import type { GrimoireTool, RuleRuling, RuleViewer } from '../../contracts/src/rules.ts'
+import { parseScriptJson } from '../../script-format/src/index.ts'
+import { createMechanismModule } from '../src/mechanism-rules.ts'
+import type { Expression, Hook, Step } from '../src/mechanism-schema.ts'
+import { readRoleLibrary, rulesForScript } from '../src/role-library.ts'
+import { RuleMatch } from '../src/rule-match.ts'
+
+const library = readRoleLibrary(JSON.parse(await readFile(new URL('../../../data/rule/roles.json', import.meta.url), 'utf8')))
+const scripts = new Map(await Promise.all(['#暗流涌动.json', '#黯月初升.json', '#梦殒春宵.json'].map(async file => {
+  const parsed = parseScriptJson(await readFile(new URL(`../../../data/script/${encodeURIComponent(file)}`, import.meta.url), 'utf8'))
+  assert(parsed.ok)
+  return [file, parsed.document] as const
+})))
+const fn = (fn: typeof import('../src/mechanism-schema.ts').operations[number], ...args: Expression[]): Expression => ({ fn, args })
+const get = (key: string): Expression => fn('get', key)
+const set = (key: string, value: Expression): Step => ({ op: 'set', key, value })
+const emit = (kind: string, data: Expression): Step => ({ op: 'emit', audience: ['moderator'], kind, data })
+const hook = (hook: Hook, players: Expression): Step => ({ op: 'hook', hook, players, track: null })
+const wait = (): Step => ({ op: 'choose', actor: 'moderator', candidates: ['继续'], save: 'continued', timeoutMs: 600_000 })
+const damage = (target: number, cause = 'ability', source = 1): Step[] => [
+  set('victim', target), set('deathCause', cause), set('deathActor', source), { op: 'call', flow: 'eliminate' },
+]
+const mark = (id: string, target: number, label: string, value: string | number | boolean): GrimoireTool => ({
+  op: 'mark', id, target, label, value, expires: null,
+})
+
+function fixture(file: string, deal: string[], start: Step[]) {
+  const script = scripts.get(file)!
+  const rules = structuredClone(rulesForScript(library, script))
+  rules.game.flows.find(flow => flow.id === 'start')!.steps = [set('dayNumber', 1), set('phase', 'day'), ...start]
+  const module = createMechanismModule(rules, deal)
+  const result = RuleMatch.start({ script, seats: deal.map((_, i) => i + 1), binding: module.binding, module }, 0)
+  assert(result.ok, JSON.stringify(result.coverage))
+  assert.equal(result.coverage.playable, true)
+  assert.equal(result.coverage.automatic, false)
+  const match = result.match
+  let now = 0
+  const view = (viewer: RuleViewer = 'moderator', after = 0) => match.view(viewer, now, after)
+  const effects = (viewer: RuleViewer = 'moderator', after = 0) => view(viewer, after).events.flatMap(event => event.data.type === 'rule.effect' ? [event.data] : [])
+  const effect = (kind: string) => effects().findLast(event => event.kind === kind)?.data
+  const ruling = (id: string, phase: string, tools: GrimoireTool[], reason: string, mode: RuleRuling['mode'] = 'normal') => {
+    const current = view().windows[0]
+    assert(current?.adjudication, `缺少 ${id} ${phase} 裁定窗口`)
+    assert.equal(current.adjudication.roleId, id)
+    assert.equal(current.adjudication.hook, phase)
+    const role = rules.roles.find(role => role.id === id)!
+    assert(role.adjudication, `${id} 未声明正式裁定资料`)
+    const receipt = match.dispatch('moderator', { requestId: `official-${++now}`, epoch: view().epoch,
+      action: { type: 'rule.adjudicate', windowId: current.id, ruling: {
+        mode, reason, sources: [role.sources.find(source => source.startsWith('text:'))!], tools,
+      } } }, now)
+    assert(receipt.ok, `${id} ${phase} 裁定未接受：${JSON.stringify(receipt)}`)
+  }
+  const choose = (viewer: RuleViewer, id: string) => {
+    const current = view(viewer).windows.find(window => window.candidates.some(candidate => candidate.id === id))
+    assert(current, `${viewer} 缺少 ${id} 选择`)
+    assert(match.dispatch(viewer, { requestId: `official-${++now}`, epoch: view(viewer).epoch,
+      action: { type: 'rule.choose', windowId: current.id, candidateId: id } }, now).ok)
+  }
+  const check = (id: string, reason = '复核当前真实存活和能力，本次没有需要暂停或改写的特殊胜负。') => {
+    while (view().windows[0]?.adjudication?.hook === 'checkWin') ruling(id, 'checkWin', [], reason)
+  }
+  return { match, view, ruling, choose, check, effects, effect }
+}
+
+const bmr = '#黯月初升.json'
+const sav = '#梦殒春宵.json'
+const tb = '#暗流涌动.json'
+
+test('官方僵怖首次死亡保留真实存活及假死，第二次死亡结束对局', () => {
+  const game = fixture(bmr, ['2_26', '2_43', '2_40', '2_45', '2_34'], [
+    ...damage(1), emit('first-survivors', get('alive')), emit('first-public-alive', get('publicAlive')), wait(),
+    ...damage(1), emit('second-survivors', get('alive')), wait(),
+  ])
+  game.ruling('2_26', 'death', [
+    mark('zombuul-used', 1, '首次死亡已使用', true),
+    { op: 'effect', id: 'zombuul-apparent-dead', target: 1, status: 'apparentDead', policy: 'persistent', expires: null },
+  ], '僵怖清醒健康首次死亡；保留真实存活并被当作死亡，不公开复活。')
+  game.check('2_26')
+  assert.deepEqual(game.effect('first-survivors'), [1, 2, 3, 4, 5])
+  assert.deepEqual(game.effect('first-public-alive'), [2, 3, 4, 5])
+  assert(!game.effects(2).some(event => event.kind === 'player-revived'))
+  game.choose('moderator', '继续')
+  game.ruling('2_26', 'death', [{ op: 'remove', id: 'zombuul-apparent-dead' }], '已用首次死亡，本次真正死亡并移除表面死亡效果。')
+  game.check('2_26')
+  assert.deepEqual(game.effect('game-over'), { winner: 'good' })
+  assert.equal(game.effect('second-survivors'), undefined)
+  const players = (game.view().grimoire as { players: { seat: number; alive: boolean }[] }).players
+  assert.deepEqual(players.filter(player => player.alive).map(player => player.seat), [2, 3, 4, 5])
+  assert.equal(game.effects().filter(event => event.kind === 'player-died' && (event.data as { player: number }).player === 1).length, 2)
+})
+
+test('官方茶艺师跳过假死僵怖保护最近的善良邻座', () => {
+  const game = fixture(bmr, ['2_37', '2_26', '2_43', '2_40', '2_45', '2_23'], [
+    set('alive', [1, 2, 3, 4, 5]), ...damage(2), ...damage(3), emit('protected-after-apparent-death', get('alive')), wait(),
+  ])
+  game.ruling('2_26', 'death', [
+    mark('zombuul-used', 2, '首次死亡已使用', true),
+    { op: 'effect', id: 'zombuul-apparent-dead', target: 2, status: 'apparentDead', policy: 'persistent', expires: null },
+  ], '首次死亡仍存活，但不再算存活邻座。')
+  game.check('2_26')
+  assert.deepEqual(game.effect('protected-after-apparent-death'), [1, 2, 3, 4, 5])
+  assert(!game.effects().some(event => event.kind === 'player-died' && (event.data as { player: number }).player === 3))
+})
+
+test('官方刺客通过不可阻止伤害穿过自动茶艺师的保护', () => {
+  const deal = ['2_40', '2_37', '2_43', '2_28', '2_23']
+  const protectedGame = fixture(bmr, deal, [...damage(3, 'demon', 5), emit('protected-survivors', get('alive')), wait()])
+  protectedGame.ruling('2_28', 'beforeDeath', [], '本次为珀造成的伤害，刺客尚未使用能力，不改变死亡；茶艺师两侧善良邻座保护目标。')
+  assert.deepEqual(protectedGame.effect('protected-survivors'), [1, 2, 3, 4, 5])
+  const game = fixture(bmr, deal, [set('phase', 'night'), set('dayNumber', 2), hook('night', [4]),
+    emit('assassin-survivors', get('alive')), wait()])
+  game.ruling('2_28', 'night', [{ op: 'ask', target: 4, candidates: ['3', '暂不使用'], question: '是否使用刺客能力，选择目标。' }], '刺客未使用过能力，先取得其本人选择。')
+  game.choose(4, '3')
+  game.ruling('2_28', 'night', [
+    { op: 'wake', target: 4, awake: true }, mark('assassin-used', 4, '刺客已使用', true),
+    { op: 'kill', target: 3, cause: 'unpreventable' },
+  ], '刺客清醒健康使用限次能力，选定侍女；击杀不能被茶艺师保护阻止。')
+  assert.deepEqual(game.effect('assassin-survivors'), [1, 2, 4, 5])
+  assert(!game.effects().some(event => event.kind === 'adjudication-required' &&
+    (event.data as { hook: string }).hook === 'beforeDeath'))
+  assert(!game.effects(1).some(event => event.kind === 'ability-answer'))
+})
+
+test('官方教授复活重置镇民技能并重新安排个人首夜信息', () => {
+  const game = fixture(bmr, ['2_45', '2_47', '2_43', '2_40', '2_23'], [
+    set('phase', 'night'), set('dayNumber', 2), set('alive', [1, 3, 4, 5]), set('ghostVotes', [1, 3, 4, 5]),
+    set('2_47:2:used', true), hook('night', [1]),
+    emit('revived-state', [get('alive'), get('ghostVotes'), get('2_47:2:used')]), wait(),
+  ])
+  game.ruling('2_45', 'night', [{ op: 'ask', target: 1, candidates: ['2', '暂不使用'], question: '选择要复活的死亡玩家。' }], '教授能力尚未使用，祖母是真正死亡的镇民。')
+  game.choose(1, '2')
+  game.ruling('2_45', 'night', [
+    { op: 'wake', target: 1, awake: true }, mark('professor-used', 1, '教授已使用', true),
+    { op: 'revive', target: 2, resetAbility: true }, { op: 'schedule', target: 2, hook: 'firstNight' },
+  ], '教授清醒健康选择祖母，将其复活并重置能力，重新发个人首夜信息。')
+  game.ruling('2_47', 'firstNight', [mark('grandmother-child', 2, '孙子', 3),
+    { op: 'wake', target: 2, awake: true }, { op: 'message', audience: [2, 'moderator'], text: '你的孙子是3号侍女。' },
+  ], '复活后的祖母获得新的个人首夜信息，善良侍女指定为孙子，仅祖母获知。')
+  assert.deepEqual(game.effect('revived-state'), [[1, 2, 3, 4, 5], [1, 3, 4, 5, 2], null])
+  assert.equal(game.effects(2).filter(event => event.kind === 'adjudicated-message').length, 1)
+  assert(!game.effects(3).some(event => event.kind === 'adjudicated-message'))
+  assert(!game.effects(3).some(event => event.kind === 'ability-answer'))
+})
+
+test('官方主谋在最后恶魔死于处决后暂停普通胜负并完成额外白天', () => {
+  const game = fixture(bmr, ['2_27', '2_45', '2_43', '2_40', '2_23'], [
+    set('executed', true), set('executedPlayer', 5), set('lastExecutedRole', '2_23'), ...damage(5, 'execution'),
+    emit('extra-day-required', true), wait(), set('dayNumber', 2), set('phase', 'day'), set('executed', false),
+    hook('dayEnd', [1]), emit('must-not-continue', true), wait(),
+  ])
+  game.ruling('2_27', 'checkWin', [mark('mastermind-extra-day', 1, '额外白天', 2), { op: 'holdWin', hold: true }],
+    '最后存活恶魔珀真正死于处决，本应善良获胜；主谋清醒健康，额外进行一夜一天。')
+  assert.equal(game.effect('extra-day-required'), true)
+  assert.equal(game.effect('game-over'), undefined)
+  game.choose('moderator', '继续')
+  game.ruling('2_27', 'dayEnd', [{ op: 'win', winner: 'good' }], '额外白天没有任何玩家被处决，善良阵营获胜，不再延期。')
+  assert.deepEqual(game.effect('game-over'), { winner: 'good' })
+  assert.equal(game.effect('must-not-continue'), undefined)
+})
+
+test('官方镜像双子阻止恶魔死亡后的善胜，善良双子处决时在死亡前邪胜', () => {
+  const game = fixture(sav, ['3_53', '3_55', '3_62', '3_64', '3_51'], [
+    hook('firstNight', [2]), set('executed', true), set('executedPlayer', 5), ...damage(5, 'execution'),
+    emit('twins-held', true), wait(), hook('day', [1]), wait(),
+  ])
+  game.ruling('3_55', 'setup', [mark('evil-twin-pair', 2, '善良双子', 3), { op: 'holdWin', hold: true }], '为邪恶镜像双子指定善良艺术家为对立双子，双方存活阻止善胜。')
+  game.ruling('3_55', 'firstNight', [
+    { op: 'message', audience: [2, 'moderator'], text: '你的对立双子是3号艺术家。' },
+    { op: 'message', audience: [3, 'moderator'], text: '你的对立双子是2号镜像双子。' },
+  ], '双方私下互知角色，不向其他玩家揭示。')
+  game.check('3_55', '首夜信息后复核双方存活，恶魔仍存活，保留双子限制。')
+  game.ruling('3_55', 'beforeDeath', [], '被处决者是恶魔，不是善良双子，不触发双子处决胜负。')
+  game.ruling('3_55', 'afterDeath', [], '恶魔死亡，两名双子仍存活且能力有效，保留双子配对和胜负限制。')
+  game.ruling('3_55', 'checkWin', [{ op: 'holdWin', hold: true }], '无活恶魔但两名双子仍活，不能普通善胜。')
+  assert.equal(game.effect('twins-held'), true)
+  assert.equal(game.effect('game-over'), undefined)
+  assert(!game.effects(4).some(event => event.kind === 'adjudicated-message'))
+  game.choose('moderator', '继续')
+  game.ruling('3_53', 'day', [
+    mark('cerenovus-madness', 1, '目标违反疯狂要求', 3), { op: 'kill', target: 3, cause: 'execution' },
+  ], '3号此前被要求疯狂认为自己是女裁缝，公开明确承认自己是艺术家；主持选择处决。')
+  game.ruling('3_55', 'beforeDeath', [{ op: 'win', winner: 'evil' }], '清醒健康镜像双子的善良对立双子被处决，即使尚未死亡也立即邪恶获胜。')
+  assert.deepEqual(game.effect('game-over'), { winner: 'evil' })
+  assert(game.effects(4).some(event => event.kind === 'player-executed' && (event.data as { player: number }).player === 3))
+  assert(!game.effects().some(event => event.kind === 'player-died' && (event.data as { player: number }).player === 3))
+})
+
+test('官方哲学家获得筑梦师能力保留身份并按新夜序行动', () => {
+  const game = fixture(sav, ['3_63', '3_62', '3_64', '3_61', '3_51'], [
+    set('phase', 'night'), hook('firstNight', [1]), emit('philosopher-identity', [fn('role', 1), fn('alignment', 1)]),
+    set('dayNumber', 2), hook('night', [1, 4]), emit('night-complete', true), wait(),
+  ])
+  game.ruling('3_63', 'firstNight', [{ op: 'ask', target: 1, candidates: ['3_71', '暂不使用'], question: '选择要获得能力的善良角色。' }], '哲学家尚未使用能力，先由本人选择善良角色。')
+  game.choose(1, '3_71')
+  game.ruling('3_63', 'firstNight', [mark('philosopher-used', 1, '已获得筑梦师能力', true),
+    { op: 'ability', target: 1, roleId: '3_71' }, { op: 'schedule', target: 1, hook: 'firstNight' },
+  ], '筑梦师不在场，哲学家获得其能力且保留真实哲学家身份，安排个人首夜。')
+  game.ruling('3_63', 'firstNight', [{ op: 'ask', target: 1, candidates: ['2', '3', '4', '5'], question: '选择筑梦师能力目标。' }], '按已获得筑梦师能力取得本人目标选择。')
+  game.choose(1, '2')
+  game.ruling('3_63', 'firstNight', [{ op: 'wake', target: 1, awake: true },
+    { op: 'message', audience: [1, 'moderator'], text: '2号是艺术家或洗脑师。' },
+  ], '目标真实善良艺术家，给出真实善良角色及一个错误邪恶角色。')
+  game.check('3_63')
+  assert.deepEqual(game.effect('philosopher-identity'), ['3_63', 'good'])
+  assert.equal(game.view().windows[0]!.adjudication!.roleId, '3_63')
+  assert.equal(game.view().windows[0]!.adjudication!.hook, 'night')
+  assert.match(game.view().windows[0]!.adjudication!.rules, /筑梦师/)
+  game.ruling('3_63', 'night', [{ op: 'ask', target: 1, candidates: ['2', '3', '4', '5'], question: '选择今晚筑梦师目标。' }], '哲学家已用原能力，今晚只执行获得的筑梦师能力。')
+  game.choose(1, '3')
+  game.ruling('3_63', 'night', [{ op: 'wake', target: 1, awake: true },
+    { op: 'message', audience: [1, 'moderator'], text: '3号是女裁缝或女巫。' },
+  ], '女裁缝是真实善良角色，女巫为错误邪恶角色。')
+  game.check('3_63')
+  game.ruling('3_61', 'night', [], '前一天没有公开发动杂耍艺人能力，没有待发信息，不计实际醒来。')
+  game.check('3_63')
+  assert.equal(game.effect('night-complete'), true)
+  const required = game.effects().filter(event => event.kind === 'adjudication-required').map(event => event.data as { roleId: string; hook: string })
+  const dreamerNight = required.findIndex(event => event.roleId === '3_63' && event.hook === 'night')
+  const jugglerNight = required.findIndex(event => event.roleId === '3_61' && event.hook === 'night')
+  assert(dreamerNight >= 0 && jugglerNight > dreamerNight)
+  assert(!game.effects(2).some(event => event.kind === 'ability-answer' || event.kind === 'adjudicated-message'))
+})
+
+test('官方麻脸巫婆变更未在场角色并安排新角色个人首夜', () => {
+  const game = fixture(sav, ['3_52', '3_62', '3_64', '3_61', '3_51'], [
+    set('phase', 'night'), set('dayNumber', 2), hook('night', [1]), emit('changed-role', [fn('role', 2), fn('alignment', 2)]), wait(),
+  ])
+  game.ruling('3_52', 'night', [{ op: 'ask', target: 1, candidates: ['2', '3', '4', '5'], question: '选择要改变角色的玩家。' }], '麻脸巫婆选择玩家，尚未施加能力。')
+  game.choose(1, '2')
+  game.ruling('3_52', 'night', [{ op: 'ask', target: 1, candidates: ['3_71'], question: '选择不在场角色。' }], '目标选择为2号，筑梦师不在场，允许选择。')
+  game.choose(1, '3_71')
+  const otherCursor = game.view(3).cursor
+  game.ruling('3_52', 'night', [{ op: 'wake', target: 1, awake: true },
+    { op: 'role', target: 2, roleId: '3_71' }, { op: 'schedule', target: 2, hook: 'firstNight' },
+  ], '麻脸巫婆清醒健康把艺术家变为未在场筑梦师，不改变善良阵营，补个人首夜信息。')
+  game.ruling('3_71', 'firstNight', [{ op: 'ask', target: 2, candidates: ['3', '4', '5'], question: '选择筑梦师目标。' }], '新筑梦师应取得自己的目标选择。')
+  game.choose(2, '3')
+  game.ruling('3_71', 'firstNight', [{ op: 'wake', target: 2, awake: true },
+    { op: 'message', audience: [2, 'moderator'], text: '3号是女裁缝或女巫。' },
+  ], '提供真实善良角色女裁缝和错误邪恶角色女巫。')
+  assert.deepEqual(game.effect('changed-role'), ['3_71', 'good'])
+  assert(game.effects(2).some(event => event.kind === 'identity' && (event.data as { roleId: string }).roleId === '3_71'))
+  assert(!game.effects(3, otherCursor).some(event => event.kind === 'identity' || event.kind === 'ability-answer' || event.kind === 'adjudicated-message'))
+})
+
+test('官方涡流无处决白天邪胜，死亡时撤销信息约束而不错误判无处决', () => {
+  const deal = ['3_48', '3_62', '3_64', '3_61', '3_71']
+  const noExecution = fixture(sav, deal, [set('executed', false), hook('dayEnd', [1]), wait()])
+  noExecution.ruling('3_48', 'setup', [mark('vortox-information', 1, '镇民信息必须错误', true)], '涡流清醒健康在场，记录全桌镇民信息约束。')
+  noExecution.ruling('3_48', 'dayEnd', [{ op: 'win', winner: 'evil' }], '涡流在处决阶段有效，本日无人被处决，邪恶获胜。')
+  assert.deepEqual(noExecution.effect('game-over'), { winner: 'evil' })
+  const dead = fixture(sav, deal, [...damage(1), emit('must-not-continue', true), wait()])
+  dead.ruling('3_48', 'setup', [mark('vortox-information', 1, '镇民信息必须错误', true)], '涡流清醒健康在场，记录镇民错误信息要求。')
+  dead.ruling('3_48', 'checkWin', [{ op: 'remove', id: 'vortox-information' }], '涡流已死亡，撤销其信息约束，当前不是日终无处决判定。')
+  assert.deepEqual(dead.effect('game-over'), { winner: 'good' })
+  assert.equal(dead.effect('must-not-continue'), undefined)
+  assert.deepEqual((dead.view().grimoire as { marks: unknown[] }).marks, [])
+})
+
+test('官方酒鬼感知身份不泄露真实角色，模拟猎手不能杀死恶魔', () => {
+  const game = fixture(tb, ['1_8', '1_1', '1_19', '1_11', '1_22'], [hook('day', [1]),
+    emit('drunk-real-role', fn('role', 1)), emit('demon-still-alive', get('alive')), wait()])
+  game.ruling('1_8', 'setup', [{ op: 'perceived', target: 1, roleId: '1_12', alignment: 'good' },
+    mark('drunk-perceived', 1, '感知镇民角色', '1_12'),
+  ], '酒鬼以为自己是未在场猎手，保留真实酒鬼和善良阵营。')
+  assert(game.effects(1).filter(event => event.kind === 'identity').every(event => (event.data as { roleId: string }).roleId === '1_12'))
+  assert(game.effects().some(event => event.kind === 'identity' && (event.data as { player: number; roleId: string }).player === 1 && (event.data as { roleId: string }).roleId === '1_8'))
+  game.ruling('1_8', 'day', [{ op: 'ask', target: 1, candidates: ['2', '暂不使用'], question: '是否公开使用猎手能力，选择目标。' }], '模拟其感知猎手行动，但不能产生真实猎手效果。')
+  game.choose(1, '2')
+  game.ruling('1_8', 'day', [mark('drunk-shot-used', 1, '感知猎手已使用', true),
+    { op: 'message', audience: 'public', text: '1号声明向2号使用猎手能力，没有人因此死亡。' },
+  ], '真实酒鬼没有猎手能力，选择实际恶魔也不死亡，不向本人揭示酒鬼身份。')
+  assert.equal(game.effect('drunk-real-role'), '1_8')
+  assert.deepEqual(game.effect('demon-still-alive'), [1, 2, 3, 4, 5])
+  assert.equal(game.effect('game-over'), undefined)
+})
+
+test('官方守鸦人夜死后仍可在正式夜序选择并私下获知角色', () => {
+  const game = fixture(tb, ['1_1', '1_14', '1_19', '1_11', '1_22'], [
+    set('phase', 'night'), set('dayNumber', 2), ...damage(2, 'demon', 1), emit('raven-survivors', get('alive')), wait(),
+  ])
+  game.ruling('1_14', 'death', [mark('raven-pending', 2, '本夜待唤醒', true), { op: 'schedule', target: 2, hook: 'night' }],
+    '守鸦人在小恶魔夜序死于恶魔，安排其之后的正式夜序，即使已死仍能获取信息。')
+  game.ruling('1_14', 'night', [{ op: 'ask', target: 2, candidates: ['1', '3', '4', '5'], question: '选择要获知角色的玩家。' }], '已死亡守鸦人本夜待唤醒，先取得本人选择。')
+  game.choose(2, '1')
+  game.ruling('1_14', 'night', [{ op: 'wake', target: 2, awake: true },
+    { op: 'message', audience: [2, 'moderator'], text: '1号是小恶魔。' }, { op: 'remove', id: 'raven-pending' },
+  ], '守鸦人清醒健康，向本人准确告知选定目标真实小恶魔角色，其他玩家不可见。')
+  assert.deepEqual(game.effect('raven-survivors'), [1, 3, 4, 5])
+  assert.equal(game.effects(2).filter(event => event.kind === 'adjudicated-message').length, 1)
+  assert(!game.effects(3).some(event => event.kind === 'ability-answer' || event.kind === 'adjudicated-message'))
+})

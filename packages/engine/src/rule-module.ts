@@ -1,5 +1,5 @@
 import { isRuleId } from '../../contracts/src/rules.ts'
-import type { RuleAudience, RuleEffectEvent, RuleWindow } from '../../contracts/src/rules.ts'
+import type { Json, RuleAudience, RuleEffectEvent, RuleRuling, RuleWindow } from '../../contracts/src/rules.ts'
 import type { ScriptDocument } from '../../script-format/src/index.ts'
 
 export interface RuleBinding {
@@ -28,6 +28,8 @@ export interface RuleCoverageIssue {
 export interface RuleCoverageReport {
   binding: RuleBinding | null
   automatic: boolean
+  playable?: boolean
+  execution?: 'automatic' | 'adjudicated'
   issues: readonly RuleCoverageIssue[]
 }
 
@@ -43,11 +45,15 @@ export type RuleResolution =
 
 /** Trusted server-side rules for one module version. Methods must be deterministic over their inputs. */
 export interface RuleModule<State> {
+  execution?: 'adjudicated'
   binding: RuleBinding
   roleIds: readonly string[]
   assess(setup: RuleSetup): { outcome: 'covered' } | { outcome: 'incomplete'; issues: readonly ModuleCoverageIssue[] }
   initialize(setup: RuleSetup, now: number): RuleTransition<State>
   resolve(state: State, resolution: RuleResolution, now: number): RuleTransition<State>
+  adjudicate?(state: State, window: RuleWindow, ruling: RuleRuling, now: number): RuleTransition<State> | null
+  intervene?(state: State, window: RuleWindow, sourceSeat: number, reason: string, now: number): RuleTransition<State> | null
+  grimoire?(state: State): Json
 }
 
 export interface RuleMatchConfig<State> extends RuleSetup {
@@ -110,7 +116,9 @@ export function assessRuleCoverage<State>(config: RuleMatchConfig<State>): RuleC
       if (!assessment) {
         issues.push({ code: 'MODULE_ASSESSMENT_FAILED', roleIds: [], message: '规则模块返回的整局覆盖结果格式无效' })
       } else if (assessment.outcome === 'covered' && issues.length === 0) {
-        return { binding: { ...matchingModule.binding }, automatic: true, issues }
+        return matchingModule.execution === 'adjudicated'
+          ? { binding: { ...matchingModule.binding }, automatic: false, playable: true, execution: 'adjudicated', issues }
+          : { binding: { ...matchingModule.binding }, automatic: true, issues }
       } else if (assessment.outcome === 'incomplete') {
         issues.push(...assessment.issues)
       }

@@ -1,0 +1,3568 @@
+{
+  "libraryVersion": "57ed351c41246946",
+  "maxDays": 3,
+  "passed": 7,
+  "blocked": 0,
+  "failed": 0,
+  "awaitingAdjudication": 173,
+  "cases": [
+    {
+      "script": "#暗流涌动.json",
+      "players": 10,
+      "seed": 1,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 0,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "1_14",
+      "hook": "night",
+      "days": 1,
+      "completedDays": 1,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#暗流涌动.json",
+      "players": 10,
+      "seed": 2,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 0,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "passed",
+      "ended": false,
+      "days": 3,
+      "completedDays": 3,
+      "choices": 121,
+      "winner": null,
+      "events": {
+        "identity": 10,
+        "evil-team": 3,
+        "evil-bluffs": 1,
+        "phase": 7,
+        "opening-information": 1,
+        "information": 1,
+        "fortuneTellerInfo": 3,
+        "grimoire": 2,
+        "nomination": 8,
+        "ballot-opened": 8,
+        "ballot-result": 8,
+        "公开射击声明": 1,
+        "射击未造成死亡": 1,
+        "player-died": 4
+      },
+      "adjudications": 0,
+      "control": "random-candidates"
+    },
+    {
+      "script": "#暗流涌动.json",
+      "players": 10,
+      "seed": 3,
+      "counts": {
+        "townsfolk": 5,
+        "outsider": 2,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "1_8",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#暗流涌动.json",
+      "players": 10,
+      "seed": 4,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 0,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "1_14",
+      "hook": "night",
+      "days": 1,
+      "completedDays": 1,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#暗流涌动.json",
+      "players": 10,
+      "seed": 5,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 0,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "passed",
+      "ended": false,
+      "days": 3,
+      "completedDays": 3,
+      "choices": 39,
+      "winner": null,
+      "events": {
+        "identity": 10,
+        "evil-team": 3,
+        "evil-bluffs": 1,
+        "phase": 7,
+        "opening-information": 1,
+        "fortuneTellerInfo": 3,
+        "player-died": 3,
+        "公开射击声明": 1,
+        "射击未造成死亡": 1,
+        "nomination": 1,
+        "ballot-opened": 1,
+        "ballot-result": 1,
+        "player-executed": 1
+      },
+      "adjudications": 0,
+      "control": "random-candidates"
+    },
+    {
+      "script": "#暗流涌动.json",
+      "players": 10,
+      "seed": 6,
+      "counts": {
+        "townsfolk": 5,
+        "outsider": 2,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "1_9",
+      "hook": "firstNight",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#暗流涌动.json",
+      "players": 10,
+      "seed": 7,
+      "counts": {
+        "townsfolk": 5,
+        "outsider": 2,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "1_8",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#暗流涌动.json",
+      "players": 10,
+      "seed": 8,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 0,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "passed",
+      "ended": false,
+      "days": 3,
+      "completedDays": 3,
+      "choices": 52,
+      "winner": null,
+      "events": {
+        "identity": 11,
+        "evil-team": 3,
+        "evil-bluffs": 1,
+        "phase": 7,
+        "opening-information": 3,
+        "information": 1,
+        "fortuneTellerInfo": 3,
+        "公开射击声明": 1,
+        "射击未造成死亡": 1,
+        "player-died": 6,
+        "nomination": 2,
+        "ballot-opened": 2,
+        "ballot-result": 2,
+        "player-executed": 2
+      },
+      "adjudications": 0,
+      "control": "random-candidates"
+    },
+    {
+      "script": "#暗流涌动.json",
+      "players": 10,
+      "seed": 9,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 0,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "1_14",
+      "hook": "night",
+      "days": 1,
+      "completedDays": 1,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#暗流涌动.json",
+      "players": 10,
+      "seed": 10,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 0,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "1_14",
+      "hook": "night",
+      "days": 1,
+      "completedDays": 1,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#暗流涌动.json",
+      "players": 11,
+      "seed": 1,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 1,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "1_8",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#暗流涌动.json",
+      "players": 11,
+      "seed": 2,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 1,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "passed",
+      "ended": false,
+      "days": 3,
+      "completedDays": 3,
+      "choices": 166,
+      "winner": null,
+      "events": {
+        "identity": 12,
+        "evil-team": 3,
+        "evil-bluffs": 1,
+        "phase": 7,
+        "opening-information": 1,
+        "information": 1,
+        "fortuneTellerInfo": 3,
+        "grimoire": 3,
+        "nomination": 11,
+        "ballot-opened": 11,
+        "ballot-result": 11,
+        "公开射击声明": 1,
+        "射击未造成死亡": 1,
+        "player-died": 4,
+        "player-executed": 1
+      },
+      "adjudications": 0,
+      "control": "random-candidates"
+    },
+    {
+      "script": "#暗流涌动.json",
+      "players": 11,
+      "seed": 3,
+      "counts": {
+        "townsfolk": 5,
+        "outsider": 3,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "1_8",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#暗流涌动.json",
+      "players": 11,
+      "seed": 4,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 1,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "1_14",
+      "hook": "night",
+      "days": 1,
+      "completedDays": 1,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#暗流涌动.json",
+      "players": 11,
+      "seed": 5,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 1,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "passed",
+      "ended": false,
+      "days": 3,
+      "completedDays": 3,
+      "choices": 116,
+      "winner": null,
+      "events": {
+        "registration-policy": 1,
+        "identity": 12,
+        "evil-team": 3,
+        "evil-bluffs": 1,
+        "phase": 7,
+        "opening-information": 1,
+        "fortuneTellerInfo": 3,
+        "公开射击声明": 1,
+        "射击未造成死亡": 1,
+        "nomination": 7,
+        "ballot-opened": 7,
+        "ballot-result": 7,
+        "player-executed": 1,
+        "player-died": 5,
+        "undertakerInfo": 1
+      },
+      "adjudications": 0,
+      "control": "random-candidates"
+    },
+    {
+      "script": "#暗流涌动.json",
+      "players": 11,
+      "seed": 6,
+      "counts": {
+        "townsfolk": 5,
+        "outsider": 3,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "1_9",
+      "hook": "firstNight",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#暗流涌动.json",
+      "players": 11,
+      "seed": 7,
+      "counts": {
+        "townsfolk": 5,
+        "outsider": 3,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "1_8",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#暗流涌动.json",
+      "players": 11,
+      "seed": 8,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 1,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "1_8",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#暗流涌动.json",
+      "players": 11,
+      "seed": 9,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 1,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "1_8",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#暗流涌动.json",
+      "players": 11,
+      "seed": 10,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 1,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "1_8",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#暗流涌动.json",
+      "players": 12,
+      "seed": 1,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 2,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "1_8",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#暗流涌动.json",
+      "players": 12,
+      "seed": 2,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 2,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "passed",
+      "ended": false,
+      "days": 3,
+      "completedDays": 3,
+      "choices": 150,
+      "winner": null,
+      "events": {
+        "registration-policy": 1,
+        "identity": 13,
+        "evil-team": 3,
+        "evil-bluffs": 1,
+        "phase": 7,
+        "opening-information": 1,
+        "information": 1,
+        "fortuneTellerInfo": 3,
+        "grimoire": 2,
+        "nomination": 10,
+        "ballot-opened": 10,
+        "ballot-result": 10,
+        "公开射击声明": 1,
+        "射击未造成死亡": 1,
+        "player-executed": 2,
+        "player-died": 6,
+        "undertakerInfo": 1
+      },
+      "adjudications": 0,
+      "control": "random-candidates"
+    },
+    {
+      "script": "#暗流涌动.json",
+      "players": 12,
+      "seed": 3,
+      "counts": {
+        "townsfolk": 5,
+        "outsider": 4,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "1_8",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#暗流涌动.json",
+      "players": 12,
+      "seed": 4,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 2,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "1_14",
+      "hook": "night",
+      "days": 1,
+      "completedDays": 1,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#暗流涌动.json",
+      "players": 12,
+      "seed": 5,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 2,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "1_9",
+      "hook": "firstNight",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#暗流涌动.json",
+      "players": 12,
+      "seed": 6,
+      "counts": {
+        "townsfolk": 5,
+        "outsider": 4,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "1_8",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#暗流涌动.json",
+      "players": 12,
+      "seed": 7,
+      "counts": {
+        "townsfolk": 5,
+        "outsider": 4,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "1_8",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#暗流涌动.json",
+      "players": 12,
+      "seed": 8,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 2,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "1_8",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#暗流涌动.json",
+      "players": 12,
+      "seed": 9,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 2,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "1_8",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#暗流涌动.json",
+      "players": 12,
+      "seed": 10,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 2,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "1_8",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#暗流涌动.json",
+      "players": 13,
+      "seed": 1,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 2,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "1_8",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#暗流涌动.json",
+      "players": 13,
+      "seed": 2,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 2,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "passed",
+      "ended": false,
+      "days": 3,
+      "completedDays": 3,
+      "choices": 238,
+      "winner": null,
+      "events": {
+        "registration-policy": 1,
+        "setup-adjustment": 1,
+        "identity": 13,
+        "evil-team": 4,
+        "evil-bluffs": 1,
+        "phase": 7,
+        "opening-information": 1,
+        "information": 1,
+        "fortuneTellerInfo": 3,
+        "grimoire": 3,
+        "nomination": 14,
+        "ballot-opened": 14,
+        "ballot-result": 14,
+        "公开射击声明": 1,
+        "射击未造成死亡": 1,
+        "player-executed": 3,
+        "player-died": 5
+      },
+      "adjudications": 0,
+      "control": "random-candidates"
+    },
+    {
+      "script": "#暗流涌动.json",
+      "players": 13,
+      "seed": 3,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 2,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "1_8",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#暗流涌动.json",
+      "players": 13,
+      "seed": 4,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 2,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "1_14",
+      "hook": "death",
+      "days": 1,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#暗流涌动.json",
+      "players": 13,
+      "seed": 5,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 2,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "1_9",
+      "hook": "firstNight",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#暗流涌动.json",
+      "players": 13,
+      "seed": 6,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 2,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "1_9",
+      "hook": "firstNight",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#暗流涌动.json",
+      "players": 13,
+      "seed": 7,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 2,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "1_8",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#暗流涌动.json",
+      "players": 13,
+      "seed": 8,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 2,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "1_8",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#暗流涌动.json",
+      "players": 13,
+      "seed": 9,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 2,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "1_8",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#暗流涌动.json",
+      "players": 13,
+      "seed": 10,
+      "counts": {
+        "townsfolk": 9,
+        "outsider": 0,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "1_14",
+      "hook": "night",
+      "days": 1,
+      "completedDays": 1,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#暗流涌动.json",
+      "players": 14,
+      "seed": 1,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 3,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "1_8",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#暗流涌动.json",
+      "players": 14,
+      "seed": 2,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 3,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "1_9",
+      "hook": "firstNight",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#暗流涌动.json",
+      "players": 14,
+      "seed": 3,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 3,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "1_8",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#暗流涌动.json",
+      "players": 14,
+      "seed": 4,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 3,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "1_9",
+      "hook": "firstNight",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#暗流涌动.json",
+      "players": 14,
+      "seed": 5,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 3,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "1_8",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#暗流涌动.json",
+      "players": 14,
+      "seed": 6,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 3,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "1_9",
+      "hook": "firstNight",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#暗流涌动.json",
+      "players": 14,
+      "seed": 7,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 3,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "1_8",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#暗流涌动.json",
+      "players": 14,
+      "seed": 8,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 3,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "1_8",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#暗流涌动.json",
+      "players": 14,
+      "seed": 9,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 3,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "1_8",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#暗流涌动.json",
+      "players": 14,
+      "seed": 10,
+      "counts": {
+        "townsfolk": 9,
+        "outsider": 1,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "1_8",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#暗流涌动.json",
+      "players": 15,
+      "seed": 1,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 4,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "1_8",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#暗流涌动.json",
+      "players": 15,
+      "seed": 2,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 4,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "1_8",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#暗流涌动.json",
+      "players": 15,
+      "seed": 3,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 4,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "1_8",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#暗流涌动.json",
+      "players": 15,
+      "seed": 4,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 4,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "1_8",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#暗流涌动.json",
+      "players": 15,
+      "seed": 5,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 4,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "1_8",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#暗流涌动.json",
+      "players": 15,
+      "seed": 6,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 4,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "1_8",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#暗流涌动.json",
+      "players": 15,
+      "seed": 7,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 4,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "1_8",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#暗流涌动.json",
+      "players": 15,
+      "seed": 8,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 4,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "1_8",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#暗流涌动.json",
+      "players": 15,
+      "seed": 9,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 4,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "1_8",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#暗流涌动.json",
+      "players": 15,
+      "seed": 10,
+      "counts": {
+        "townsfolk": 9,
+        "outsider": 2,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "1_8",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 10,
+      "seed": 1,
+      "counts": {
+        "townsfolk": 6,
+        "outsider": 1,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 1,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_31",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 10,
+      "seed": 2,
+      "counts": {
+        "townsfolk": 6,
+        "outsider": 1,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 1,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_27",
+      "hook": "checkWin",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 10,
+      "seed": 3,
+      "counts": {
+        "townsfolk": 6,
+        "outsider": 1,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 1,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_26",
+      "hook": "checkWin",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 10,
+      "seed": 4,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 0,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_27",
+      "hook": "checkWin",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 10,
+      "seed": 5,
+      "counts": {
+        "townsfolk": 6,
+        "outsider": 1,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 1,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_26",
+      "hook": "checkWin",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 10,
+      "seed": 6,
+      "counts": {
+        "townsfolk": 6,
+        "outsider": 1,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 1,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_31",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 10,
+      "seed": 7,
+      "counts": {
+        "townsfolk": 6,
+        "outsider": 1,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 1,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_31",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 10,
+      "seed": 8,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 0,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_27",
+      "hook": "checkWin",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 10,
+      "seed": 9,
+      "counts": {
+        "townsfolk": 6,
+        "outsider": 1,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 1,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_31",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 10,
+      "seed": 10,
+      "counts": {
+        "townsfolk": 6,
+        "outsider": 1,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 1,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_32",
+      "hook": "firstNight",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 11,
+      "seed": 1,
+      "counts": {
+        "townsfolk": 6,
+        "outsider": 2,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 1,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_31",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 11,
+      "seed": 2,
+      "counts": {
+        "townsfolk": 6,
+        "outsider": 2,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 1,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_27",
+      "hook": "checkWin",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 11,
+      "seed": 3,
+      "counts": {
+        "townsfolk": 6,
+        "outsider": 2,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 1,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_31",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 11,
+      "seed": 4,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 1,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_27",
+      "hook": "checkWin",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 11,
+      "seed": 5,
+      "counts": {
+        "townsfolk": 6,
+        "outsider": 2,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 1,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_26",
+      "hook": "checkWin",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 11,
+      "seed": 6,
+      "counts": {
+        "townsfolk": 6,
+        "outsider": 2,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 1,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_31",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 11,
+      "seed": 7,
+      "counts": {
+        "townsfolk": 6,
+        "outsider": 2,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 1,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_31",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 11,
+      "seed": 8,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 1,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_27",
+      "hook": "checkWin",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 11,
+      "seed": 9,
+      "counts": {
+        "townsfolk": 6,
+        "outsider": 2,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 1,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_31",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 11,
+      "seed": 10,
+      "counts": {
+        "townsfolk": 6,
+        "outsider": 2,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 1,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_32",
+      "hook": "firstNight",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 12,
+      "seed": 1,
+      "counts": {
+        "townsfolk": 6,
+        "outsider": 3,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 1,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_31",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 12,
+      "seed": 2,
+      "counts": {
+        "townsfolk": 6,
+        "outsider": 3,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 1,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_27",
+      "hook": "checkWin",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 12,
+      "seed": 3,
+      "counts": {
+        "townsfolk": 6,
+        "outsider": 3,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 1,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_31",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 12,
+      "seed": 4,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 2,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_31",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 12,
+      "seed": 5,
+      "counts": {
+        "townsfolk": 6,
+        "outsider": 3,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 1,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_26",
+      "hook": "checkWin",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 12,
+      "seed": 6,
+      "counts": {
+        "townsfolk": 6,
+        "outsider": 3,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 1,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_31",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 12,
+      "seed": 7,
+      "counts": {
+        "townsfolk": 6,
+        "outsider": 3,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 1,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_31",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 12,
+      "seed": 8,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 2,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_27",
+      "hook": "checkWin",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 12,
+      "seed": 9,
+      "counts": {
+        "townsfolk": 6,
+        "outsider": 3,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 1,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_31",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 12,
+      "seed": 10,
+      "counts": {
+        "townsfolk": 6,
+        "outsider": 3,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 1,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_31",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 13,
+      "seed": 1,
+      "counts": {
+        "townsfolk": 8,
+        "outsider": 1,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 1,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_31",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 13,
+      "seed": 2,
+      "counts": {
+        "townsfolk": 8,
+        "outsider": 1,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 1,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_44",
+      "hook": "firstNight",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 13,
+      "seed": 3,
+      "counts": {
+        "townsfolk": 8,
+        "outsider": 1,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 1,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_26",
+      "hook": "checkWin",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 13,
+      "seed": 4,
+      "counts": {
+        "townsfolk": 9,
+        "outsider": 0,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_27",
+      "hook": "checkWin",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 13,
+      "seed": 5,
+      "counts": {
+        "townsfolk": 8,
+        "outsider": 1,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 1,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_26",
+      "hook": "checkWin",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 13,
+      "seed": 6,
+      "counts": {
+        "townsfolk": 8,
+        "outsider": 1,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 1,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_31",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 13,
+      "seed": 7,
+      "counts": {
+        "townsfolk": 8,
+        "outsider": 1,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 1,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_31",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 13,
+      "seed": 8,
+      "counts": {
+        "townsfolk": 9,
+        "outsider": 0,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_27",
+      "hook": "checkWin",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 13,
+      "seed": 9,
+      "counts": {
+        "townsfolk": 8,
+        "outsider": 1,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 1,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_31",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 13,
+      "seed": 10,
+      "counts": {
+        "townsfolk": 8,
+        "outsider": 1,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 1,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_27",
+      "hook": "checkWin",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 14,
+      "seed": 1,
+      "counts": {
+        "townsfolk": 8,
+        "outsider": 2,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 1,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_31",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 14,
+      "seed": 2,
+      "counts": {
+        "townsfolk": 8,
+        "outsider": 2,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 1,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_32",
+      "hook": "firstNight",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 14,
+      "seed": 3,
+      "counts": {
+        "townsfolk": 8,
+        "outsider": 2,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 1,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_31",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 14,
+      "seed": 4,
+      "counts": {
+        "townsfolk": 10,
+        "outsider": 0,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": -1,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_27",
+      "hook": "checkWin",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 14,
+      "seed": 5,
+      "counts": {
+        "townsfolk": 8,
+        "outsider": 2,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 1,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_27",
+      "hook": "checkWin",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 14,
+      "seed": 6,
+      "counts": {
+        "townsfolk": 8,
+        "outsider": 2,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 1,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_31",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 14,
+      "seed": 7,
+      "counts": {
+        "townsfolk": 8,
+        "outsider": 2,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 1,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_31",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 14,
+      "seed": 8,
+      "counts": {
+        "townsfolk": 10,
+        "outsider": 0,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": -1,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_26",
+      "hook": "checkWin",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 14,
+      "seed": 9,
+      "counts": {
+        "townsfolk": 10,
+        "outsider": 0,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": -1,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_27",
+      "hook": "checkWin",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 14,
+      "seed": 10,
+      "counts": {
+        "townsfolk": 8,
+        "outsider": 2,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 1,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_27",
+      "hook": "checkWin",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 15,
+      "seed": 1,
+      "counts": {
+        "townsfolk": 8,
+        "outsider": 3,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 1,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_31",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 15,
+      "seed": 2,
+      "counts": {
+        "townsfolk": 8,
+        "outsider": 3,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 1,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_32",
+      "hook": "firstNight",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 15,
+      "seed": 3,
+      "counts": {
+        "townsfolk": 8,
+        "outsider": 3,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 1,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_31",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 15,
+      "seed": 4,
+      "counts": {
+        "townsfolk": 10,
+        "outsider": 1,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": -1,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_27",
+      "hook": "checkWin",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 15,
+      "seed": 5,
+      "counts": {
+        "townsfolk": 8,
+        "outsider": 3,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 1,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_26",
+      "hook": "checkWin",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 15,
+      "seed": 6,
+      "counts": {
+        "townsfolk": 8,
+        "outsider": 3,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 1,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_31",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 15,
+      "seed": 7,
+      "counts": {
+        "townsfolk": 8,
+        "outsider": 3,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 1,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_31",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 15,
+      "seed": 8,
+      "counts": {
+        "townsfolk": 10,
+        "outsider": 1,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": -1,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_26",
+      "hook": "checkWin",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 15,
+      "seed": 9,
+      "counts": {
+        "townsfolk": 10,
+        "outsider": 1,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": -1,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_31",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#黯月初升.json",
+      "players": 15,
+      "seed": 10,
+      "counts": {
+        "townsfolk": 8,
+        "outsider": 3,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 1,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "2_31",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 10,
+      "seed": 1,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 0,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_50",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 10,
+      "seed": 2,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 0,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_55",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 10,
+      "seed": 3,
+      "counts": {
+        "townsfolk": 6,
+        "outsider": 1,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_55",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 10,
+      "seed": 4,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 0,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_48",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 10,
+      "seed": 5,
+      "counts": {
+        "townsfolk": 6,
+        "outsider": 1,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_55",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 10,
+      "seed": 6,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 0,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_48",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 10,
+      "seed": 7,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 0,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_50",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 10,
+      "seed": 8,
+      "counts": {
+        "townsfolk": 6,
+        "outsider": 1,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_63",
+      "hook": "checkWin",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 10,
+      "seed": 9,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 0,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_50",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 10,
+      "seed": 10,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 0,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_50",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 11,
+      "seed": 1,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 1,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_50",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 11,
+      "seed": 2,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 1,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_48",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 11,
+      "seed": 3,
+      "counts": {
+        "townsfolk": 6,
+        "outsider": 2,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_55",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 11,
+      "seed": 4,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 1,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_48",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 11,
+      "seed": 5,
+      "counts": {
+        "townsfolk": 6,
+        "outsider": 2,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_55",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 11,
+      "seed": 6,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 1,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_48",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 11,
+      "seed": 7,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 1,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_50",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 11,
+      "seed": 8,
+      "counts": {
+        "townsfolk": 6,
+        "outsider": 2,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_63",
+      "hook": "checkWin",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 11,
+      "seed": 9,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 1,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_50",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 11,
+      "seed": 10,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 1,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_50",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 12,
+      "seed": 1,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 2,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_50",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 12,
+      "seed": 2,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 2,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_55",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 12,
+      "seed": 3,
+      "counts": {
+        "townsfolk": 6,
+        "outsider": 3,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_55",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 12,
+      "seed": 4,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 2,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_48",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 12,
+      "seed": 5,
+      "counts": {
+        "townsfolk": 6,
+        "outsider": 3,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_55",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 12,
+      "seed": 6,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 2,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_48",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 12,
+      "seed": 7,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 2,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_50",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 12,
+      "seed": 8,
+      "counts": {
+        "townsfolk": 6,
+        "outsider": 3,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_63",
+      "hook": "checkWin",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 12,
+      "seed": 9,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 2,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_50",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 12,
+      "seed": 10,
+      "counts": {
+        "townsfolk": 7,
+        "outsider": 2,
+        "minion": 2,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_50",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 13,
+      "seed": 1,
+      "counts": {
+        "townsfolk": 9,
+        "outsider": 0,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_50",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 13,
+      "seed": 2,
+      "counts": {
+        "townsfolk": 9,
+        "outsider": 0,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_55",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 13,
+      "seed": 3,
+      "counts": {
+        "townsfolk": 8,
+        "outsider": 1,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_55",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 13,
+      "seed": 4,
+      "counts": {
+        "townsfolk": 9,
+        "outsider": 0,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_48",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 13,
+      "seed": 5,
+      "counts": {
+        "townsfolk": 8,
+        "outsider": 1,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_55",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 13,
+      "seed": 6,
+      "counts": {
+        "townsfolk": 9,
+        "outsider": 0,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_55",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 13,
+      "seed": 7,
+      "counts": {
+        "townsfolk": 9,
+        "outsider": 0,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_55",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 13,
+      "seed": 8,
+      "counts": {
+        "townsfolk": 8,
+        "outsider": 1,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_63",
+      "hook": "checkWin",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 13,
+      "seed": 9,
+      "counts": {
+        "townsfolk": 9,
+        "outsider": 0,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_55",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 13,
+      "seed": 10,
+      "counts": {
+        "townsfolk": 9,
+        "outsider": 0,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_50",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 14,
+      "seed": 1,
+      "counts": {
+        "townsfolk": 9,
+        "outsider": 1,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_55",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 14,
+      "seed": 2,
+      "counts": {
+        "townsfolk": 9,
+        "outsider": 1,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_55",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 14,
+      "seed": 3,
+      "counts": {
+        "townsfolk": 8,
+        "outsider": 2,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_55",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 14,
+      "seed": 4,
+      "counts": {
+        "townsfolk": 9,
+        "outsider": 1,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_48",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 14,
+      "seed": 5,
+      "counts": {
+        "townsfolk": 8,
+        "outsider": 2,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_55",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 14,
+      "seed": 6,
+      "counts": {
+        "townsfolk": 9,
+        "outsider": 1,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_48",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 14,
+      "seed": 7,
+      "counts": {
+        "townsfolk": 9,
+        "outsider": 1,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_55",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 14,
+      "seed": 8,
+      "counts": {
+        "townsfolk": 8,
+        "outsider": 2,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_63",
+      "hook": "checkWin",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 14,
+      "seed": 9,
+      "counts": {
+        "townsfolk": 9,
+        "outsider": 1,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_50",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 14,
+      "seed": 10,
+      "counts": {
+        "townsfolk": 9,
+        "outsider": 1,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_50",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 15,
+      "seed": 1,
+      "counts": {
+        "townsfolk": 9,
+        "outsider": 2,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_55",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 15,
+      "seed": 2,
+      "counts": {
+        "townsfolk": 9,
+        "outsider": 2,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_55",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 15,
+      "seed": 3,
+      "counts": {
+        "townsfolk": 8,
+        "outsider": 3,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_55",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 15,
+      "seed": 4,
+      "counts": {
+        "townsfolk": 9,
+        "outsider": 2,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_48",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 15,
+      "seed": 5,
+      "counts": {
+        "townsfolk": 8,
+        "outsider": 3,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_55",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 15,
+      "seed": 6,
+      "counts": {
+        "townsfolk": 9,
+        "outsider": 2,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_48",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 15,
+      "seed": 7,
+      "counts": {
+        "townsfolk": 9,
+        "outsider": 2,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_50",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 15,
+      "seed": 8,
+      "counts": {
+        "townsfolk": 8,
+        "outsider": 3,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_63",
+      "hook": "checkWin",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 15,
+      "seed": 9,
+      "counts": {
+        "townsfolk": 9,
+        "outsider": 2,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_55",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    },
+    {
+      "script": "#梦殒春宵.json",
+      "players": 15,
+      "seed": 10,
+      "counts": {
+        "townsfolk": 9,
+        "outsider": 2,
+        "minion": 3,
+        "demon": 1
+      },
+      "godfatherDelta": 0,
+      "selection": "full-script",
+      "status": "awaiting-adjudication",
+      "roleId": "3_50",
+      "hook": "setup",
+      "days": 0,
+      "completedDays": 0,
+      "note": "完整角色池已开局，需说书人通过工具结算；不能用随机空裁定替代技能验收。"
+    }
+  ],
+  "control": "random-candidates",
+  "humanPlay": "未验证",
+  "realModelPlayers": "未验证",
+  "selection": "full-script",
+  "generation": "规则由 Codex 与当前会话生成并复核；模拟使用固定种子选择，不是 AI 玩家体验验证"
+}

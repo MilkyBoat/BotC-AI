@@ -15,6 +15,9 @@ export type RuleMatchStart<State> =
 export class RuleMatch<State> {
   #seats: Set<number>
   #resolve: RuleModule<State>['resolve']
+  #adjudicate: RuleModule<State>['adjudicate']
+  #intervene: RuleModule<State>['intervene']
+  #grimoire: RuleModule<State>['grimoire']
   #state: State
   #windows = new Map<string, RuleWindow>()
   #usedWindows = new Set<string>()
@@ -27,6 +30,9 @@ export class RuleMatch<State> {
     const { module, script, seats } = config
     this.#seats = new Set(seats)
     this.#resolve = module.resolve.bind(module)
+    this.#adjudicate = module.adjudicate?.bind(module)
+    this.#intervene = module.intervene?.bind(module)
+    this.#grimoire = module.grimoire?.bind(module)
     const initial = structuredClone(module.initialize(structuredClone({ script, seats }), now))
     this.#state = initial.state
     this.#lastTime = now
@@ -37,7 +43,7 @@ export class RuleMatch<State> {
     const { binding, module, script, seats } = config
     const setup = structuredClone({ script, seats })
     const coverage = assessRuleCoverage({ ...setup, module, binding })
-    if (!coverage.automatic || !module) return { ok: false, coverage }
+    if ((!coverage.automatic && !coverage.playable) || !module) return { ok: false, coverage }
     if (!Number.isSafeInteger(now) || now < 0) throw new Error('规则对局的开始时间无效')
     return { ok: true, coverage, match: new RuleMatch({ ...setup, module, binding }, now) }
   }
@@ -84,12 +90,12 @@ export class RuleMatch<State> {
     }
   }
 
-  #commit(transition: RuleTransition<State>, now: number, resolution?: RuleResolution) {
+  #commit(transition: RuleTransition<State>, now: number, resolution?: RuleResolution, closedWindowId = resolution?.window.id) {
     const windows = new Map<string, RuleWindow>()
     for (const window of transition.windows) {
       const old = this.#windows.get(window.id)
       if (!isRuleId(window.id) || !this.#isViewer(window.actor) || !Number.isSafeInteger(window.expiresAt) ||
-          windows.has(window.id) || window.id === resolution?.window.id ||
+          windows.has(window.id) || window.id === closedWindowId ||
           (old ? old.actor !== window.actor || old.expiresAt !== window.expiresAt
                : this.#usedWindows.has(window.id) || window.expiresAt <= now)) {
         throw new Error('规则模块返回了无效或重复的行动窗口')
@@ -100,7 +106,14 @@ export class RuleMatch<State> {
             candidateIds.has(candidate.id)) throw new Error('规则模块返回了无效或重复的候选')
         candidateIds.add(candidate.id)
       }
-      if (!candidateIds.size) throw new Error('规则行动窗口缺少候选')
+      if (window.adjudication && (window.actor !== 'moderator' || !this.#seats.has(window.adjudication.seat) ||
+          !isRuleId(window.adjudication.roleId) || !isRuleId(window.adjudication.hook) ||
+          typeof window.adjudication.rules !== 'string' || !window.adjudication.rules.trim() ||
+          !Array.isArray(window.adjudication.reminders) ||
+          !window.adjudication.reminders.every(reminder => typeof reminder === 'string'))) {
+        throw new Error('规则模块返回了无效的主持裁定窗口')
+      }
+      if (!candidateIds.size && !window.adjudication) throw new Error('规则行动窗口缺少候选')
       windows.set(window.id, window)
     }
 
@@ -149,15 +162,36 @@ export class RuleMatch<State> {
       const window = actor === 'system' ? this.#earliestWindow() : undefined
       if (!window || now < window.expiresAt) return reject('NOT_ALLOWED')
       this.#advanceExpired(now)
-    } else {
+    } else if (command.action.type === 'rule.choose') {
       const { windowId, candidateId } = command.action
       const window = this.#windows.get(windowId)
-      if (!window || window.actor !== actor) return reject('NOT_ALLOWED')
+      if (!window || window.actor !== actor || window.adjudication) return reject('NOT_ALLOWED')
       if (now >= window.expiresAt) return reject('EXPIRED')
       this.#advanceExpired(now)
       const activeWindow = this.#windows.get(windowId)
-      if (!activeWindow?.candidates.some(candidate => candidate.id === candidateId)) return reject('NOT_ALLOWED')
+      if (!activeWindow || activeWindow.actor !== actor || activeWindow.adjudication ||
+          !activeWindow.candidates.some(candidate => candidate.id === candidateId)) return reject('NOT_ALLOWED')
       this.#resolveWindow({ type: 'choice', window: activeWindow, candidateId }, now)
+    } else {
+      if (actor !== 'moderator') return reject('NOT_ALLOWED')
+      const action = command.action
+      const window = this.#windows.get(action.windowId)
+      if (!window) return reject('NOT_ALLOWED')
+      if (now >= window.expiresAt) return reject('EXPIRED')
+      this.#advanceExpired(now)
+      const activeWindow = this.#windows.get(action.windowId)
+      if (!activeWindow) return reject('NOT_ALLOWED')
+      let transition: RuleTransition<State> | null | undefined
+      if (action.type === 'rule.adjudicate') {
+        if (activeWindow.actor !== 'moderator' || !activeWindow.adjudication) return reject('NOT_ALLOWED')
+        transition = this.#adjudicate?.(structuredClone(this.#state), structuredClone(activeWindow),
+          structuredClone(action.ruling), now)
+      } else {
+        transition = this.#intervene?.(structuredClone(this.#state), structuredClone(activeWindow),
+          action.sourceSeat, action.reason, now)
+      }
+      if (!transition) return reject('NOT_ALLOWED')
+      this.#commit(structuredClone(transition), now, undefined, activeWindow.id)
     }
     this.#receipts.set(key, payload)
     return { ok: true, requestId, replayed: false }
@@ -173,6 +207,8 @@ export class RuleMatch<State> {
     return {
       viewer, epoch: this.#epoch(viewer), windows: structuredClone(windows), cursor: projection.cursor,
       events: projection.events.slice(validAfter),
+      ...(viewer === 'moderator' && this.#grimoire
+        ? { grimoire: structuredClone(this.#grimoire(structuredClone(this.#state))) } : {}),
     }
   }
 }

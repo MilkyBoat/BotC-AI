@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import type { RuleAction, RuleActor, RuleAudience, RuleEffectEvent, RuleWindow } from '../../contracts/src/rules.ts'
+import type { RuleAction, RuleActor, RuleAudience, RuleEffectEvent, RuleRuling, RuleWindow } from '../../contracts/src/rules.ts'
 import { parseScriptJson } from '../../script-format/src/index.ts'
 import { RuleMatch } from '../src/rule-match.ts'
 import { assessRuleCoverage } from '../src/rule-module.ts'
@@ -244,4 +244,140 @@ test('a malformed module transition does not mutate state, windows, history or t
   assert.deepEqual(match.view(1, 2), before)
   assert.deepEqual(send(1, choose('select', 'B'), 2, 0, 'retry'),
     { ok: true, requestId: 'retry', replayed: false })
+})
+
+type AdjudicatedState = { value: number; window: RuleWindow }
+const ruling: RuleRuling = { mode: 'normal', reason: '依据角色资料结算', sources: ['test:rules'], tools: [] }
+const adjudicate = (windowId: string, value: RuleRuling = ruling): RuleAction => ({ type: 'rule.adjudicate', windowId, ruling: value })
+const intervene = (windowId: string, sourceSeat = 1): RuleAction => ({ type: 'rule.intervene', windowId, sourceSeat, reason: '处理未验证交互' })
+
+function adjudicatedStub(initialAdjudication = true): RuleModule<AdjudicatedState> {
+  const adjudication = { seat: 1, roleId: 'custom-id', hook: 'night', rules: '角色能力资料', reminders: ['仅主持可读'] }
+  return {
+    binding, roleIds: script.roles.map(role => role.id), assess: () => ({ outcome: 'covered' }),
+    initialize(_setup, now) {
+      const initial = initialAdjudication
+        ? { ...window('ruling', 'moderator', now + 10, '不能代替裁定'), adjudication }
+        : window('player-choice', 1, now + 10, 'A')
+      return { state: { value: 0, window: initial }, windows: [initial], events: [] }
+    },
+    resolve(state) { throw new Error(`不应以普通选择消费 ${state.window.id}`) },
+    adjudicate(state, current, input) {
+      if (input.reason === '拒绝') { state.value = 99; return null }
+      state.value++
+      return { state, windows: [], events: [effect(['moderator'], 'ruling-audit', { windowId: current.id, reason: input.reason })] }
+    },
+    intervene(state, current, sourceSeat, reason, now) {
+      if (sourceSeat !== 1) { state.value = 99; return null }
+      state.window = { ...window(`ruling-${current.id}`, 'moderator', now + 10), adjudication }
+      return { state, windows: [state.window], events: [effect(['moderator'], 'intervention', reason)] }
+    },
+    grimoire(state) { return { value: state.value, secretRole: 'custom-id' } },
+  }
+}
+
+function adjudicatedMatch(module = adjudicatedStub()) {
+  const result = RuleMatch.start({ script, seats, binding, module }, 0)
+  assert(result.ok)
+  let sequence = 0
+  const send = (actor: RuleActor, action: RuleAction, now = 1, epoch = 0, requestId = `adjudicated-${++sequence}`) =>
+    result.match.dispatch(actor, { requestId, epoch, action }, now)
+  return { match: result.match, send }
+}
+
+test('only the moderator may adjudicate, with control, deadline and request deduplication checks', () => {
+  const { match, send } = adjudicatedMatch()
+  assert.equal(send(1, adjudicate('ruling')).ok, false)
+  assert.equal(send('system', adjudicate('ruling')).ok, false)
+  assert.equal(send('moderator', adjudicate('unknown')).ok, false)
+  assert.equal(send('moderator', choose('ruling', '不能代替裁定')).ok, false)
+  assert.equal(match.replaceControl('moderator'), 1)
+  assert.deepEqual(send('moderator', adjudicate('ruling'), 1, 0, 'stale-ruling'),
+    { ok: false, requestId: 'stale-ruling', code: 'STALE_CONTROL' })
+  assert.equal(send('moderator', adjudicate('ruling'), 1, 1, 'ruling-once').ok, true)
+  const after = match.view('moderator', 1)
+  assert.deepEqual(after.grimoire, { value: 1, secretRole: 'custom-id' })
+  assert.deepEqual(after.windows, [])
+  assert.deepEqual(send('moderator', adjudicate('ruling'), 2, 1, 'ruling-once'),
+    { ok: true, requestId: 'ruling-once', replayed: true })
+  assert.deepEqual(match.view('moderator', 2), after)
+  assert.equal(send('moderator', adjudicate('ruling'), 2, 1).ok, false)
+  assert.equal(send('moderator', adjudicate('ruling', { ...ruling, reason: '改变裁定' }), 2, 1, 'ruling-once').ok, false)
+
+  const expiring = adjudicatedMatch()
+  assert.deepEqual(expiring.send('moderator', adjudicate('ruling'), 10, 0, 'late-ruling'),
+    { ok: false, requestId: 'late-ruling', code: 'EXPIRED' })
+})
+
+test('moderator interventions replace a player window and cannot be requested by players', () => {
+  const { match, send } = adjudicatedMatch(adjudicatedStub(false))
+  assert.equal(send(1, intervene('player-choice')).ok, false)
+  assert.equal(send('moderator', adjudicate('player-choice')).ok, false)
+  assert.equal(send('moderator', intervene('player-choice', 7)).ok, false)
+  assert.equal(send('moderator', intervene('player-choice'), 1, 0, 'intervene-once').ok, true)
+  assert.deepEqual(match.view(1, 1).windows, [])
+  assert.equal(match.view('moderator', 1).windows[0]?.id, 'ruling-player-choice')
+  assert.equal(send(1, choose('player-choice', 'A'), 2).ok, false)
+  assert.deepEqual(send('moderator', intervene('player-choice'), 2, 0, 'intervene-once'),
+    { ok: true, requestId: 'intervene-once', replayed: true })
+  assert.equal(send('moderator', adjudicate('ruling-player-choice'), 2).ok, true)
+  assert.deepEqual(match.view('moderator', 2).grimoire, { value: 1, secretRole: 'custom-id' })
+  assert.deepEqual(match.view(7, 2).events, [])
+})
+
+test('rejected adjudication leaves state and retry ledger unchanged, and grimoire is isolated', () => {
+  const module = adjudicatedStub()
+  const { match, send } = adjudicatedMatch(module)
+  const before = match.view('moderator', 0)
+  assert.equal(send('moderator', adjudicate('ruling', { ...ruling, reason: '拒绝' }), 1, 0, 'retry-ruling').ok, false)
+  assert.deepEqual(match.view('moderator', 1), before)
+  assert.equal(send('moderator', adjudicate('ruling'), 1, 0, 'retry-ruling').ok, true)
+  for (const seat of seats) assert.equal(Object.hasOwn(match.view(seat, 1), 'grimoire'), false)
+  const view = match.view('moderator', 1)
+  ;(view.grimoire as { value: number }).value = 99
+  assert.deepEqual(match.view('moderator', 1).grimoire, { value: 1, secretRole: 'custom-id' })
+  module.grimoire = () => null
+  assert.deepEqual(match.view('moderator', 1).grimoire, { value: 1, secretRole: 'custom-id' })
+})
+
+test('grimoire projection cannot modify the authority state', () => {
+  const module = adjudicatedStub()
+  module.grimoire = state => {
+    const original = state.value
+    state.value = 99
+    return { value: original }
+  }
+  const { match, send } = adjudicatedMatch(module)
+  assert.deepEqual(match.view('moderator', 0).grimoire, { value: 0 })
+  assert.deepEqual(match.view('moderator', 0).grimoire, { value: 0 })
+  assert.equal(send('moderator', adjudicate('ruling')).ok, true)
+  assert.deepEqual(match.view('moderator', 1).grimoire, { value: 1 })
+})
+
+test('adjudication and interventions are unavailable on modules without those entrypoints', () => {
+  const { send } = start()
+  assert.equal(send('moderator', intervene('select'), 1).ok, false)
+  const module = adjudicatedStub()
+  delete module.adjudicate
+  delete module.intervene
+  delete module.grimoire
+  const unsupported = adjudicatedMatch(module)
+  assert.equal(unsupported.send('moderator', adjudicate('ruling')).ok, false)
+  assert.equal(unsupported.send('moderator', intervene('ruling')).ok, false)
+  assert.equal(Object.hasOwn(unsupported.match.view('moderator', 1), 'grimoire'), false)
+})
+
+test('invalid adjudication transitions cannot retain the consumed window or publish to an invalid audience', () => {
+  for (const retainWindow of [true, false]) {
+    const module = adjudicatedStub()
+    module.adjudicate = state => {
+      state.value = 99
+      return { state, windows: retainWindow ? [state.window] : [],
+        events: retainWindow ? [] : [effect([99], 'invalid-audience')] }
+    }
+    const { match, send } = adjudicatedMatch(module)
+    const before = match.view('moderator', 0)
+    assert.throws(() => send('moderator', adjudicate('ruling'), 1, 0, 'invalid-transition'), retainWindow ? /窗口/ : /受众/)
+    assert.deepEqual(match.view('moderator', 1), before)
+  }
 })

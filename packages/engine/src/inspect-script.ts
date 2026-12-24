@@ -94,10 +94,10 @@ async function main(args: string[]): Promise<number> {
     const issues = loaded?.ok === false ? [loaded.issue, ...coverage.issues] : coverage.issues
     console.log(JSON.stringify({
       ...formatReport,
-      automation: coverage.automatic ? 'covered' : 'blocked',
+      automation: coverage.automatic ? 'covered' : coverage.playable ? 'adjudicated' : 'blocked',
       coverage: { ...coverage, issues },
     }, null, 2))
-    return preserved && coverage.automatic ? 0 : 1
+    return preserved && (coverage.automatic || coverage.playable) ? 0 : 1
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error))
     return 1

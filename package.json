@@ -9,11 +9,11 @@
   "scripts": {
     "check": "pnpm typecheck && pnpm test && node tooling/check-docs.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "node --test packages/*/test/*.test.ts",
+    "test": "node --test packages/*/test/*.test.ts .claude/skills/role-rules/test/*.test.ts",
     "simulate": "node packages/simulation/src/play.ts",
     "script:check": "node packages/engine/src/inspect-script.ts",
-    "script:compile": "node tooling/rules/compile-script.ts",
-    "script:play": "node tooling/rules/play-rules.ts"
+    "script:play": "node tooling/rules/play-rules.ts",
+    "rules:simulate": "node tooling/rules/simulate-library.ts"
   },
   "devDependencies": {
     "@types/node": "24.10.1",

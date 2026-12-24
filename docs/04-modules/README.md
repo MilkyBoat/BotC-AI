@@ -7,14 +7,15 @@
 | 契约 | `packages/contracts` | 动作解析、投影结构、对外协议；改动需检查消费者。 |
 | 剧本导入 | `packages/script-format` | 标准 JSON 校验和往返，供房间选择与规则模块绑定。 |
 | 规则核心 | `packages/engine` | 权威状态、协议校验和通用规则操作。剧本技能与桌规由规则模块或外置 JSON 配置。 |
-| 规则工具 | `tooling/rules` | 把剧本和规则说明转成外置 JSON，提供本地加载及回放入口。 |
+| 角色规则提取 | `.claude/skills/role-rules` | 当前会话读取 JSON、图片与本地资料；脚本离线准备、校验、导入和多版本合并，不接模型通道。 |
+| 规则运行工具 | `tooling/rules` | 加载选定剧本版本的规则，提供本地对局、回放与随机模拟；不再保留规则提取入口。 |
 | 视角 | `packages/visibility` | 受众过滤、局部游标。新增事件时同步新增泄漏测试。 |
 | 房间和状态 | `packages/room`、`packages/game-state` | 会话与席位绑定，随后补持久化和重建。业务判定复用引擎。 |
 | 服务端 | `apps/server` | 同源会话、创建加入、可信时间、串行派发和网络投递。 |
 | 客户端 | `apps/web`、`packages/ui` | 响应式桌面、操作状态和可访问组件，先用 fixture 开发。 |
-| Agent | `apps/agent-worker`、`packages/agent-runtime` | 身份隔离、候选动作、决策窗口、取消及替身。 |
+| Agent | `apps/agent-worker`、`packages/agent-runtime` | 玩家、秘密规则裁定与公开主持共用轻量运行代码，分别隔离身份、上下文、窗口和取消；模型接入待 RUN-001，只接 API。 |
 | 玩家与记忆 | `packages/agent-player`、`packages/agent-memory` | 自主策略、依据、承诺和可见事件压缩。 |
-| 主持 | `packages/agent-storyteller` | 公开材料与合法裁量候选、案例比较。 |
+| 主持 | `packages/agent-storyteller` | 公开调度与秘密规则裁定隔离；后者仅通过领域工具提出带依据的魔典事务。 |
 | 模拟与评测 | `packages/simulation` | 用权威入口运行试局。跟踪规则与行为指标。 |
 | 通信与语音 | `packages/communication`、`packages/voice` | Server 当前承担文字投递。保留后续音频位置，语音暂停。 |
 

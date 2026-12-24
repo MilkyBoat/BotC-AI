@@ -1,0 +1,6009 @@
+{
+  "format": "role-library/1",
+  "game": {
+    "version": "social-deduction-table/2",
+    "contract": "引擎初始化所有共享变量后自动对全员运行一次setup，setup完成后才发送本人身份并进入start；基础流程不重复setup。规则池可大于实际发牌阵容，roleIds返回完整规则池，role/team/name读取本席真实角色/类别/名称，roleTeam/roleName读取角色ID定义。alignment为独立善恶阵营good/evil，assign只改变角色不改变阵营，setAlignment明确改变阵营。perceived:<席位>存玩家感知角色ID，identity向本人发送感知身份、向主持发送真实身份，设置或清空perceived会更新私有身份。set.key支持表达式；concat可构造本席变量键，field读取对象字段。alive为存活席位数组，players按座位环返回全部席位；neighbors(player,alive-list)返回两侧最近其他存活席位去重，distance为全部席位环最短距离。phase为night/day，dayNumber从1开始。poisoned/drunken/disabled/suppressed均为席位数组；active检查存活且不在前三个数组，不硬编码角色；酒鬼应setup加入disabled，醉酒中毒的信息技能仍可行动但由角色返回合法假信息。suppressed跳过当夜技能，不表示中毒。protected仅阻止deathCause=demon的杀人，其他负面效果需角色自行检查。woke记录实际开始执行的首夜/夜晚技能，存活或角色改变时已排队的夜晚技能重新检查，死亡钩子不要求存活。基础流程不会统一清空poisoned/drunken，来源角色维护各自期限和重叠，避免清除其他来源。nightDeaths为当夜死亡席位，黎明公开死亡但不公开原因或真实身份。victim/deathCause/deathActor/preventDeath/deathRole/aliveBeforeDeath是死亡上下文：调用eliminate前设置victim席位、deathCause=demon/execution/ability、deathActor来源席位或null；eliminate初始化preventDeath=false、deathRole和aliveBeforeDeath，调度全员beforeDeath可设置preventDeath或替换victim，再提交死亡，触发死者death和全员afterDeath，最后检查胜负。eliminate嵌套保存并恢复外层死亡上下文。角色复活可向alive添加席位并公开允许的信息。executed表示本日发生过处决，executedPlayer是当日被处决席位或null，lastExecutedRole是当次处决时的角色ID或null，即使没有死亡也记录；dayEnd在处决和胜负检查后对全员调度。ghostVotes是仍有一次死票的全部席位数组，只有死者投赞成才移除本席，一旦复活可正常投票但不自动恢复已用死票。nominationActor/nominationTarget为当前提名者/被提名者；nominationHistory是当日[提名者,目标]数组；nominated/nominators分别记录今日已经被提名/提名过的席位。提名者必须存活、每日最多一次，目标可为死者且每日最多一次；nomination全员钩子在有效提名后投票前触发，可立即处决或取消该次投票：设置ballotCancelled=true，立即处决须同时设置executed/executedPlayer/lastExecutedRole/dayOpen并调用eliminate。yesVotes是本次有效赞成席位数组，afterVote对全员调度以调整有效票；voteHistory是本日每次[有效赞成席位数组,当时恶魔赞成席位数组]，供下一夜查阅，白天开始清空。票数至少等于存活人数一半且为唯一最高票才能上票并在日终处决。主持开放本日尚未用过day钩子的活人主动技能；角色自己验证每局限次、可选与合法目标。check-win先将winBlocked=false，对全员运行checkWin；角色可设置winBlocked阻止本次普通善胜或调用win-good/win-evil直接结算（主谋等延局须同时处理普通邪胜，必要时在<=2人时自行结算）；无存活恶魔且未被阻止则善胜，否则存活<=2则邪胜，先判断善胜。所有技能只通过emit向授权受众发送允许信息，主持选择不等于可公开其内容。vortox=true由涡流setup设置，镇民信息技能需在其存活且active时强制给假信息；能力失效/离场须更新共享状态，不能影响其他角色的来源。红唇在恶魔死亡前>=5名非旅行者存活时优先接任，assign不重新排入当夜已排技能。主谋在恶魔处决死亡后延长一夜一天，下一天按被处决者的阵营而非是否死亡结算。",
+    "flows": [
+      {
+        "id": "start",
+        "steps": [
+          {
+            "op": "call",
+            "flow": "evil-info"
+          },
+          {
+            "op": "call",
+            "flow": "check-win"
+          },
+          {
+            "op": "loop",
+            "test": true,
+            "steps": [
+              {
+                "op": "call",
+                "flow": "night"
+              },
+              {
+                "op": "call",
+                "flow": "day"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "evil-info",
+        "steps": [
+          {
+            "op": "if",
+            "test": {
+              "fn": "gte",
+              "args": [
+                {
+                  "fn": "count",
+                  "args": [
+                    {
+                      "fn": "players",
+                      "args": []
+                    }
+                  ]
+                },
+                7
+              ]
+            },
+            "yes": [
+              {
+                "op": "set",
+                "key": "setupDemons",
+                "value": []
+              },
+              {
+                "op": "set",
+                "key": "setupMinions",
+                "value": []
+              },
+              {
+                "op": "set",
+                "key": "setupRoles",
+                "value": []
+              },
+              {
+                "op": "each",
+                "items": {
+                  "fn": "players",
+                  "args": []
+                },
+                "save": "setup-player",
+                "steps": [
+                  {
+                    "op": "set",
+                    "key": "setupRoles",
+                    "value": {
+                      "fn": "append",
+                      "args": [
+                        {
+                          "fn": "get",
+                          "args": [
+                            "setupRoles"
+                          ]
+                        },
+                        {
+                          "fn": "role",
+                          "args": [
+                            {
+                              "fn": "get",
+                              "args": [
+                                "setup-player"
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "op": "if",
+                    "test": {
+                      "fn": "eq",
+                      "args": [
+                        {
+                          "fn": "team",
+                          "args": [
+                            {
+                              "fn": "get",
+                              "args": [
+                                "setup-player"
+                              ]
+                            }
+                          ]
+                        },
+                        "demon"
+                      ]
+                    },
+                    "yes": [
+                      {
+                        "op": "set",
+                        "key": "setupDemons",
+                        "value": {
+                          "fn": "append",
+                          "args": [
+                            {
+                              "fn": "get",
+                              "args": [
+                                "setupDemons"
+                              ]
+                            },
+                            {
+                              "fn": "get",
+                              "args": [
+                                "setup-player"
+                              ]
+                            }
+                          ]
+                        }
+                      }
+                    ],
+                    "no": []
+                  },
+                  {
+                    "op": "if",
+                    "test": {
+                      "fn": "eq",
+                      "args": [
+                        {
+                          "fn": "team",
+                          "args": [
+                            {
+                              "fn": "get",
+                              "args": [
+                                "setup-player"
+                              ]
+                            }
+                          ]
+                        },
+                        "minion"
+                      ]
+                    },
+                    "yes": [
+                      {
+                        "op": "set",
+                        "key": "setupMinions",
+                        "value": {
+                          "fn": "append",
+                          "args": [
+                            {
+                              "fn": "get",
+                              "args": [
+                                "setupMinions"
+                              ]
+                            },
+                            {
+                              "fn": "get",
+                              "args": [
+                                "setup-player"
+                              ]
+                            }
+                          ]
+                        }
+                      }
+                    ],
+                    "no": []
+                  }
+                ]
+              },
+              {
+                "op": "each",
+                "items": {
+                  "fn": "get",
+                  "args": [
+                    "setupMinions"
+                  ]
+                },
+                "save": "setup-minion",
+                "steps": [
+                  {
+                    "op": "emit",
+                    "audience": [
+                      {
+                        "fn": "get",
+                        "args": [
+                          "setup-minion"
+                        ]
+                      },
+                      "moderator"
+                    ],
+                    "kind": "evil-team",
+                    "data": {
+                      "fn": "record",
+                      "args": [
+                        [
+                          [
+                            "demons",
+                            {
+                              "fn": "get",
+                              "args": [
+                                "setupDemons"
+                              ]
+                            }
+                          ],
+                          [
+                            "minions",
+                            {
+                              "fn": "get",
+                              "args": [
+                                "setupMinions"
+                              ]
+                            }
+                          ]
+                        ]
+                      ]
+                    }
+                  }
+                ]
+              },
+              {
+                "op": "each",
+                "items": {
+                  "fn": "get",
+                  "args": [
+                    "setupDemons"
+                  ]
+                },
+                "save": "setup-demon",
+                "steps": [
+                  {
+                    "op": "emit",
+                    "audience": [
+                      {
+                        "fn": "get",
+                        "args": [
+                          "setup-demon"
+                        ]
+                      },
+                      "moderator"
+                    ],
+                    "kind": "evil-team",
+                    "data": {
+                      "fn": "record",
+                      "args": [
+                        [
+                          [
+                            "minions",
+                            {
+                              "fn": "get",
+                              "args": [
+                                "setupMinions"
+                              ]
+                            }
+                          ]
+                        ]
+                      ]
+                    }
+                  },
+                  {
+                    "op": "set",
+                    "key": "bluffCandidates",
+                    "value": []
+                  },
+                  {
+                    "op": "each",
+                    "items": {
+                      "fn": "roleIds",
+                      "args": []
+                    },
+                    "save": "bluff-role",
+                    "steps": [
+                      {
+                        "op": "if",
+                        "test": {
+                          "fn": "and",
+                          "args": [
+                            {
+                              "fn": "not",
+                              "args": [
+                                {
+                                  "fn": "includes",
+                                  "args": [
+                                    {
+                                      "fn": "get",
+                                      "args": [
+                                        "setupRoles"
+                                      ]
+                                    },
+                                    {
+                                      "fn": "get",
+                                      "args": [
+                                        "bluff-role"
+                                      ]
+                                    }
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "fn": "includes",
+                              "args": [
+                                [
+                                  "townsfolk",
+                                  "outsider"
+                                ],
+                                {
+                                  "fn": "roleTeam",
+                                  "args": [
+                                    {
+                                      "fn": "get",
+                                      "args": [
+                                        "bluff-role"
+                                      ]
+                                    }
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        },
+                        "yes": [
+                          {
+                            "op": "set",
+                            "key": "bluffCandidates",
+                            "value": {
+                              "fn": "append",
+                              "args": [
+                                {
+                                  "fn": "get",
+                                  "args": [
+                                    "bluffCandidates"
+                                  ]
+                                },
+                                {
+                                  "fn": "get",
+                                  "args": [
+                                    "bluff-role"
+                                  ]
+                                }
+                              ]
+                            }
+                          }
+                        ],
+                        "no": []
+                      }
+                    ]
+                  },
+                  {
+                    "op": "set",
+                    "key": "evilBluffs",
+                    "value": []
+                  },
+                  {
+                    "op": "loop",
+                    "test": {
+                      "fn": "and",
+                      "args": [
+                        {
+                          "fn": "lt",
+                          "args": [
+                            {
+                              "fn": "count",
+                              "args": [
+                                {
+                                  "fn": "get",
+                                  "args": [
+                                    "evilBluffs"
+                                  ]
+                                }
+                              ]
+                            },
+                            3
+                          ]
+                        },
+                        {
+                          "fn": "gt",
+                          "args": [
+                            {
+                              "fn": "count",
+                              "args": [
+                                {
+                                  "fn": "get",
+                                  "args": [
+                                    "bluffCandidates"
+                                  ]
+                                }
+                              ]
+                            },
+                            0
+                          ]
+                        }
+                      ]
+                    },
+                    "steps": [
+                      {
+                        "op": "choose",
+                        "actor": "moderator",
+                        "candidates": {
+                          "fn": "get",
+                          "args": [
+                            "bluffCandidates"
+                          ]
+                        },
+                        "save": "bluffChoice",
+                        "timeoutMs": 120000
+                      },
+                      {
+                        "op": "if",
+                        "test": {
+                          "fn": "eq",
+                          "args": [
+                            {
+                              "fn": "get",
+                              "args": [
+                                "bluffChoice"
+                              ]
+                            },
+                            null
+                          ]
+                        },
+                        "yes": [
+                          {
+                            "op": "set",
+                            "key": "bluffChoice",
+                            "value": {
+                              "fn": "at",
+                              "args": [
+                                {
+                                  "fn": "get",
+                                  "args": [
+                                    "bluffCandidates"
+                                  ]
+                                },
+                                0
+                              ]
+                            }
+                          }
+                        ],
+                        "no": []
+                      },
+                      {
+                        "op": "set",
+                        "key": "evilBluffs",
+                        "value": {
+                          "fn": "append",
+                          "args": [
+                            {
+                              "fn": "get",
+                              "args": [
+                                "evilBluffs"
+                              ]
+                            },
+                            {
+                              "fn": "get",
+                              "args": [
+                                "bluffChoice"
+                              ]
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "op": "set",
+                        "key": "bluffCandidates",
+                        "value": {
+                          "fn": "remove",
+                          "args": [
+                            {
+                              "fn": "get",
+                              "args": [
+                                "bluffCandidates"
+                              ]
+                            },
+                            {
+                              "fn": "get",
+                              "args": [
+                                "bluffChoice"
+                              ]
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "op": "emit",
+                    "audience": [
+                      {
+                        "fn": "get",
+                        "args": [
+                          "setup-demon"
+                        ]
+                      },
+                      "moderator"
+                    ],
+                    "kind": "evil-bluffs",
+                    "data": {
+                      "fn": "get",
+                      "args": [
+                        "evilBluffs"
+                      ]
+                    }
+                  }
+                ]
+              }
+            ],
+            "no": []
+          }
+        ]
+      },
+      {
+        "id": "night",
+        "steps": [
+          {
+            "op": "set",
+            "key": "dayNumber",
+            "value": {
+              "fn": "add",
+              "args": [
+                {
+                  "fn": "get",
+                  "args": [
+                    "dayNumber"
+                  ]
+                },
+                1
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "key": "phase",
+            "value": "night"
+          },
+          {
+            "op": "set",
+            "key": "protected",
+            "value": []
+          },
+          {
+            "op": "set",
+            "key": "suppressed",
+            "value": []
+          },
+          {
+            "op": "set",
+            "key": "woke",
+            "value": []
+          },
+          {
+            "op": "set",
+            "key": "nightDeaths",
+            "value": []
+          },
+          {
+            "op": "emit",
+            "audience": "public",
+            "kind": "phase",
+            "data": {
+              "fn": "record",
+              "args": [
+                [
+                  [
+                    "phase",
+                    "night"
+                  ],
+                  [
+                    "day",
+                    {
+                      "fn": "get",
+                      "args": [
+                        "dayNumber"
+                      ]
+                    }
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "op": "if",
+            "test": {
+              "fn": "eq",
+              "args": [
+                {
+                  "fn": "get",
+                  "args": [
+                    "dayNumber"
+                  ]
+                },
+                1
+              ]
+            },
+            "yes": [
+              {
+                "op": "hook",
+                "hook": "firstNight",
+                "players": {
+                  "fn": "get",
+                  "args": [
+                    "alive"
+                  ]
+                },
+                "track": "woke"
+              }
+            ],
+            "no": [
+              {
+                "op": "hook",
+                "hook": "night",
+                "players": {
+                  "fn": "get",
+                  "args": [
+                    "alive"
+                  ]
+                },
+                "track": "woke"
+              }
+            ]
+          },
+          {
+            "op": "hook",
+            "hook": "dawn",
+            "players": {
+              "fn": "players",
+              "args": []
+            },
+            "track": null
+          },
+          {
+            "op": "each",
+            "items": {
+              "fn": "get",
+              "args": [
+                "nightDeaths"
+              ]
+            },
+            "save": "announce-player",
+            "steps": [
+              {
+                "op": "emit",
+                "audience": "public",
+                "kind": "player-died",
+                "data": {
+                  "fn": "record",
+                  "args": [
+                    [
+                      [
+                        "player",
+                        {
+                          "fn": "get",
+                          "args": [
+                            "announce-player"
+                          ]
+                        }
+                      ],
+                      [
+                        "cause",
+                        "night"
+                      ]
+                    ]
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "op": "set",
+            "key": "phase",
+            "value": "day"
+          },
+          {
+            "op": "call",
+            "flow": "check-win"
+          },
+          {
+            "op": "emit",
+            "audience": "public",
+            "kind": "phase",
+            "data": {
+              "fn": "record",
+              "args": [
+                [
+                  [
+                    "phase",
+                    "day"
+                  ],
+                  [
+                    "day",
+                    {
+                      "fn": "get",
+                      "args": [
+                        "dayNumber"
+                      ]
+                    }
+                  ]
+                ]
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "day",
+        "steps": [
+          {
+            "op": "set",
+            "key": "dayOpen",
+            "value": true
+          },
+          {
+            "op": "set",
+            "key": "executed",
+            "value": false
+          },
+          {
+            "op": "set",
+            "key": "executedPlayer",
+            "value": null
+          },
+          {
+            "op": "set",
+            "key": "lastExecutedRole",
+            "value": null
+          },
+          {
+            "op": "set",
+            "key": "nominated",
+            "value": []
+          },
+          {
+            "op": "set",
+            "key": "nominators",
+            "value": []
+          },
+          {
+            "op": "set",
+            "key": "nominationHistory",
+            "value": []
+          },
+          {
+            "op": "set",
+            "key": "voteHistory",
+            "value": []
+          },
+          {
+            "op": "set",
+            "key": "daySkillsUsed",
+            "value": []
+          },
+          {
+            "op": "set",
+            "key": "topTarget",
+            "value": null
+          },
+          {
+            "op": "set",
+            "key": "topCount",
+            "value": 0
+          },
+          {
+            "op": "set",
+            "key": "tied",
+            "value": false
+          },
+          {
+            "op": "loop",
+            "test": {
+              "fn": "get",
+              "args": [
+                "dayOpen"
+              ]
+            },
+            "steps": [
+              {
+                "op": "set",
+                "key": "dayChoices",
+                "value": [
+                  "结束白天"
+                ]
+              },
+              {
+                "op": "set",
+                "key": "skillPlayers",
+                "value": []
+              },
+              {
+                "op": "set",
+                "key": "nominationPlayers",
+                "value": []
+              },
+              {
+                "op": "each",
+                "items": {
+                  "fn": "get",
+                  "args": [
+                    "alive"
+                  ]
+                },
+                "save": "menu-player",
+                "steps": [
+                  {
+                    "op": "if",
+                    "test": {
+                      "fn": "not",
+                      "args": [
+                        {
+                          "fn": "includes",
+                          "args": [
+                            {
+                              "fn": "get",
+                              "args": [
+                                "nominators"
+                              ]
+                            },
+                            {
+                              "fn": "get",
+                              "args": [
+                                "menu-player"
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    "yes": [
+                      {
+                        "op": "set",
+                        "key": "nominationPlayers",
+                        "value": {
+                          "fn": "append",
+                          "args": [
+                            {
+                              "fn": "get",
+                              "args": [
+                                "nominationPlayers"
+                              ]
+                            },
+                            {
+                              "fn": "get",
+                              "args": [
+                                "menu-player"
+                              ]
+                            }
+                          ]
+                        }
+                      }
+                    ],
+                    "no": []
+                  },
+                  {
+                    "op": "if",
+                    "test": {
+                      "fn": "and",
+                      "args": [
+                        {
+                          "fn": "hasHook",
+                          "args": [
+                            {
+                              "fn": "get",
+                              "args": [
+                                "menu-player"
+                              ]
+                            },
+                            "day"
+                          ]
+                        },
+                        {
+                          "fn": "not",
+                          "args": [
+                            {
+                              "fn": "includes",
+                              "args": [
+                                {
+                                  "fn": "get",
+                                  "args": [
+                                    "daySkillsUsed"
+                                  ]
+                                },
+                                {
+                                  "fn": "get",
+                                  "args": [
+                                    "menu-player"
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    "yes": [
+                      {
+                        "op": "set",
+                        "key": "skillPlayers",
+                        "value": {
+                          "fn": "append",
+                          "args": [
+                            {
+                              "fn": "get",
+                              "args": [
+                                "skillPlayers"
+                              ]
+                            },
+                            {
+                              "fn": "get",
+                              "args": [
+                                "menu-player"
+                              ]
+                            }
+                          ]
+                        }
+                      }
+                    ],
+                    "no": []
+                  }
+                ]
+              },
+              {
+                "op": "if",
+                "test": {
+                  "fn": "gt",
+                  "args": [
+                    {
+                      "fn": "count",
+                      "args": [
+                        {
+                          "fn": "get",
+                          "args": [
+                            "nominationPlayers"
+                          ]
+                        }
+                      ]
+                    },
+                    0
+                  ]
+                },
+                "yes": [
+                  {
+                    "op": "each",
+                    "items": {
+                      "fn": "players",
+                      "args": []
+                    },
+                    "save": "menu-target",
+                    "steps": [
+                      {
+                        "op": "if",
+                        "test": {
+                          "fn": "not",
+                          "args": [
+                            {
+                              "fn": "includes",
+                              "args": [
+                                {
+                                  "fn": "get",
+                                  "args": [
+                                    "nominated"
+                                  ]
+                                },
+                                {
+                                  "fn": "get",
+                                  "args": [
+                                    "menu-target"
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        },
+                        "yes": [
+                          {
+                            "op": "set",
+                            "key": "dayChoices",
+                            "value": {
+                              "fn": "append",
+                              "args": [
+                                {
+                                  "fn": "get",
+                                  "args": [
+                                    "dayChoices"
+                                  ]
+                                },
+                                {
+                                  "fn": "get",
+                                  "args": [
+                                    "menu-target"
+                                  ]
+                                }
+                              ]
+                            }
+                          }
+                        ],
+                        "no": []
+                      }
+                    ]
+                  }
+                ],
+                "no": []
+              },
+              {
+                "op": "if",
+                "test": {
+                  "fn": "gt",
+                  "args": [
+                    {
+                      "fn": "count",
+                      "args": [
+                        {
+                          "fn": "get",
+                          "args": [
+                            "skillPlayers"
+                          ]
+                        }
+                      ]
+                    },
+                    0
+                  ]
+                },
+                "yes": [
+                  {
+                    "op": "set",
+                    "key": "dayChoices",
+                    "value": {
+                      "fn": "append",
+                      "args": [
+                        {
+                          "fn": "get",
+                          "args": [
+                            "dayChoices"
+                          ]
+                        },
+                        "玩家发动技能"
+                      ]
+                    }
+                  }
+                ],
+                "no": []
+              },
+              {
+                "op": "choose",
+                "actor": "moderator",
+                "candidates": {
+                  "fn": "get",
+                  "args": [
+                    "dayChoices"
+                  ]
+                },
+                "save": "dayChoice",
+                "timeoutMs": 600000
+              },
+              {
+                "op": "if",
+                "test": {
+                  "fn": "or",
+                  "args": [
+                    {
+                      "fn": "eq",
+                      "args": [
+                        {
+                          "fn": "get",
+                          "args": [
+                            "dayChoice"
+                          ]
+                        },
+                        null
+                      ]
+                    },
+                    {
+                      "fn": "eq",
+                      "args": [
+                        {
+                          "fn": "get",
+                          "args": [
+                            "dayChoice"
+                          ]
+                        },
+                        "结束白天"
+                      ]
+                    }
+                  ]
+                },
+                "yes": [
+                  {
+                    "op": "set",
+                    "key": "dayOpen",
+                    "value": false
+                  }
+                ],
+                "no": [
+                  {
+                    "op": "if",
+                    "test": {
+                      "fn": "eq",
+                      "args": [
+                        {
+                          "fn": "get",
+                          "args": [
+                            "dayChoice"
+                          ]
+                        },
+                        "玩家发动技能"
+                      ]
+                    },
+                    "yes": [
+                      {
+                        "op": "choose",
+                        "actor": "moderator",
+                        "candidates": {
+                          "fn": "get",
+                          "args": [
+                            "skillPlayers"
+                          ]
+                        },
+                        "save": "dayActor",
+                        "timeoutMs": 120000
+                      },
+                      {
+                        "op": "if",
+                        "test": {
+                          "fn": "not",
+                          "args": [
+                            {
+                              "fn": "eq",
+                              "args": [
+                                {
+                                  "fn": "get",
+                                  "args": [
+                                    "dayActor"
+                                  ]
+                                },
+                                null
+                              ]
+                            }
+                          ]
+                        },
+                        "yes": [
+                          {
+                            "op": "set",
+                            "key": "daySkillsUsed",
+                            "value": {
+                              "fn": "append",
+                              "args": [
+                                {
+                                  "fn": "get",
+                                  "args": [
+                                    "daySkillsUsed"
+                                  ]
+                                },
+                                {
+                                  "fn": "get",
+                                  "args": [
+                                    "dayActor"
+                                  ]
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "op": "hook",
+                            "hook": "day",
+                            "players": [
+                              {
+                                "fn": "get",
+                                "args": [
+                                  "dayActor"
+                                ]
+                              }
+                            ],
+                            "track": null
+                          },
+                          {
+                            "op": "call",
+                            "flow": "check-win"
+                          }
+                        ],
+                        "no": []
+                      }
+                    ],
+                    "no": [
+                      {
+                        "op": "call",
+                        "flow": "nominate"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "op": "if",
+            "test": {
+              "fn": "and",
+              "args": [
+                {
+                  "fn": "not",
+                  "args": [
+                    {
+                      "fn": "get",
+                      "args": [
+                        "executed"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "fn": "not",
+                  "args": [
+                    {
+                      "fn": "eq",
+                      "args": [
+                        {
+                          "fn": "get",
+                          "args": [
+                            "topTarget"
+                          ]
+                        },
+                        null
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "fn": "not",
+                  "args": [
+                    {
+                      "fn": "get",
+                      "args": [
+                        "tied"
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            "yes": [
+              {
+                "op": "set",
+                "key": "executed",
+                "value": true
+              },
+              {
+                "op": "set",
+                "key": "executedPlayer",
+                "value": {
+                  "fn": "get",
+                  "args": [
+                    "topTarget"
+                  ]
+                }
+              },
+              {
+                "op": "set",
+                "key": "lastExecutedRole",
+                "value": {
+                  "fn": "role",
+                  "args": [
+                    {
+                      "fn": "get",
+                      "args": [
+                        "topTarget"
+                      ]
+                    }
+                  ]
+                }
+              },
+              {
+                "op": "emit",
+                "audience": "public",
+                "kind": "player-executed",
+                "data": {
+                  "fn": "record",
+                  "args": [
+                    [
+                      [
+                        "player",
+                        {
+                          "fn": "get",
+                          "args": [
+                            "executedPlayer"
+                          ]
+                        }
+                      ]
+                    ]
+                  ]
+                }
+              },
+              {
+                "op": "set",
+                "key": "victim",
+                "value": {
+                  "fn": "get",
+                  "args": [
+                    "executedPlayer"
+                  ]
+                }
+              },
+              {
+                "op": "set",
+                "key": "deathCause",
+                "value": "execution"
+              },
+              {
+                "op": "set",
+                "key": "deathActor",
+                "value": null
+              },
+              {
+                "op": "call",
+                "flow": "eliminate"
+              }
+            ],
+            "no": []
+          },
+          {
+            "op": "hook",
+            "hook": "dayEnd",
+            "players": {
+              "fn": "players",
+              "args": []
+            },
+            "track": null
+          },
+          {
+            "op": "call",
+            "flow": "check-win"
+          }
+        ]
+      },
+      {
+        "id": "nominate",
+        "steps": [
+          {
+            "op": "set",
+            "key": "nominationTarget",
+            "value": {
+              "fn": "get",
+              "args": [
+                "dayChoice"
+              ]
+            }
+          },
+          {
+            "op": "choose",
+            "actor": "moderator",
+            "candidates": {
+              "fn": "get",
+              "args": [
+                "nominationPlayers"
+              ]
+            },
+            "save": "nominationActor",
+            "timeoutMs": 120000
+          },
+          {
+            "op": "if",
+            "test": {
+              "fn": "not",
+              "args": [
+                {
+                  "fn": "eq",
+                  "args": [
+                    {
+                      "fn": "get",
+                      "args": [
+                        "nominationActor"
+                      ]
+                    },
+                    null
+                  ]
+                }
+              ]
+            },
+            "yes": [
+              {
+                "op": "set",
+                "key": "nominators",
+                "value": {
+                  "fn": "append",
+                  "args": [
+                    {
+                      "fn": "get",
+                      "args": [
+                        "nominators"
+                      ]
+                    },
+                    {
+                      "fn": "get",
+                      "args": [
+                        "nominationActor"
+                      ]
+                    }
+                  ]
+                }
+              },
+              {
+                "op": "set",
+                "key": "nominated",
+                "value": {
+                  "fn": "append",
+                  "args": [
+                    {
+                      "fn": "get",
+                      "args": [
+                        "nominated"
+                      ]
+                    },
+                    {
+                      "fn": "get",
+                      "args": [
+                        "nominationTarget"
+                      ]
+                    }
+                  ]
+                }
+              },
+              {
+                "op": "set",
+                "key": "nominationHistory",
+                "value": {
+                  "fn": "append",
+                  "args": [
+                    {
+                      "fn": "get",
+                      "args": [
+                        "nominationHistory"
+                      ]
+                    },
+                    [
+                      {
+                        "fn": "get",
+                        "args": [
+                          "nominationActor"
+                        ]
+                      },
+                      {
+                        "fn": "get",
+                        "args": [
+                          "nominationTarget"
+                        ]
+                      }
+                    ]
+                  ]
+                }
+              },
+              {
+                "op": "set",
+                "key": "ballotCancelled",
+                "value": false
+              },
+              {
+                "op": "emit",
+                "audience": "public",
+                "kind": "nomination",
+                "data": {
+                  "fn": "record",
+                  "args": [
+                    [
+                      [
+                        "actor",
+                        {
+                          "fn": "get",
+                          "args": [
+                            "nominationActor"
+                          ]
+                        }
+                      ],
+                      [
+                        "target",
+                        {
+                          "fn": "get",
+                          "args": [
+                            "nominationTarget"
+                          ]
+                        }
+                      ]
+                    ]
+                  ]
+                }
+              },
+              {
+                "op": "hook",
+                "hook": "nomination",
+                "players": {
+                  "fn": "players",
+                  "args": []
+                },
+                "track": null
+              },
+              {
+                "op": "if",
+                "test": {
+                  "fn": "and",
+                  "args": [
+                    {
+                      "fn": "not",
+                      "args": [
+                        {
+                          "fn": "get",
+                          "args": [
+                            "ballotCancelled"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "fn": "get",
+                      "args": [
+                        "dayOpen"
+                      ]
+                    }
+                  ]
+                },
+                "yes": [
+                  {
+                    "op": "call",
+                    "flow": "ballot"
+                  }
+                ],
+                "no": []
+              },
+              {
+                "op": "call",
+                "flow": "check-win"
+              }
+            ],
+            "no": []
+          }
+        ]
+      },
+      {
+        "id": "ballot",
+        "steps": [
+          {
+            "op": "set",
+            "key": "ballotTarget",
+            "value": {
+              "fn": "get",
+              "args": [
+                "nominationTarget"
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "key": "yesVotes",
+            "value": []
+          },
+          {
+            "op": "set",
+            "key": "demonVotes",
+            "value": []
+          },
+          {
+            "op": "emit",
+            "audience": "public",
+            "kind": "ballot-opened",
+            "data": {
+              "fn": "record",
+              "args": [
+                [
+                  [
+                    "player",
+                    {
+                      "fn": "get",
+                      "args": [
+                        "ballotTarget"
+                      ]
+                    }
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "op": "each",
+            "items": {
+              "fn": "players",
+              "args": []
+            },
+            "save": "voter",
+            "steps": [
+              {
+                "op": "if",
+                "test": {
+                  "fn": "or",
+                  "args": [
+                    {
+                      "fn": "includes",
+                      "args": [
+                        {
+                          "fn": "get",
+                          "args": [
+                            "alive"
+                          ]
+                        },
+                        {
+                          "fn": "get",
+                          "args": [
+                            "voter"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "fn": "includes",
+                      "args": [
+                        {
+                          "fn": "get",
+                          "args": [
+                            "ghostVotes"
+                          ]
+                        },
+                        {
+                          "fn": "get",
+                          "args": [
+                            "voter"
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "yes": [
+                  {
+                    "op": "choose",
+                    "actor": {
+                      "fn": "get",
+                      "args": [
+                        "voter"
+                      ]
+                    },
+                    "candidates": [
+                      "赞成",
+                      "反对"
+                    ],
+                    "save": "ballotChoice",
+                    "timeoutMs": 60000
+                  },
+                  {
+                    "op": "if",
+                    "test": {
+                      "fn": "eq",
+                      "args": [
+                        {
+                          "fn": "get",
+                          "args": [
+                            "ballotChoice"
+                          ]
+                        },
+                        "赞成"
+                      ]
+                    },
+                    "yes": [
+                      {
+                        "op": "set",
+                        "key": "yesVotes",
+                        "value": {
+                          "fn": "append",
+                          "args": [
+                            {
+                              "fn": "get",
+                              "args": [
+                                "yesVotes"
+                              ]
+                            },
+                            {
+                              "fn": "get",
+                              "args": [
+                                "voter"
+                              ]
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "op": "if",
+                        "test": {
+                          "fn": "not",
+                          "args": [
+                            {
+                              "fn": "includes",
+                              "args": [
+                                {
+                                  "fn": "get",
+                                  "args": [
+                                    "alive"
+                                  ]
+                                },
+                                {
+                                  "fn": "get",
+                                  "args": [
+                                    "voter"
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        },
+                        "yes": [
+                          {
+                            "op": "set",
+                            "key": "ghostVotes",
+                            "value": {
+                              "fn": "remove",
+                              "args": [
+                                {
+                                  "fn": "get",
+                                  "args": [
+                                    "ghostVotes"
+                                  ]
+                                },
+                                {
+                                  "fn": "get",
+                                  "args": [
+                                    "voter"
+                                  ]
+                                }
+                              ]
+                            }
+                          }
+                        ],
+                        "no": []
+                      }
+                    ],
+                    "no": []
+                  }
+                ],
+                "no": []
+              }
+            ]
+          },
+          {
+            "op": "hook",
+            "hook": "afterVote",
+            "players": {
+              "fn": "players",
+              "args": []
+            },
+            "track": null
+          },
+          {
+            "op": "set",
+            "key": "yesVotes",
+            "value": {
+              "fn": "unique",
+              "args": [
+                {
+                  "fn": "get",
+                  "args": [
+                    "yesVotes"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "op": "each",
+            "items": {
+              "fn": "get",
+              "args": [
+                "yesVotes"
+              ]
+            },
+            "save": "count-voter",
+            "steps": [
+              {
+                "op": "if",
+                "test": {
+                  "fn": "eq",
+                  "args": [
+                    {
+                      "fn": "team",
+                      "args": [
+                        {
+                          "fn": "get",
+                          "args": [
+                            "count-voter"
+                          ]
+                        }
+                      ]
+                    },
+                    "demon"
+                  ]
+                },
+                "yes": [
+                  {
+                    "op": "set",
+                    "key": "demonVotes",
+                    "value": {
+                      "fn": "append",
+                      "args": [
+                        {
+                          "fn": "get",
+                          "args": [
+                            "demonVotes"
+                          ]
+                        },
+                        {
+                          "fn": "get",
+                          "args": [
+                            "count-voter"
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                ],
+                "no": []
+              }
+            ]
+          },
+          {
+            "op": "set",
+            "key": "voteHistory",
+            "value": {
+              "fn": "append",
+              "args": [
+                {
+                  "fn": "get",
+                  "args": [
+                    "voteHistory"
+                  ]
+                },
+                [
+                  {
+                    "fn": "get",
+                    "args": [
+                      "yesVotes"
+                    ]
+                  },
+                  {
+                    "fn": "get",
+                    "args": [
+                      "demonVotes"
+                    ]
+                  }
+                ]
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "key": "voteCount",
+            "value": {
+              "fn": "count",
+              "args": [
+                {
+                  "fn": "get",
+                  "args": [
+                    "yesVotes"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "op": "emit",
+            "audience": "public",
+            "kind": "ballot-result",
+            "data": {
+              "fn": "record",
+              "args": [
+                [
+                  [
+                    "player",
+                    {
+                      "fn": "get",
+                      "args": [
+                        "ballotTarget"
+                      ]
+                    }
+                  ],
+                  [
+                    "votes",
+                    {
+                      "fn": "get",
+                      "args": [
+                        "voteCount"
+                      ]
+                    }
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "op": "if",
+            "test": {
+              "fn": "gte",
+              "args": [
+                {
+                  "fn": "mul",
+                  "args": [
+                    {
+                      "fn": "get",
+                      "args": [
+                        "voteCount"
+                      ]
+                    },
+                    2
+                  ]
+                },
+                {
+                  "fn": "count",
+                  "args": [
+                    {
+                      "fn": "get",
+                      "args": [
+                        "alive"
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            "yes": [
+              {
+                "op": "if",
+                "test": {
+                  "fn": "gt",
+                  "args": [
+                    {
+                      "fn": "get",
+                      "args": [
+                        "voteCount"
+                      ]
+                    },
+                    {
+                      "fn": "get",
+                      "args": [
+                        "topCount"
+                      ]
+                    }
+                  ]
+                },
+                "yes": [
+                  {
+                    "op": "set",
+                    "key": "topTarget",
+                    "value": {
+                      "fn": "get",
+                      "args": [
+                        "ballotTarget"
+                      ]
+                    }
+                  },
+                  {
+                    "op": "set",
+                    "key": "topCount",
+                    "value": {
+                      "fn": "get",
+                      "args": [
+                        "voteCount"
+                      ]
+                    }
+                  },
+                  {
+                    "op": "set",
+                    "key": "tied",
+                    "value": false
+                  }
+                ],
+                "no": [
+                  {
+                    "op": "if",
+                    "test": {
+                      "fn": "eq",
+                      "args": [
+                        {
+                          "fn": "get",
+                          "args": [
+                            "voteCount"
+                          ]
+                        },
+                        {
+                          "fn": "get",
+                          "args": [
+                            "topCount"
+                          ]
+                        }
+                      ]
+                    },
+                    "yes": [
+                      {
+                        "op": "set",
+                        "key": "tied",
+                        "value": true
+                      }
+                    ],
+                    "no": []
+                  }
+                ]
+              }
+            ],
+            "no": []
+          }
+        ]
+      },
+      {
+        "id": "eliminate",
+        "steps": [
+          {
+            "op": "set",
+            "key": "preventDeath",
+            "value": false
+          },
+          {
+            "op": "set",
+            "key": "deathRole",
+            "value": {
+              "fn": "role",
+              "args": [
+                {
+                  "fn": "get",
+                  "args": [
+                    "victim"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "key": "aliveBeforeDeath",
+            "value": {
+              "fn": "count",
+              "args": [
+                {
+                  "fn": "get",
+                  "args": [
+                    "alive"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "op": "if",
+            "test": {
+              "fn": "includes",
+              "args": [
+                {
+                  "fn": "get",
+                  "args": [
+                    "alive"
+                  ]
+                },
+                {
+                  "fn": "get",
+                  "args": [
+                    "victim"
+                  ]
+                }
+              ]
+            },
+            "yes": [
+              {
+                "op": "set",
+                "key": "deathCheckedTarget",
+                "value": null
+              },
+              {
+                "op": "loop",
+                "test": {
+                  "fn": "and",
+                  "args": [
+                    {
+                      "fn": "not",
+                      "args": [
+                        {
+                          "fn": "eq",
+                          "args": [
+                            {
+                              "fn": "get",
+                              "args": [
+                                "deathCheckedTarget"
+                              ]
+                            },
+                            {
+                              "fn": "get",
+                              "args": [
+                                "victim"
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "fn": "includes",
+                      "args": [
+                        {
+                          "fn": "get",
+                          "args": [
+                            "alive"
+                          ]
+                        },
+                        {
+                          "fn": "get",
+                          "args": [
+                            "victim"
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "steps": [
+                  {
+                    "op": "set",
+                    "key": "deathCheckedTarget",
+                    "value": {
+                      "fn": "get",
+                      "args": [
+                        "victim"
+                      ]
+                    }
+                  },
+                  {
+                    "op": "set",
+                    "key": "preventDeath",
+                    "value": false
+                  },
+                  {
+                    "op": "if",
+                    "test": {
+                      "fn": "and",
+                      "args": [
+                        {
+                          "fn": "eq",
+                          "args": [
+                            {
+                              "fn": "get",
+                              "args": [
+                                "deathCause"
+                              ]
+                            },
+                            "demon"
+                          ]
+                        },
+                        {
+                          "fn": "includes",
+                          "args": [
+                            {
+                              "fn": "get",
+                              "args": [
+                                "protected"
+                              ]
+                            },
+                            {
+                              "fn": "get",
+                              "args": [
+                                "victim"
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    "yes": [
+                      {
+                        "op": "set",
+                        "key": "preventDeath",
+                        "value": true
+                      }
+                    ],
+                    "no": [
+                      {
+                        "op": "hook",
+                        "hook": "beforeDeath",
+                        "players": {
+                          "fn": "players",
+                          "args": []
+                        },
+                        "track": null
+                      }
+                    ]
+                  },
+                  {
+                    "op": "if",
+                    "test": {
+                      "fn": "and",
+                      "args": [
+                        {
+                          "fn": "eq",
+                          "args": [
+                            {
+                              "fn": "get",
+                              "args": [
+                                "deathCause"
+                              ]
+                            },
+                            "demon"
+                          ]
+                        },
+                        {
+                          "fn": "includes",
+                          "args": [
+                            {
+                              "fn": "get",
+                              "args": [
+                                "protected"
+                              ]
+                            },
+                            {
+                              "fn": "get",
+                              "args": [
+                                "victim"
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    "yes": [
+                      {
+                        "op": "set",
+                        "key": "preventDeath",
+                        "value": true
+                      }
+                    ],
+                    "no": []
+                  }
+                ]
+              }
+            ],
+            "no": []
+          },
+          {
+            "op": "if",
+            "test": {
+              "fn": "and",
+              "args": [
+                {
+                  "fn": "not",
+                  "args": [
+                    {
+                      "fn": "get",
+                      "args": [
+                        "preventDeath"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "fn": "includes",
+                  "args": [
+                    {
+                      "fn": "get",
+                      "args": [
+                        "alive"
+                      ]
+                    },
+                    {
+                      "fn": "get",
+                      "args": [
+                        "victim"
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            "yes": [
+              {
+                "op": "set",
+                "key": "deathRole",
+                "value": {
+                  "fn": "role",
+                  "args": [
+                    {
+                      "fn": "get",
+                      "args": [
+                        "victim"
+                      ]
+                    }
+                  ]
+                }
+              },
+              {
+                "op": "set",
+                "key": "alive",
+                "value": {
+                  "fn": "remove",
+                  "args": [
+                    {
+                      "fn": "get",
+                      "args": [
+                        "alive"
+                      ]
+                    },
+                    {
+                      "fn": "get",
+                      "args": [
+                        "victim"
+                      ]
+                    }
+                  ]
+                }
+              },
+              {
+                "op": "if",
+                "test": {
+                  "fn": "eq",
+                  "args": [
+                    {
+                      "fn": "get",
+                      "args": [
+                        "phase"
+                      ]
+                    },
+                    "night"
+                  ]
+                },
+                "yes": [
+                  {
+                    "op": "set",
+                    "key": "nightDeaths",
+                    "value": {
+                      "fn": "append",
+                      "args": [
+                        {
+                          "fn": "get",
+                          "args": [
+                            "nightDeaths"
+                          ]
+                        },
+                        {
+                          "fn": "get",
+                          "args": [
+                            "victim"
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "op": "emit",
+                    "audience": [
+                      "moderator"
+                    ],
+                    "kind": "player-died",
+                    "data": {
+                      "fn": "record",
+                      "args": [
+                        [
+                          [
+                            "player",
+                            {
+                              "fn": "get",
+                              "args": [
+                                "victim"
+                              ]
+                            }
+                          ],
+                          [
+                            "cause",
+                            {
+                              "fn": "get",
+                              "args": [
+                                "deathCause"
+                              ]
+                            }
+                          ]
+                        ]
+                      ]
+                    }
+                  }
+                ],
+                "no": [
+                  {
+                    "op": "emit",
+                    "audience": "public",
+                    "kind": "player-died",
+                    "data": {
+                      "fn": "record",
+                      "args": [
+                        [
+                          [
+                            "player",
+                            {
+                              "fn": "get",
+                              "args": [
+                                "victim"
+                              ]
+                            }
+                          ],
+                          [
+                            "cause",
+                            {
+                              "fn": "get",
+                              "args": [
+                                "deathCause"
+                              ]
+                            }
+                          ]
+                        ]
+                      ]
+                    }
+                  }
+                ]
+              },
+              {
+                "op": "hook",
+                "hook": "death",
+                "players": [
+                  {
+                    "fn": "get",
+                    "args": [
+                      "victim"
+                    ]
+                  }
+                ],
+                "track": null
+              },
+              {
+                "op": "hook",
+                "hook": "afterDeath",
+                "players": {
+                  "fn": "players",
+                  "args": []
+                },
+                "track": null
+              }
+            ],
+            "no": []
+          },
+          {
+            "op": "call",
+            "flow": "check-win"
+          }
+        ]
+      },
+      {
+        "id": "check-win",
+        "steps": [
+          {
+            "op": "set",
+            "key": "winBlocked",
+            "value": false
+          },
+          {
+            "op": "hook",
+            "hook": "checkWin",
+            "players": {
+              "fn": "players",
+              "args": []
+            },
+            "track": null
+          },
+          {
+            "op": "set",
+            "key": "liveDemons",
+            "value": []
+          },
+          {
+            "op": "each",
+            "items": {
+              "fn": "get",
+              "args": [
+                "alive"
+              ]
+            },
+            "save": "win-player",
+            "steps": [
+              {
+                "op": "if",
+                "test": {
+                  "fn": "eq",
+                  "args": [
+                    {
+                      "fn": "team",
+                      "args": [
+                        {
+                          "fn": "get",
+                          "args": [
+                            "win-player"
+                          ]
+                        }
+                      ]
+                    },
+                    "demon"
+                  ]
+                },
+                "yes": [
+                  {
+                    "op": "set",
+                    "key": "liveDemons",
+                    "value": {
+                      "fn": "append",
+                      "args": [
+                        {
+                          "fn": "get",
+                          "args": [
+                            "liveDemons"
+                          ]
+                        },
+                        {
+                          "fn": "get",
+                          "args": [
+                            "win-player"
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                ],
+                "no": []
+              }
+            ]
+          },
+          {
+            "op": "if",
+            "test": {
+              "fn": "and",
+              "args": [
+                {
+                  "fn": "eq",
+                  "args": [
+                    {
+                      "fn": "count",
+                      "args": [
+                        {
+                          "fn": "get",
+                          "args": [
+                            "liveDemons"
+                          ]
+                        }
+                      ]
+                    },
+                    0
+                  ]
+                },
+                {
+                  "fn": "not",
+                  "args": [
+                    {
+                      "fn": "get",
+                      "args": [
+                        "winBlocked"
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            "yes": [
+              {
+                "op": "call",
+                "flow": "win-good"
+              }
+            ],
+            "no": [
+              {
+                "op": "if",
+                "test": {
+                  "fn": "lte",
+                  "args": [
+                    {
+                      "fn": "count",
+                      "args": [
+                        {
+                          "fn": "get",
+                          "args": [
+                            "alive"
+                          ]
+                        }
+                      ]
+                    },
+                    2
+                  ]
+                },
+                "yes": [
+                  {
+                    "op": "call",
+                    "flow": "win-evil"
+                  }
+                ],
+                "no": []
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "win-good",
+        "steps": [
+          {
+            "op": "emit",
+            "audience": "public",
+            "kind": "game-over",
+            "data": {
+              "fn": "record",
+              "args": [
+                [
+                  [
+                    "winner",
+                    "good"
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "op": "stop"
+          }
+        ]
+      },
+      {
+        "id": "win-evil",
+        "steps": [
+          {
+            "op": "emit",
+            "audience": "public",
+            "kind": "game-over",
+            "data": {
+              "fn": "record",
+              "args": [
+                [
+                  [
+                    "winner",
+                    "evil"
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "op": "stop"
+          }
+        ]
+      }
+    ]
+  },
+  "inputs": [
+    "script:#暗流涌动.json",
+    "text:陌客.md:cc40bb7ffc21c344",
+    "text:圣徒.md:fd555111f7f2f809",
+    "text:投毒者.md:a7e8adab903493ee",
+    "text:间谍.md:0cd4acbf549e3332",
+    "text:红唇女郎.md:23da19a6b23eabff",
+    "text:男爵.md:bef64a8259e29394",
+    "text:小恶魔.md:c4417093a372770b"
+  ],
+  "roles": [
+    {
+      "definition": {
+        "ability": "你可能会被当作邪恶阵营、爪牙角色或恶魔角色，即使你已死亡。",
+        "image": "https://oss.gstonegames.com/data_file/clocktower/role_icon/recluse.png",
+        "edition": "custom",
+        "flavor": "",
+        "id": "1_7",
+        "firstNightReminder": "",
+        "otherNightReminder": "",
+        "name": "陌客",
+        "otherNight": 0,
+        "setup": 0,
+        "reminders": [],
+        "remindersGlobal": [],
+        "team": "outsider",
+        "firstNight": 0
+      },
+      "mechanism": {
+        "id": "1_7",
+        "steps": {
+          "setup": [
+            {
+              "op": "emit",
+              "audience": [
+                "moderator"
+              ],
+              "kind": "registration-policy",
+              "data": {
+                "fn": "record",
+                "args": [
+                  [
+                    [
+                      "player",
+                      {
+                        "fn": "actor",
+                        "args": []
+                      }
+                    ],
+                    [
+                      "mayAlignment",
+                      "evil"
+                    ],
+                    [
+                      "mayTeams",
+                      [
+                        "minion",
+                        "demon"
+                      ]
+                    ],
+                    [
+                      "retainedAfterDeath",
+                      true
+                    ]
+                  ]
+                ]
+              }
+            }
+          ],
+          "firstNight": [],
+          "night": [],
+          "day": [],
+          "death": [],
+          "dawn": [],
+          "dayEnd": [],
+          "beforeDeath": [],
+          "afterDeath": [],
+          "nomination": [],
+          "afterVote": [],
+          "checkWin": []
+        },
+        "sources": [
+          "script:#暗流涌动.json",
+          "text:陌客.md:cc40bb7ffc21c344"
+        ],
+        "assumptions": [
+          "由当前会话依据本地Wiki补齐，Codex订阅生成在额度上限处中断。",
+          "陌客的实际角色与阵营不改变。厨师、共情者、占卜师、调查员、送葬者、守鸦人和猎手分别在查询技能中根据1_7给主持合法登记选择，不使用永久登记覆盖身份。",
+          "本期只复核无旅行者暗流涌动；不含食人魔等跨剧本相克。"
+        ],
+        "gaps": []
+      }
+    },
+    {
+      "definition": {
+        "ability": "如果你死于处决，你的阵营落败。",
+        "image": "https://oss.gstonegames.com/data_file/clocktower/role_icon/saint.png",
+        "edition": "custom",
+        "flavor": "",
+        "id": "1_6",
+        "firstNightReminder": "",
+        "otherNightReminder": "",
+        "name": "圣徒",
+        "otherNight": 0,
+        "setup": 0,
+        "reminders": [],
+        "remindersGlobal": [],
+        "team": "outsider",
+        "firstNight": 0
+      },
+      "mechanism": {
+        "id": "1_6",
+        "steps": {
+          "setup": [],
+          "firstNight": [],
+          "night": [],
+          "day": [],
+          "death": [
+            {
+              "op": "if",
+              "test": {
+                "fn": "and",
+                "args": [
+                  {
+                    "fn": "eq",
+                    "args": [
+                      {
+                        "fn": "get",
+                        "args": [
+                          "victim"
+                        ]
+                      },
+                      {
+                        "fn": "actor",
+                        "args": []
+                      }
+                    ]
+                  },
+                  {
+                    "fn": "eq",
+                    "args": [
+                      {
+                        "fn": "get",
+                        "args": [
+                          "deathCause"
+                        ]
+                      },
+                      "execution"
+                    ]
+                  },
+                  {
+                    "fn": "and",
+                    "args": [
+                      {
+                        "fn": "not",
+                        "args": [
+                          {
+                            "fn": "includes",
+                            "args": [
+                              {
+                                "fn": "get",
+                                "args": [
+                                  "poisoned"
+                                ]
+                              },
+                              {
+                                "fn": "actor",
+                                "args": []
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "fn": "not",
+                        "args": [
+                          {
+                            "fn": "includes",
+                            "args": [
+                              {
+                                "fn": "get",
+                                "args": [
+                                  "drunken"
+                                ]
+                              },
+                              {
+                                "fn": "actor",
+                                "args": []
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "fn": "not",
+                        "args": [
+                          {
+                            "fn": "includes",
+                            "args": [
+                              {
+                                "fn": "get",
+                                "args": [
+                                  "disabled"
+                                ]
+                              },
+                              {
+                                "fn": "actor",
+                                "args": []
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              "yes": [
+                {
+                  "op": "if",
+                  "test": {
+                    "fn": "eq",
+                    "args": [
+                      {
+                        "fn": "alignment",
+                        "args": [
+                          {
+                            "fn": "actor",
+                            "args": []
+                          }
+                        ]
+                      },
+                      "good"
+                    ]
+                  },
+                  "yes": [
+                    {
+                      "op": "call",
+                      "flow": "win-evil"
+                    }
+                  ],
+                  "no": [
+                    {
+                      "op": "call",
+                      "flow": "win-good"
+                    }
+                  ]
+                }
+              ],
+              "no": []
+            }
+          ],
+          "dawn": [],
+          "dayEnd": [],
+          "beforeDeath": [],
+          "afterDeath": [],
+          "nomination": [],
+          "afterVote": [],
+          "checkWin": []
+        },
+        "sources": [
+          "script:#暗流涌动.json",
+          "text:圣徒.md:fd555111f7f2f809"
+        ],
+        "assumptions": [
+          "由当前会话依据本地Wiki补齐，Codex订阅生成在额度上限处中断。",
+          "死亡后检查醉酒中毒与禁用状态，不调用要求存活的active。只有实际死于处决才使本席阵营落败。"
+        ],
+        "gaps": []
+      }
+    },
+    {
+      "definition": {
+        "ability": "每个夜晚，你要选择一名玩家：他在当晚和明天白天中毒。",
+        "image": "https://oss.gstonegames.com/data_file/clocktower/role_icon/poisoner.png",
+        "edition": "custom",
+        "flavor": "",
+        "id": "1_5",
+        "firstNightReminder": "让投毒者选择一名玩家。标记那名玩家中毒。",
+        "otherNightReminder": "让投毒者选择一名玩家。标记那名玩家中毒。",
+        "name": "投毒者",
+        "otherNight": 8,
+        "setup": 0,
+        "reminders": [
+          "中毒"
+        ],
+        "remindersGlobal": [],
+        "team": "minion",
+        "firstNight": 17
+      },
+      "mechanism": {
+        "id": "1_5",
+        "steps": {
+          "setup": [
+            {
+              "op": "set",
+              "key": {
+                "fn": "concat",
+                "args": [
+                  "1_5",
+                  ":",
+                  {
+                    "fn": "actor",
+                    "args": []
+                  },
+                  ":",
+                  "target"
+                ]
+              },
+              "value": null
+            }
+          ],
+          "firstNight": [
+            {
+              "op": "if",
+              "test": {
+                "fn": "not",
+                "args": [
+                  {
+                    "fn": "eq",
+                    "args": [
+                      {
+                        "fn": "get",
+                        "args": [
+                          {
+                            "fn": "concat",
+                            "args": [
+                              "1_5",
+                              ":",
+                              {
+                                "fn": "actor",
+                                "args": []
+                              },
+                              ":",
+                              "target"
+                            ]
+                          }
+                        ]
+                      },
+                      null
+                    ]
+                  }
+                ]
+              },
+              "yes": [
+                {
+                  "op": "set",
+                  "key": "1_5:cleaned",
+                  "value": []
+                },
+                {
+                  "op": "set",
+                  "key": "1_5:removed",
+                  "value": false
+                },
+                {
+                  "op": "each",
+                  "items": {
+                    "fn": "get",
+                    "args": [
+                      "poisoned"
+                    ]
+                  },
+                  "save": "1_5:clean-player",
+                  "steps": [
+                    {
+                      "op": "if",
+                      "test": {
+                        "fn": "and",
+                        "args": [
+                          {
+                            "fn": "not",
+                            "args": [
+                              {
+                                "fn": "get",
+                                "args": [
+                                  "1_5:removed"
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "fn": "eq",
+                            "args": [
+                              {
+                                "fn": "get",
+                                "args": [
+                                  "1_5:clean-player"
+                                ]
+                              },
+                              {
+                                "fn": "get",
+                                "args": [
+                                  {
+                                    "fn": "concat",
+                                    "args": [
+                                      "1_5",
+                                      ":",
+                                      {
+                                        "fn": "actor",
+                                        "args": []
+                                      },
+                                      ":",
+                                      "target"
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      "yes": [
+                        {
+                          "op": "set",
+                          "key": "1_5:removed",
+                          "value": true
+                        }
+                      ],
+                      "no": [
+                        {
+                          "op": "set",
+                          "key": "1_5:cleaned",
+                          "value": {
+                            "fn": "append",
+                            "args": [
+                              {
+                                "fn": "get",
+                                "args": [
+                                  "1_5:cleaned"
+                                ]
+                              },
+                              {
+                                "fn": "get",
+                                "args": [
+                                  "1_5:clean-player"
+                                ]
+                              }
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "op": "set",
+                  "key": "poisoned",
+                  "value": {
+                    "fn": "get",
+                    "args": [
+                      "1_5:cleaned"
+                    ]
+                  }
+                },
+                {
+                  "op": "set",
+                  "key": {
+                    "fn": "concat",
+                    "args": [
+                      "1_5",
+                      ":",
+                      {
+                        "fn": "actor",
+                        "args": []
+                      },
+                      ":",
+                      "target"
+                    ]
+                  },
+                  "value": null
+                }
+              ],
+              "no": []
+            },
+            {
+              "op": "choose",
+              "actor": {
+                "fn": "actor",
+                "args": []
+              },
+              "candidates": {
+                "fn": "players",
+                "args": []
+              },
+              "save": "1_5:choice",
+              "timeoutMs": 120000
+            },
+            {
+              "op": "if",
+              "test": {
+                "fn": "and",
+                "args": [
+                  {
+                    "fn": "not",
+                    "args": [
+                      {
+                        "fn": "eq",
+                        "args": [
+                          {
+                            "fn": "get",
+                            "args": [
+                              "1_5:choice"
+                            ]
+                          },
+                          null
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "fn": "active",
+                    "args": [
+                      {
+                        "fn": "actor",
+                        "args": []
+                      }
+                    ]
+                  }
+                ]
+              },
+              "yes": [
+                {
+                  "op": "set",
+                  "key": {
+                    "fn": "concat",
+                    "args": [
+                      "1_5",
+                      ":",
+                      {
+                        "fn": "actor",
+                        "args": []
+                      },
+                      ":",
+                      "target"
+                    ]
+                  },
+                  "value": {
+                    "fn": "get",
+                    "args": [
+                      "1_5:choice"
+                    ]
+                  }
+                },
+                {
+                  "op": "set",
+                  "key": "poisoned",
+                  "value": {
+                    "fn": "append",
+                    "args": [
+                      {
+                        "fn": "get",
+                        "args": [
+                          "poisoned"
+                        ]
+                      },
+                      {
+                        "fn": "get",
+                        "args": [
+                          "1_5:choice"
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ],
+              "no": []
+            }
+          ],
+          "night": [
+            {
+              "op": "if",
+              "test": {
+                "fn": "not",
+                "args": [
+                  {
+                    "fn": "eq",
+                    "args": [
+                      {
+                        "fn": "get",
+                        "args": [
+                          {
+                            "fn": "concat",
+                            "args": [
+                              "1_5",
+                              ":",
+                              {
+                                "fn": "actor",
+                                "args": []
+                              },
+                              ":",
+                              "target"
+                            ]
+                          }
+                        ]
+                      },
+                      null
+                    ]
+                  }
+                ]
+              },
+              "yes": [
+                {
+                  "op": "set",
+                  "key": "1_5:cleaned",
+                  "value": []
+                },
+                {
+                  "op": "set",
+                  "key": "1_5:removed",
+                  "value": false
+                },
+                {
+                  "op": "each",
+                  "items": {
+                    "fn": "get",
+                    "args": [
+                      "poisoned"
+                    ]
+                  },
+                  "save": "1_5:clean-player",
+                  "steps": [
+                    {
+                      "op": "if",
+                      "test": {
+                        "fn": "and",
+                        "args": [
+                          {
+                            "fn": "not",
+                            "args": [
+                              {
+                                "fn": "get",
+                                "args": [
+                                  "1_5:removed"
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "fn": "eq",
+                            "args": [
+                              {
+                                "fn": "get",
+                                "args": [
+                                  "1_5:clean-player"
+                                ]
+                              },
+                              {
+                                "fn": "get",
+                                "args": [
+                                  {
+                                    "fn": "concat",
+                                    "args": [
+                                      "1_5",
+                                      ":",
+                                      {
+                                        "fn": "actor",
+                                        "args": []
+                                      },
+                                      ":",
+                                      "target"
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      "yes": [
+                        {
+                          "op": "set",
+                          "key": "1_5:removed",
+                          "value": true
+                        }
+                      ],
+                      "no": [
+                        {
+                          "op": "set",
+                          "key": "1_5:cleaned",
+                          "value": {
+                            "fn": "append",
+                            "args": [
+                              {
+                                "fn": "get",
+                                "args": [
+                                  "1_5:cleaned"
+                                ]
+                              },
+                              {
+                                "fn": "get",
+                                "args": [
+                                  "1_5:clean-player"
+                                ]
+                              }
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "op": "set",
+                  "key": "poisoned",
+                  "value": {
+                    "fn": "get",
+                    "args": [
+                      "1_5:cleaned"
+                    ]
+                  }
+                },
+                {
+                  "op": "set",
+                  "key": {
+                    "fn": "concat",
+                    "args": [
+                      "1_5",
+                      ":",
+                      {
+                        "fn": "actor",
+                        "args": []
+                      },
+                      ":",
+                      "target"
+                    ]
+                  },
+                  "value": null
+                }
+              ],
+              "no": []
+            },
+            {
+              "op": "choose",
+              "actor": {
+                "fn": "actor",
+                "args": []
+              },
+              "candidates": {
+                "fn": "players",
+                "args": []
+              },
+              "save": "1_5:choice",
+              "timeoutMs": 120000
+            },
+            {
+              "op": "if",
+              "test": {
+                "fn": "and",
+                "args": [
+                  {
+                    "fn": "not",
+                    "args": [
+                      {
+                        "fn": "eq",
+                        "args": [
+                          {
+                            "fn": "get",
+                            "args": [
+                              "1_5:choice"
+                            ]
+                          },
+                          null
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "fn": "active",
+                    "args": [
+                      {
+                        "fn": "actor",
+                        "args": []
+                      }
+                    ]
+                  }
+                ]
+              },
+              "yes": [
+                {
+                  "op": "set",
+                  "key": {
+                    "fn": "concat",
+                    "args": [
+                      "1_5",
+                      ":",
+                      {
+                        "fn": "actor",
+                        "args": []
+                      },
+                      ":",
+                      "target"
+                    ]
+                  },
+                  "value": {
+                    "fn": "get",
+                    "args": [
+                      "1_5:choice"
+                    ]
+                  }
+                },
+                {
+                  "op": "set",
+                  "key": "poisoned",
+                  "value": {
+                    "fn": "append",
+                    "args": [
+                      {
+                        "fn": "get",
+                        "args": [
+                          "poisoned"
+                        ]
+                      },
+                      {
+                        "fn": "get",
+                        "args": [
+                          "1_5:choice"
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ],
+              "no": []
+            }
+          ],
+          "day": [],
+          "death": [
+            {
+              "op": "if",
+              "test": {
+                "fn": "not",
+                "args": [
+                  {
+                    "fn": "eq",
+                    "args": [
+                      {
+                        "fn": "get",
+                        "args": [
+                          {
+                            "fn": "concat",
+                            "args": [
+                              "1_5",
+                              ":",
+                              {
+                                "fn": "actor",
+                                "args": []
+                              },
+                              ":",
+                              "target"
+                            ]
+                          }
+                        ]
+                      },
+                      null
+                    ]
+                  }
+                ]
+              },
+              "yes": [
+                {
+                  "op": "set",
+                  "key": "1_5:cleaned",
+                  "value": []
+                },
+                {
+                  "op": "set",
+                  "key": "1_5:removed",
+                  "value": false
+                },
+                {
+                  "op": "each",
+                  "items": {
+                    "fn": "get",
+                    "args": [
+                      "poisoned"
+                    ]
+                  },
+                  "save": "1_5:clean-player",
+                  "steps": [
+                    {
+                      "op": "if",
+                      "test": {
+                        "fn": "and",
+                        "args": [
+                          {
+                            "fn": "not",
+                            "args": [
+                              {
+                                "fn": "get",
+                                "args": [
+                                  "1_5:removed"
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "fn": "eq",
+                            "args": [
+                              {
+                                "fn": "get",
+                                "args": [
+                                  "1_5:clean-player"
+                                ]
+                              },
+                              {
+                                "fn": "get",
+                                "args": [
+                                  {
+                                    "fn": "concat",
+                                    "args": [
+                                      "1_5",
+                                      ":",
+                                      {
+                                        "fn": "actor",
+                                        "args": []
+                                      },
+                                      ":",
+                                      "target"
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      "yes": [
+                        {
+                          "op": "set",
+                          "key": "1_5:removed",
+                          "value": true
+                        }
+                      ],
+                      "no": [
+                        {
+                          "op": "set",
+                          "key": "1_5:cleaned",
+                          "value": {
+                            "fn": "append",
+                            "args": [
+                              {
+                                "fn": "get",
+                                "args": [
+                                  "1_5:cleaned"
+                                ]
+                              },
+                              {
+                                "fn": "get",
+                                "args": [
+                                  "1_5:clean-player"
+                                ]
+                              }
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "op": "set",
+                  "key": "poisoned",
+                  "value": {
+                    "fn": "get",
+                    "args": [
+                      "1_5:cleaned"
+                    ]
+                  }
+                },
+                {
+                  "op": "set",
+                  "key": {
+                    "fn": "concat",
+                    "args": [
+                      "1_5",
+                      ":",
+                      {
+                        "fn": "actor",
+                        "args": []
+                      },
+                      ":",
+                      "target"
+                    ]
+                  },
+                  "value": null
+                }
+              ],
+              "no": []
+            }
+          ],
+          "dawn": [],
+          "dayEnd": [
+            {
+              "op": "if",
+              "test": {
+                "fn": "not",
+                "args": [
+                  {
+                    "fn": "eq",
+                    "args": [
+                      {
+                        "fn": "get",
+                        "args": [
+                          {
+                            "fn": "concat",
+                            "args": [
+                              "1_5",
+                              ":",
+                              {
+                                "fn": "actor",
+                                "args": []
+                              },
+                              ":",
+                              "target"
+                            ]
+                          }
+                        ]
+                      },
+                      null
+                    ]
+                  }
+                ]
+              },
+              "yes": [
+                {
+                  "op": "set",
+                  "key": "1_5:cleaned",
+                  "value": []
+                },
+                {
+                  "op": "set",
+                  "key": "1_5:removed",
+                  "value": false
+                },
+                {
+                  "op": "each",
+                  "items": {
+                    "fn": "get",
+                    "args": [
+                      "poisoned"
+                    ]
+                  },
+                  "save": "1_5:clean-player",
+                  "steps": [
+                    {
+                      "op": "if",
+                      "test": {
+                        "fn": "and",
+                        "args": [
+                          {
+                            "fn": "not",
+                            "args": [
+                              {
+                                "fn": "get",
+                                "args": [
+                                  "1_5:removed"
+                                ]
+                              }
+                            ]
+                          },
+                          {
+                            "fn": "eq",
+                            "args": [
+                              {
+                                "fn": "get",
+                                "args": [
+                                  "1_5:clean-player"
+                                ]
+                              },
+                              {
+                                "fn": "get",
+                                "args": [
+                                  {
+                                    "fn": "concat",
+                                    "args": [
+                                      "1_5",
+                                      ":",
+                                      {
+                                        "fn": "actor",
+                                        "args": []
+                                      },
+                                      ":",
+                                      "target"
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      "yes": [
+                        {
+                          "op": "set",
+                          "key": "1_5:removed",
+                          "value": true
+                        }
+                      ],
+                      "no": [
+                        {
+                          "op": "set",
+                          "key": "1_5:cleaned",
+                          "value": {
+                            "fn": "append",
+                            "args": [
+                              {
+                                "fn": "get",
+                                "args": [
+                                  "1_5:cleaned"
+                                ]
+                              },
+                              {
+                                "fn": "get",
+                                "args": [
+                                  "1_5:clean-player"
+                                ]
+                              }
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "op": "set",
+                  "key": "poisoned",
+                  "value": {
+                    "fn": "get",
+                    "args": [
+                      "1_5:cleaned"
+                    ]
+                  }
+                },
+                {
+                  "op": "set",
+                  "key": {
+                    "fn": "concat",
+                    "args": [
+                      "1_5",
+                      ":",
+                      {
+                        "fn": "actor",
+                        "args": []
+                      },
+                      ":",
+                      "target"
+                    ]
+                  },
+                  "value": null
+                }
+              ],
+              "no": []
+            }
+          ],
+          "beforeDeath": [],
+          "afterDeath": [],
+          "nomination": [],
+          "afterVote": [],
+          "checkWin": []
+        },
+        "sources": [
+          "script:#暗流涌动.json",
+          "text:投毒者.md:a7e8adab903493ee"
+        ],
+        "assumptions": [
+          "由当前会话依据本地Wiki补齐，Codex订阅生成在额度上限处中断。",
+          "标准暗流只有一个真实投毒者；本来源只撤销自己添加的一条中毒记录，不清空其他来源。自选、自毒及选死者允许，超时本夜不投毒。",
+          "中毒到下个黄昏，投毒者实际死亡或被小恶魔接任时立即撤销本来源；小恶魔转移规则负责接任前撤销。"
+        ],
+        "gaps": []
+      }
+    },
+    {
+      "definition": {
+        "ability": "每个夜晚，你能查看魔典。你可能会被当作善良阵营、镇民角色或外来者角色，即使你已死亡。",
+        "image": "https://oss.gstonegames.com/data_file/clocktower/role_icon/spy.png",
+        "edition": "custom",
+        "flavor": "",
+        "id": "1_4",
+        "firstNightReminder": "将魔典展示给间谍，他想看多久就看多久。",
+        "otherNightReminder": "将魔典展示给间谍，他想看多久就看多久。",
+        "name": "间谍",
+        "otherNight": 68,
+        "setup": 0,
+        "reminders": [],
+        "remindersGlobal": [],
+        "team": "minion",
+        "firstNight": 48
+      },
+      "mechanism": {
+        "id": "1_4",
+        "steps": {
+          "setup": [],
+          "firstNight": [
+            {
+              "op": "set",
+              "key": "1_4:rows",
+              "value": []
+            },
+            {
+              "op": "each",
+              "items": {
+                "fn": "players",
+                "args": []
+              },
+              "save": "1_4:seat",
+              "steps": [
+                {
+                  "op": "set",
+                  "key": "1_4:shown-role",
+                  "value": {
+                    "fn": "role",
+                    "args": [
+                      {
+                        "fn": "get",
+                        "args": [
+                          "1_4:seat"
+                        ]
+                      }
+                    ]
+                  }
+                },
+                {
+                  "op": "if",
+                  "test": {
+                    "fn": "not",
+                    "args": [
+                      {
+                        "fn": "active",
+                        "args": [
+                          {
+                            "fn": "actor",
+                            "args": []
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  "yes": [
+                    {
+                      "op": "choose",
+                      "actor": "moderator",
+                      "candidates": {
+                        "fn": "roleIds",
+                        "args": []
+                      },
+                      "save": "1_4:shown-role",
+                      "timeoutMs": 120000
+                    },
+                    {
+                      "op": "if",
+                      "test": {
+                        "fn": "eq",
+                        "args": [
+                          {
+                            "fn": "get",
+                            "args": [
+                              "1_4:shown-role"
+                            ]
+                          },
+                          null
+                        ]
+                      },
+                      "yes": [
+                        {
+                          "op": "set",
+                          "key": "1_4:shown-role",
+                          "value": {
+                            "fn": "role",
+                            "args": [
+                              {
+                                "fn": "get",
+                                "args": [
+                                  "1_4:seat"
+                                ]
+                              }
+                            ]
+                          }
+                        }
+                      ],
+                      "no": []
+                    }
+                  ],
+                  "no": []
+                },
+                {
+                  "op": "set",
+                  "key": "1_4:rows",
+                  "value": {
+                    "fn": "append",
+                    "args": [
+                      {
+                        "fn": "get",
+                        "args": [
+                          "1_4:rows"
+                        ]
+                      },
+                      {
+                        "fn": "record",
+                        "args": [
+                          [
+                            [
+                              "player",
+                              {
+                                "fn": "get",
+                                "args": [
+                                  "1_4:seat"
+                                ]
+                              }
+                            ],
+                            [
+                              "roleId",
+                              {
+                                "fn": "get",
+                                "args": [
+                                  "1_4:shown-role"
+                                ]
+                              }
+                            ],
+                            [
+                              "alignment",
+                              {
+                                "fn": "alignment",
+                                "args": [
+                                  {
+                                    "fn": "get",
+                                    "args": [
+                                      "1_4:seat"
+                                    ]
+                                  }
+                                ]
+                              }
+                            ],
+                            [
+                              "alive",
+                              {
+                                "fn": "includes",
+                                "args": [
+                                  {
+                                    "fn": "get",
+                                    "args": [
+                                      "alive"
+                                    ]
+                                  },
+                                  {
+                                    "fn": "get",
+                                    "args": [
+                                      "1_4:seat"
+                                    ]
+                                  }
+                                ]
+                              }
+                            ],
+                            [
+                              "poisoned",
+                              {
+                                "fn": "includes",
+                                "args": [
+                                  {
+                                    "fn": "get",
+                                    "args": [
+                                      "poisoned"
+                                    ]
+                                  },
+                                  {
+                                    "fn": "get",
+                                    "args": [
+                                      "1_4:seat"
+                                    ]
+                                  }
+                                ]
+                              }
+                            ],
+                            [
+                              "drunken",
+                              {
+                                "fn": "includes",
+                                "args": [
+                                  {
+                                    "fn": "get",
+                                    "args": [
+                                      "drunken"
+                                    ]
+                                  },
+                                  {
+                                    "fn": "get",
+                                    "args": [
+                                      "1_4:seat"
+                                    ]
+                                  }
+                                ]
+                              }
+                            ],
+                            [
+                              "protected",
+                              {
+                                "fn": "includes",
+                                "args": [
+                                  {
+                                    "fn": "get",
+                                    "args": [
+                                      "protected"
+                                    ]
+                                  },
+                                  {
+                                    "fn": "get",
+                                    "args": [
+                                      "1_4:seat"
+                                    ]
+                                  }
+                                ]
+                              }
+                            ],
+                            [
+                              "perceived",
+                              {
+                                "fn": "get",
+                                "args": [
+                                  {
+                                    "fn": "concat",
+                                    "args": [
+                                      "perceived:",
+                                      {
+                                        "fn": "get",
+                                        "args": [
+                                          "1_4:seat"
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ],
+                            [
+                              "fortuneTellerRedHerring",
+                              {
+                                "fn": "get",
+                                "args": [
+                                  {
+                                    "fn": "concat",
+                                    "args": [
+                                      "1_17",
+                                      ":",
+                                      {
+                                        "fn": "get",
+                                        "args": [
+                                          "1_4:seat"
+                                        ]
+                                      },
+                                      ":",
+                                      "mark"
+                                    ]
+                                  }
+                                ]
+                              }
+                            ],
+                            [
+                              "butlerMaster",
+                              {
+                                "fn": "get",
+                                "args": [
+                                  {
+                                    "fn": "concat",
+                                    "args": [
+                                      "1_9",
+                                      ":",
+                                      {
+                                        "fn": "get",
+                                        "args": [
+                                          "1_4:seat"
+                                        ]
+                                      },
+                                      ":",
+                                      "master"
+                                    ]
+                                  }
+                                ]
+                              }
+                            ],
+                            [
+                              "virginUsed",
+                              {
+                                "fn": "get",
+                                "args": [
+                                  {
+                                    "fn": "concat",
+                                    "args": [
+                                      "1_13",
+                                      ":",
+                                      {
+                                        "fn": "get",
+                                        "args": [
+                                          "1_4:seat"
+                                        ]
+                                      },
+                                      ":",
+                                      "used"
+                                    ]
+                                  }
+                                ]
+                              }
+                            ],
+                            [
+                              "slayerUsed",
+                              {
+                                "fn": "get",
+                                "args": [
+                                  {
+                                    "fn": "concat",
+                                    "args": [
+                                      "1_12",
+                                      ":",
+                                      {
+                                        "fn": "get",
+                                        "args": [
+                                          "1_4:seat"
+                                        ]
+                                      },
+                                      ":",
+                                      "used"
+                                    ]
+                                  }
+                                ]
+                              }
+                            ],
+                            [
+                              "undertakerTarget",
+                              {
+                                "fn": "get",
+                                "args": [
+                                  {
+                                    "fn": "concat",
+                                    "args": [
+                                      "1_16",
+                                      ":",
+                                      {
+                                        "fn": "get",
+                                        "args": [
+                                          "1_4:seat"
+                                        ]
+                                      },
+                                      ":",
+                                      "target"
+                                    ]
+                                  }
+                                ]
+                              }
+                            ],
+                            [
+                              "undertakerRole",
+                              {
+                                "fn": "get",
+                                "args": [
+                                  {
+                                    "fn": "concat",
+                                    "args": [
+                                      "1_16",
+                                      ":",
+                                      {
+                                        "fn": "get",
+                                        "args": [
+                                          "1_4:seat"
+                                        ]
+                                      },
+                                      ":",
+                                      "role"
+                                    ]
+                                  }
+                                ]
+                              }
+                            ],
+                            [
+                              "poisonerTarget",
+                              {
+                                "fn": "get",
+                                "args": [
+                                  {
+                                    "fn": "concat",
+                                    "args": [
+                                      "1_5",
+                                      ":",
+                                      {
+                                        "fn": "get",
+                                        "args": [
+                                          "1_4:seat"
+                                        ]
+                                      },
+                                      ":",
+                                      "target"
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          ]
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "op": "emit",
+              "audience": [
+                {
+                  "fn": "actor",
+                  "args": []
+                },
+                "moderator"
+              ],
+              "kind": "grimoire",
+              "data": {
+                "fn": "record",
+                "args": [
+                  [
+                    [
+                      "players",
+                      {
+                        "fn": "get",
+                        "args": [
+                          "1_4:rows"
+                        ]
+                      }
+                    ],
+                    [
+                      "openingWasherwoman",
+                      {
+                        "fn": "get",
+                        "args": [
+                          "1_22:answer"
+                        ]
+                      }
+                    ],
+                    [
+                      "openingLibrarian",
+                      {
+                        "fn": "get",
+                        "args": [
+                          "1_21:answer"
+                        ]
+                      }
+                    ],
+                    [
+                      "openingInvestigator",
+                      {
+                        "fn": "get",
+                        "args": [
+                          "1_20:answer"
+                        ]
+                      }
+                    ]
+                  ]
+                ]
+              }
+            }
+          ],
+          "night": [
+            {
+              "op": "set",
+              "key": "1_4:rows",
+              "value": []
+            },
+            {
+              "op": "each",
+              "items": {
+                "fn": "players",
+                "args": []
+              },
+              "save": "1_4:seat",
+              "steps": [
+                {
+                  "op": "set",
+                  "key": "1_4:shown-role",
+                  "value": {
+                    "fn": "role",
+                    "args": [
+                      {
+                        "fn": "get",
+                        "args": [
+                          "1_4:seat"
+                        ]
+                      }
+                    ]
+                  }
+                },
+                {
+                  "op": "if",
+                  "test": {
+                    "fn": "not",
+                    "args": [
+                      {
+                        "fn": "active",
+                        "args": [
+                          {
+                            "fn": "actor",
+                            "args": []
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  "yes": [
+                    {
+                      "op": "choose",
+                      "actor": "moderator",
+                      "candidates": {
+                        "fn": "roleIds",
+                        "args": []
+                      },
+                      "save": "1_4:shown-role",
+                      "timeoutMs": 120000
+                    },
+                    {
+                      "op": "if",
+                      "test": {
+                        "fn": "eq",
+                        "args": [
+                          {
+                            "fn": "get",
+                            "args": [
+                              "1_4:shown-role"
+                            ]
+                          },
+                          null
+                        ]
+                      },
+                      "yes": [
+                        {
+                          "op": "set",
+                          "key": "1_4:shown-role",
+                          "value": {
+                            "fn": "role",
+                            "args": [
+                              {
+                                "fn": "get",
+                                "args": [
+                                  "1_4:seat"
+                                ]
+                              }
+                            ]
+                          }
+                        }
+                      ],
+                      "no": []
+                    }
+                  ],
+                  "no": []
+                },
+                {
+                  "op": "set",
+                  "key": "1_4:rows",
+                  "value": {
+                    "fn": "append",
+                    "args": [
+                      {
+                        "fn": "get",
+                        "args": [
+                          "1_4:rows"
+                        ]
+                      },
+                      {
+                        "fn": "record",
+                        "args": [
+                          [
+                            [
+                              "player",
+                              {
+                                "fn": "get",
+                                "args": [
+                                  "1_4:seat"
+                                ]
+                              }
+                            ],
+                            [
+                              "roleId",
+                              {
+                                "fn": "get",
+                                "args": [
+                                  "1_4:shown-role"
+                                ]
+                              }
+                            ],
+                            [
+                              "alignment",
+                              {
+                                "fn": "alignment",
+                                "args": [
+                                  {
+                                    "fn": "get",
+                                    "args": [
+                                      "1_4:seat"
+                                    ]
+                                  }
+                                ]
+                              }
+                            ],
+                            [
+                              "alive",
+                              {
+                                "fn": "includes",
+                                "args": [
+                                  {
+                                    "fn": "get",
+                                    "args": [
+                                      "alive"
+                                    ]
+                                  },
+                                  {
+                                    "fn": "get",
+                                    "args": [
+                                      "1_4:seat"
+                                    ]
+                                  }
+                                ]
+                              }
+                            ],
+                            [
+                              "poisoned",
+                              {
+                                "fn": "includes",
+                                "args": [
+                                  {
+                                    "fn": "get",
+                                    "args": [
+                                      "poisoned"
+                                    ]
+                                  },
+                                  {
+                                    "fn": "get",
+                                    "args": [
+                                      "1_4:seat"
+                                    ]
+                                  }
+                                ]
+                              }
+                            ],
+                            [
+                              "drunken",
+                              {
+                                "fn": "includes",
+                                "args": [
+                                  {
+                                    "fn": "get",
+                                    "args": [
+                                      "drunken"
+                                    ]
+                                  },
+                                  {
+                                    "fn": "get",
+                                    "args": [
+                                      "1_4:seat"
+                                    ]
+                                  }
+                                ]
+                              }
+                            ],
+                            [
+                              "protected",
+                              {
+                                "fn": "includes",
+                                "args": [
+                                  {
+                                    "fn": "get",
+                                    "args": [
+                                      "protected"
+                                    ]
+                                  },
+                                  {
+                                    "fn": "get",
+                                    "args": [
+                                      "1_4:seat"
+                                    ]
+                                  }
+                                ]
+                              }
+                            ],
+                            [
+                              "perceived",
+                              {
+                                "fn": "get",
+                                "args": [
+                                  {
+                                    "fn": "concat",
+                                    "args": [
+                                      "perceived:",
+                                      {
+                                        "fn": "get",
+                                        "args": [
+                                          "1_4:seat"
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                ]
+                              }
+                            ],
+                            [
+                              "fortuneTellerRedHerring",
+                              {
+                                "fn": "get",
+                                "args": [
+                                  {
+                                    "fn": "concat",
+                                    "args": [
+                                      "1_17",
+                                      ":",
+                                      {
+                                        "fn": "get",
+                                        "args": [
+                                          "1_4:seat"
+                                        ]
+                                      },
+                                      ":",
+                                      "mark"
+                                    ]
+                                  }
+                                ]
+                              }
+                            ],
+                            [
+                              "butlerMaster",
+                              {
+                                "fn": "get",
+                                "args": [
+                                  {
+                                    "fn": "concat",
+                                    "args": [
+                                      "1_9",
+                                      ":",
+                                      {
+                                        "fn": "get",
+                                        "args": [
+                                          "1_4:seat"
+                                        ]
+                                      },
+                                      ":",
+                                      "master"
+                                    ]
+                                  }
+                                ]
+                              }
+                            ],
+                            [
+                              "virginUsed",
+                              {
+                                "fn": "get",
+                                "args": [
+                                  {
+                                    "fn": "concat",
+                                    "args": [
+                                      "1_13",
+                                      ":",
+                                      {
+                                        "fn": "get",
+                                        "args": [
+                                          "1_4:seat"
+                                        ]
+                                      },
+                                      ":",
+                                      "used"
+                                    ]
+                                  }
+                                ]
+                              }
+                            ],
+                            [
+                              "slayerUsed",
+                              {
+                                "fn": "get",
+                                "args": [
+                                  {
+                                    "fn": "concat",
+                                    "args": [
+                                      "1_12",
+                                      ":",
+                                      {
+                                        "fn": "get",
+                                        "args": [
+                                          "1_4:seat"
+                                        ]
+                                      },
+                                      ":",
+                                      "used"
+                                    ]
+                                  }
+                                ]
+                              }
+                            ],
+                            [
+                              "undertakerTarget",
+                              {
+                                "fn": "get",
+                                "args": [
+                                  {
+                                    "fn": "concat",
+                                    "args": [
+                                      "1_16",
+                                      ":",
+                                      {
+                                        "fn": "get",
+                                        "args": [
+                                          "1_4:seat"
+                                        ]
+                                      },
+                                      ":",
+                                      "target"
+                                    ]
+                                  }
+                                ]
+                              }
+                            ],
+                            [
+                              "undertakerRole",
+                              {
+                                "fn": "get",
+                                "args": [
+                                  {
+                                    "fn": "concat",
+                                    "args": [
+                                      "1_16",
+                                      ":",
+                                      {
+                                        "fn": "get",
+                                        "args": [
+                                          "1_4:seat"
+                                        ]
+                                      },
+                                      ":",
+                                      "role"
+                                    ]
+                                  }
+                                ]
+                              }
+                            ],
+                            [
+                              "poisonerTarget",
+                              {
+                                "fn": "get",
+                                "args": [
+                                  {
+                                    "fn": "concat",
+                                    "args": [
+                                      "1_5",
+                                      ":",
+                                      {
+                                        "fn": "get",
+                                        "args": [
+                                          "1_4:seat"
+                                        ]
+                                      },
+                                      ":",
+                                      "target"
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          ]
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "op": "emit",
+              "audience": [
+                {
+                  "fn": "actor",
+                  "args": []
+                },
+                "moderator"
+              ],
+              "kind": "grimoire",
+              "data": {
+                "fn": "record",
+                "args": [
+                  [
+                    [
+                      "players",
+                      {
+                        "fn": "get",
+                        "args": [
+                          "1_4:rows"
+                        ]
+                      }
+                    ],
+                    [
+                      "openingWasherwoman",
+                      {
+                        "fn": "get",
+                        "args": [
+                          "1_22:answer"
+                        ]
+                      }
+                    ],
+                    [
+                      "openingLibrarian",
+                      {
+                        "fn": "get",
+                        "args": [
+                          "1_21:answer"
+                        ]
+                      }
+                    ],
+                    [
+                      "openingInvestigator",
+                      {
+                        "fn": "get",
+                        "args": [
+                          "1_20:answer"
+                        ]
+                      }
+                    ]
+                  ]
+                ]
+              }
+            }
+          ],
+          "day": [],
+          "death": [],
+          "dawn": [],
+          "dayEnd": [],
+          "beforeDeath": [],
+          "afterDeath": [],
+          "nomination": [],
+          "afterVote": [],
+          "checkWin": []
+        },
+        "sources": [
+          "script:#暗流涌动.json",
+          "text:间谍.md:0cd4acbf549e3332"
+        ],
+        "assumptions": [
+          "由当前会话依据本地Wiki补齐，Codex订阅生成在额度上限处中断。",
+          "魔典只向间谍本人和主持展示真实角色、阵营、存活与本库提示标记，不展示个人选票或主持自定义笔记。此项合法特权使用grimoire事件，非公开identity。",
+          "醉酒中毒时逐席由主持选择展示角色，可以选择真实角色；超时仍展示真实角色，符合失效信息可以正确的规则。",
+          "信息查询技能根据1_4独立决定善良、镇民或外来者登记，登记不改变角色、不授予被登记角色能力。"
+        ],
+        "gaps": []
+      }
+    },
+    {
+      "definition": {
+        "ability": "如果大于等于五名玩家存活时（旅行者不计算在内）恶魔死亡，你变成那个恶魔。",
+        "image": "https://oss.gstonegames.com/data_file/clocktower/role_icon/scarlet_woman.png",
+        "edition": "custom",
+        "flavor": "",
+        "id": "1_3",
+        "firstNightReminder": "",
+        "otherNightReminder": "如果红唇女郎今天变成了小恶魔，对她展示“你是”信息标记，和小恶魔角色标记。",
+        "name": "红唇女郎",
+        "otherNight": 20,
+        "setup": 0,
+        "reminders": [],
+        "remindersGlobal": [
+          "是恶魔"
+        ],
+        "team": "minion",
+        "firstNight": 0
+      },
+      "mechanism": {
+        "id": "1_3",
+        "steps": {
+          "setup": [],
+          "firstNight": [],
+          "night": [],
+          "day": [],
+          "death": [],
+          "dawn": [],
+          "dayEnd": [],
+          "beforeDeath": [],
+          "afterDeath": [
+            {
+              "op": "if",
+              "test": {
+                "fn": "and",
+                "args": [
+                  {
+                    "fn": "active",
+                    "args": [
+                      {
+                        "fn": "actor",
+                        "args": []
+                      }
+                    ]
+                  },
+                  {
+                    "fn": "eq",
+                    "args": [
+                      {
+                        "fn": "roleTeam",
+                        "args": [
+                          {
+                            "fn": "get",
+                            "args": [
+                              "deathRole"
+                            ]
+                          }
+                        ]
+                      },
+                      "demon"
+                    ]
+                  }
+                ]
+              },
+              "yes": [
+                {
+                  "op": "set",
+                  "key": "1_3:live-demons",
+                  "value": []
+                },
+                {
+                  "op": "each",
+                  "items": {
+                    "fn": "get",
+                    "args": [
+                      "alive"
+                    ]
+                  },
+                  "save": "1_3:seat",
+                  "steps": [
+                    {
+                      "op": "if",
+                      "test": {
+                        "fn": "eq",
+                        "args": [
+                          {
+                            "fn": "team",
+                            "args": [
+                              {
+                                "fn": "get",
+                                "args": [
+                                  "1_3:seat"
+                                ]
+                              }
+                            ]
+                          },
+                          "demon"
+                        ]
+                      },
+                      "yes": [
+                        {
+                          "op": "set",
+                          "key": "1_3:live-demons",
+                          "value": {
+                            "fn": "append",
+                            "args": [
+                              {
+                                "fn": "get",
+                                "args": [
+                                  "1_3:live-demons"
+                                ]
+                              },
+                              {
+                                "fn": "get",
+                                "args": [
+                                  "1_3:seat"
+                                ]
+                              }
+                            ]
+                          }
+                        }
+                      ],
+                      "no": []
+                    }
+                  ]
+                },
+                {
+                  "op": "set",
+                  "key": "1_3:remaining-nontravelers",
+                  "value": []
+                },
+                {
+                  "op": "each",
+                  "items": {
+                    "fn": "get",
+                    "args": [
+                      "alive"
+                    ]
+                  },
+                  "save": "1_3:seat",
+                  "steps": [
+                    {
+                      "op": "if",
+                      "test": {
+                        "fn": "not",
+                        "args": [
+                          {
+                            "fn": "eq",
+                            "args": [
+                              {
+                                "fn": "team",
+                                "args": [
+                                  {
+                                    "fn": "get",
+                                    "args": [
+                                      "1_3:seat"
+                                    ]
+                                  }
+                                ]
+                              },
+                              "traveler"
+                            ]
+                          }
+                        ]
+                      },
+                      "yes": [
+                        {
+                          "op": "set",
+                          "key": "1_3:remaining-nontravelers",
+                          "value": {
+                            "fn": "append",
+                            "args": [
+                              {
+                                "fn": "get",
+                                "args": [
+                                  "1_3:remaining-nontravelers"
+                                ]
+                              },
+                              {
+                                "fn": "get",
+                                "args": [
+                                  "1_3:seat"
+                                ]
+                              }
+                            ]
+                          }
+                        }
+                      ],
+                      "no": []
+                    }
+                  ]
+                },
+                {
+                  "op": "if",
+                  "test": {
+                    "fn": "and",
+                    "args": [
+                      {
+                        "fn": "eq",
+                        "args": [
+                          {
+                            "fn": "count",
+                            "args": [
+                              {
+                                "fn": "get",
+                                "args": [
+                                  "1_3:live-demons"
+                                ]
+                              }
+                            ]
+                          },
+                          0
+                        ]
+                      },
+                      {
+                        "fn": "gte",
+                        "args": [
+                          {
+                            "fn": "count",
+                            "args": [
+                              {
+                                "fn": "get",
+                                "args": [
+                                  "1_3:remaining-nontravelers"
+                                ]
+                              }
+                            ]
+                          },
+                          4
+                        ]
+                      },
+                      {
+                        "fn": "gte",
+                        "args": [
+                          { "fn": "get", "args": ["aliveBeforeDeath"] },
+                          5
+                        ]
+                      }
+                    ]
+                  },
+                  "yes": [
+                    {
+                      "op": "set",
+                      "key": {
+                        "fn": "concat",
+                        "args": [
+                          "1_1",
+                          ":",
+                          {
+                            "fn": "actor",
+                            "args": []
+                          },
+                          ":",
+                          "createdNight"
+                        ]
+                      },
+                      "value": {
+                        "fn": "get",
+                        "args": [
+                          "dayNumber"
+                        ]
+                      }
+                    },
+                    {
+                      "op": "assign",
+                      "player": {
+                        "fn": "actor",
+                        "args": []
+                      },
+                      "role": {
+                        "fn": "get",
+                        "args": [
+                          "deathRole"
+                        ]
+                      }
+                    }
+                  ],
+                  "no": []
+                }
+              ],
+              "no": []
+            }
+          ],
+          "nomination": [],
+          "afterVote": [],
+          "checkWin": []
+        },
+        "sources": [
+          "script:#暗流涌动.json",
+          "text:红唇女郎.md:23da19a6b23eabff"
+        ],
+        "assumptions": [
+          "由当前会话依据本地Wiki补齐，Codex订阅生成在额度上限处中断。",
+          "恶魔死后检查剩余非旅行者至少四人，相当于死前至少五人。仅无其他存活恶魔时接任，避免与小恶魔自杀重复继承。",
+          "小恶魔自杀由其死亡步骤优先选中清醒健康的红唇女郎。新恶魔当夜不再次攻击，身份变化仅向本人和主持发送。"
+        ],
+        "gaps": []
+      }
+    },
+    {
+      "definition": {
+        "ability": "会有额外的外来者在场。[+2 外来者]",
+        "image": "https://oss.gstonegames.com/data_file/clocktower/role_icon/baron.png",
+        "edition": "custom",
+        "flavor": "",
+        "id": "1_2",
+        "firstNightReminder": "",
+        "otherNightReminder": "",
+        "name": "男爵",
+        "otherNight": 0,
+        "setup": 1,
+        "reminders": [],
+        "remindersGlobal": [],
+        "team": "minion",
+        "firstNight": 0
+      },
+      "mechanism": {
+        "id": "1_2",
+        "steps": {
+          "setup": [
+            {
+              "op": "emit",
+              "audience": [
+                "moderator"
+              ],
+              "kind": "setup-adjustment",
+              "data": {
+                "fn": "record",
+                "args": [
+                  [
+                    [
+                      "player",
+                      {
+                        "fn": "actor",
+                        "args": []
+                      }
+                    ],
+                    [
+                      "townsfolkDelta",
+                      -2
+                    ],
+                    [
+                      "outsiderDelta",
+                      2
+                    ]
+                  ]
+                ]
+              }
+            }
+          ],
+          "firstNight": [],
+          "night": [],
+          "day": [],
+          "death": [],
+          "dawn": [],
+          "dayEnd": [],
+          "beforeDeath": [],
+          "afterDeath": [],
+          "nomination": [],
+          "afterVote": [],
+          "checkWin": []
+        },
+        "sources": [
+          "script:#暗流涌动.json",
+          "text:男爵.md:bef64a8259e29394"
+        ],
+        "assumptions": [
+          "由当前会话依据本地Wiki补齐，Codex订阅生成在额度上限处中断。",
+          "实际盲抽配置由随机阵容工具在发牌前将两镇民替换为两外来者，setup只记录已应用的调整，不改变既定席位角色。男爵死亡不恢复配置。",
+          "瘟疫医生与异端分子不在本期原版暗流范围。"
+        ],
+        "gaps": []
+      }
+    },
+    {
+      "definition": {
+        "ability": "每个夜晚*，你要选择一名玩家：他死亡。如果你以这种方式自杀，一名爪牙会变成小恶魔。",
+        "image": "https://oss.gstonegames.com/data_file/clocktower/role_icon/imp.png",
+        "edition": "custom",
+        "flavor": "",
+        "id": "1_1",
+        "firstNightReminder": "",
+        "otherNightReminder": "让小恶魔选择一名玩家。标记那名玩家死亡。如果小恶魔选择了自己：用一个备用的小恶魔标记替换一个存活的爪牙角色标记。让原来的小恶魔重新入睡。唤醒新的小恶魔。对他展示“你是”信息标记，和小恶魔角色标记。",
+        "name": "小恶魔",
+        "otherNight": 24,
+        "setup": 0,
+        "reminders": [
+          "死亡"
+        ],
+        "remindersGlobal": [],
+        "team": "demon",
+        "firstNight": 0
+      },
+      "mechanism": {
+        "id": "1_1",
+        "steps": {
+          "setup": [],
+          "firstNight": [],
+          "night": [
+            {
+              "op": "choose",
+              "actor": {
+                "fn": "actor",
+                "args": []
+              },
+              "candidates": {
+                "fn": "players",
+                "args": []
+              },
+              "save": "1_1:target",
+              "timeoutMs": 120000
+            },
+            {
+              "op": "if",
+              "test": {
+                "fn": "and",
+                "args": [
+                  {
+                    "fn": "not",
+                    "args": [
+                      {
+                        "fn": "eq",
+                        "args": [
+                          {
+                            "fn": "get",
+                            "args": [
+                              "1_1:target"
+                            ]
+                          },
+                          null
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "fn": "active",
+                    "args": [
+                      {
+                        "fn": "actor",
+                        "args": []
+                      }
+                    ]
+                  },
+                  {
+                    "fn": "not",
+                    "args": [
+                      {
+                        "fn": "and",
+                        "args": [
+                          {
+                            "fn": "eq",
+                            "args": [
+                              {
+                                "fn": "get",
+                                "args": [
+                                  "phase"
+                                ]
+                              },
+                              "night"
+                            ]
+                          },
+                          {
+                            "fn": "eq",
+                            "args": [
+                              {
+                                "fn": "get",
+                                "args": [
+                                  {
+                                    "fn": "concat",
+                                    "args": [
+                                      "1_1",
+                                      ":",
+                                      {
+                                        "fn": "actor",
+                                        "args": []
+                                      },
+                                      ":",
+                                      "createdNight"
+                                    ]
+                                  }
+                                ]
+                              },
+                              {
+                                "fn": "get",
+                                "args": [
+                                  "dayNumber"
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              "yes": [
+                {
+                  "op": "set",
+                  "key": "victim",
+                  "value": {
+                    "fn": "get",
+                    "args": [
+                      "1_1:target"
+                    ]
+                  }
+                },
+                {
+                  "op": "set",
+                  "key": "deathActor",
+                  "value": {
+                    "fn": "actor",
+                    "args": []
+                  }
+                },
+                {
+                  "op": "set",
+                  "key": "deathCause",
+                  "value": "demon"
+                },
+                {
+                  "op": "call",
+                  "flow": "eliminate"
+                }
+              ],
+              "no": []
+            }
+          ],
+          "day": [],
+          "death": [
+            {
+              "op": "if",
+              "test": {
+                "fn": "and",
+                "args": [
+                  {
+                    "fn": "eq",
+                    "args": [
+                      {
+                        "fn": "get",
+                        "args": [
+                          "victim"
+                        ]
+                      },
+                      {
+                        "fn": "actor",
+                        "args": []
+                      }
+                    ]
+                  },
+                  {
+                    "fn": "eq",
+                    "args": [
+                      {
+                        "fn": "get",
+                        "args": [
+                          "deathActor"
+                        ]
+                      },
+                      {
+                        "fn": "actor",
+                        "args": []
+                      }
+                    ]
+                  },
+                  {
+                    "fn": "eq",
+                    "args": [
+                      {
+                        "fn": "get",
+                        "args": [
+                          "deathCause"
+                        ]
+                      },
+                      "demon"
+                    ]
+                  },
+                  {
+                    "fn": "and",
+                    "args": [
+                      {
+                        "fn": "not",
+                        "args": [
+                          {
+                            "fn": "includes",
+                            "args": [
+                              {
+                                "fn": "get",
+                                "args": [
+                                  "poisoned"
+                                ]
+                              },
+                              {
+                                "fn": "actor",
+                                "args": []
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "fn": "not",
+                        "args": [
+                          {
+                            "fn": "includes",
+                            "args": [
+                              {
+                                "fn": "get",
+                                "args": [
+                                  "drunken"
+                                ]
+                              },
+                              {
+                                "fn": "actor",
+                                "args": []
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "fn": "not",
+                        "args": [
+                          {
+                            "fn": "includes",
+                            "args": [
+                              {
+                                "fn": "get",
+                                "args": [
+                                  "disabled"
+                                ]
+                              },
+                              {
+                                "fn": "actor",
+                                "args": []
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              },
+              "yes": [
+                {
+                  "op": "set",
+                  "key": "1_1:heirs",
+                  "value": []
+                },
+                {
+                  "op": "set",
+                  "key": "1_1:scarlet",
+                  "value": null
+                },
+                {
+                  "op": "set",
+                  "key": "1_1:nontravelers",
+                  "value": 0
+                },
+                {
+                  "op": "each",
+                  "items": {
+                    "fn": "get",
+                    "args": [
+                      "alive"
+                    ]
+                  },
+                  "save": "1_1:seat",
+                  "steps": [
+                    {
+                      "op": "if",
+                      "test": {
+                        "fn": "not",
+                        "args": [
+                          {
+                            "fn": "eq",
+                            "args": [
+                              {
+                                "fn": "team",
+                                "args": [
+                                  {
+                                    "fn": "get",
+                                    "args": [
+                                      "1_1:seat"
+                                    ]
+                                  }
+                                ]
+                              },
+                              "traveler"
+                            ]
+                          }
+                        ]
+                      },
+                      "yes": [
+                        {
+                          "op": "set",
+                          "key": "1_1:nontravelers",
+                          "value": {
+                            "fn": "add",
+                            "args": [
+                              {
+                                "fn": "get",
+                                "args": [
+                                  "1_1:nontravelers"
+                                ]
+                              },
+                              1
+                            ]
+                          }
+                        }
+                      ],
+                      "no": []
+                    },
+                    {
+                      "op": "if",
+                      "test": {
+                        "fn": "eq",
+                        "args": [
+                          {
+                            "fn": "team",
+                            "args": [
+                              {
+                                "fn": "get",
+                                "args": [
+                                  "1_1:seat"
+                                ]
+                              }
+                            ]
+                          },
+                          "minion"
+                        ]
+                      },
+                      "yes": [
+                        {
+                          "op": "set",
+                          "key": "1_1:heirs",
+                          "value": {
+                            "fn": "append",
+                            "args": [
+                              {
+                                "fn": "get",
+                                "args": [
+                                  "1_1:heirs"
+                                ]
+                              },
+                              {
+                                "fn": "get",
+                                "args": [
+                                  "1_1:seat"
+                                ]
+                              }
+                            ]
+                          }
+                        }
+                      ],
+                      "no": []
+                    },
+                    {
+                      "op": "if",
+                      "test": {
+                        "fn": "and",
+                        "args": [
+                          {
+                            "fn": "eq",
+                            "args": [
+                              {
+                                "fn": "role",
+                                "args": [
+                                  {
+                                    "fn": "get",
+                                    "args": [
+                                      "1_1:seat"
+                                    ]
+                                  }
+                                ]
+                              },
+                              "1_3"
+                            ]
+                          },
+                          {
+                            "fn": "active",
+                            "args": [
+                              {
+                                "fn": "get",
+                                "args": [
+                                  "1_1:seat"
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      "yes": [
+                        {
+                          "op": "set",
+                          "key": "1_1:scarlet",
+                          "value": {
+                            "fn": "get",
+                            "args": [
+                              "1_1:seat"
+                            ]
+                          }
+                        }
+                      ],
+                      "no": []
+                    }
+                  ]
+                },
+                {
+                  "op": "if",
+                  "test": {
+                    "fn": "and",
+                    "args": [
+                      {
+                        "fn": "gte",
+                        "args": [
+                          {
+                            "fn": "get",
+                            "args": [
+                              "1_1:nontravelers"
+                            ]
+                          },
+                          4
+                        ]
+                      },
+                      {
+                        "fn": "not",
+                        "args": [
+                          {
+                            "fn": "eq",
+                            "args": [
+                              {
+                                "fn": "get",
+                                "args": [
+                                  "1_1:scarlet"
+                                ]
+                              },
+                              null
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  "yes": [
+                    {
+                      "op": "set",
+                      "key": "1_1:heir",
+                      "value": {
+                        "fn": "get",
+                        "args": [
+                          "1_1:scarlet"
+                        ]
+                      }
+                    }
+                  ],
+                  "no": [
+                    {
+                      "op": "choose",
+                      "actor": "moderator",
+                      "candidates": {
+                        "fn": "get",
+                        "args": [
+                          "1_1:heirs"
+                        ]
+                      },
+                      "save": "1_1:heir",
+                      "timeoutMs": 120000
+                    },
+                    {
+                      "op": "if",
+                      "test": {
+                        "fn": "and",
+                        "args": [
+                          {
+                            "fn": "eq",
+                            "args": [
+                              {
+                                "fn": "get",
+                                "args": [
+                                  "1_1:heir"
+                                ]
+                              },
+                              null
+                            ]
+                          },
+                          {
+                            "fn": "gt",
+                            "args": [
+                              {
+                                "fn": "count",
+                                "args": [
+                                  {
+                                    "fn": "get",
+                                    "args": [
+                                      "1_1:heirs"
+                                    ]
+                                  }
+                                ]
+                              },
+                              0
+                            ]
+                          }
+                        ]
+                      },
+                      "yes": [
+                        {
+                          "op": "set",
+                          "key": "1_1:heir",
+                          "value": {
+                            "fn": "at",
+                            "args": [
+                              {
+                                "fn": "get",
+                                "args": [
+                                  "1_1:heirs"
+                                ]
+                              },
+                              0
+                            ]
+                          }
+                        }
+                      ],
+                      "no": []
+                    }
+                  ]
+                },
+                {
+                  "op": "if",
+                  "test": {
+                    "fn": "not",
+                    "args": [
+                      {
+                        "fn": "eq",
+                        "args": [
+                          {
+                            "fn": "get",
+                            "args": [
+                              "1_1:heir"
+                            ]
+                          },
+                          null
+                        ]
+                      }
+                    ]
+                  },
+                  "yes": [
+                    {
+                      "op": "if",
+                      "test": {
+                        "fn": "eq",
+                        "args": [
+                          {
+                            "fn": "role",
+                            "args": [
+                              {
+                                "fn": "get",
+                                "args": [
+                                  "1_1:heir"
+                                ]
+                              }
+                            ]
+                          },
+                          "1_5"
+                        ]
+                      },
+                      "yes": [
+                        {
+                          "op": "if",
+                          "test": {
+                            "fn": "not",
+                            "args": [
+                              {
+                                "fn": "eq",
+                                "args": [
+                                  {
+                                    "fn": "get",
+                                    "args": [
+                                      {
+                                        "fn": "concat",
+                                        "args": [
+                                          "1_5",
+                                          ":",
+                                          {
+                                            "fn": "get",
+                                            "args": [
+                                              "1_1:heir"
+                                            ]
+                                          },
+                                          ":",
+                                          "target"
+                                        ]
+                                      }
+                                    ]
+                                  },
+                                  null
+                                ]
+                              }
+                            ]
+                          },
+                          "yes": [
+                            {
+                              "op": "set",
+                              "key": "1_5:cleaned",
+                              "value": []
+                            },
+                            {
+                              "op": "set",
+                              "key": "1_5:removed",
+                              "value": false
+                            },
+                            {
+                              "op": "each",
+                              "items": {
+                                "fn": "get",
+                                "args": [
+                                  "poisoned"
+                                ]
+                              },
+                              "save": "1_5:clean-player",
+                              "steps": [
+                                {
+                                  "op": "if",
+                                  "test": {
+                                    "fn": "and",
+                                    "args": [
+                                      {
+                                        "fn": "not",
+                                        "args": [
+                                          {
+                                            "fn": "get",
+                                            "args": [
+                                              "1_5:removed"
+                                            ]
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "fn": "eq",
+                                        "args": [
+                                          {
+                                            "fn": "get",
+                                            "args": [
+                                              "1_5:clean-player"
+                                            ]
+                                          },
+                                          {
+                                            "fn": "get",
+                                            "args": [
+                                              {
+                                                "fn": "concat",
+                                                "args": [
+                                                  "1_5",
+                                                  ":",
+                                                  {
+                                                    "fn": "get",
+                                                    "args": [
+                                                      "1_1:heir"
+                                                    ]
+                                                  },
+                                                  ":",
+                                                  "target"
+                                                ]
+                                              }
+                                            ]
+                                          }
+                                        ]
+                                      }
+                                    ]
+                                  },
+                                  "yes": [
+                                    {
+                                      "op": "set",
+                                      "key": "1_5:removed",
+                                      "value": true
+                                    }
+                                  ],
+                                  "no": [
+                                    {
+                                      "op": "set",
+                                      "key": "1_5:cleaned",
+                                      "value": {
+                                        "fn": "append",
+                                        "args": [
+                                          {
+                                            "fn": "get",
+                                            "args": [
+                                              "1_5:cleaned"
+                                            ]
+                                          },
+                                          {
+                                            "fn": "get",
+                                            "args": [
+                                              "1_5:clean-player"
+                                            ]
+                                          }
+                                        ]
+                                      }
+                                    }
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "op": "set",
+                              "key": "poisoned",
+                              "value": {
+                                "fn": "get",
+                                "args": [
+                                  "1_5:cleaned"
+                                ]
+                              }
+                            },
+                            {
+                              "op": "set",
+                              "key": {
+                                "fn": "concat",
+                                "args": [
+                                  "1_5",
+                                  ":",
+                                  {
+                                    "fn": "get",
+                                    "args": [
+                                      "1_1:heir"
+                                    ]
+                                  },
+                                  ":",
+                                  "target"
+                                ]
+                              },
+                              "value": null
+                            }
+                          ],
+                          "no": []
+                        }
+                      ],
+                      "no": []
+                    },
+                    {
+                      "op": "set",
+                      "key": {
+                        "fn": "concat",
+                        "args": [
+                          "1_1",
+                          ":",
+                          {
+                            "fn": "get",
+                            "args": [
+                              "1_1:heir"
+                            ]
+                          },
+                          ":",
+                          "createdNight"
+                        ]
+                      },
+                      "value": {
+                        "fn": "get",
+                        "args": [
+                          "dayNumber"
+                        ]
+                      }
+                    },
+                    {
+                      "op": "assign",
+                      "player": {
+                        "fn": "get",
+                        "args": [
+                          "1_1:heir"
+                        ]
+                      },
+                      "role": "1_1"
+                    }
+                  ],
+                  "no": []
+                }
+              ],
+              "no": []
+            }
+          ],
+          "dawn": [],
+          "dayEnd": [],
+          "beforeDeath": [],
+          "afterDeath": [],
+          "nomination": [],
+          "afterVote": [],
+          "checkWin": []
+        },
+        "sources": [
+          "script:#暗流涌动.json",
+          "text:小恶魔.md:c4417093a372770b"
+        ],
+        "assumptions": [
+          "由当前会话依据本地Wiki补齐，Codex订阅生成在额度上限处中断。",
+          "首夜不攻击，后续每夜可选择自己、存活或死亡玩家；醉酒中毒仍选择但不造成实际死亡。",
+          "自杀成功后在通用胜负检查前分配存活爪牙；死前至少五名非旅行者时清醒健康的红唇女郎优先，否则由主持选存活爪牙，超时取第一个合法席位。",
+          "继承不改变阵营或重新告知队友，接任夜不再攻击。投毒者被接任前撤销其当前中毒来源。"
+        ],
+        "gaps": []
+      }
+    }
+  ]
+}

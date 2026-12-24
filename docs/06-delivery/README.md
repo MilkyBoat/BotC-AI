@@ -5,18 +5,18 @@
 | 任务 | 状态 | 路径 | 依赖 |
 | --- | --- | --- | --- |
 | FOUNDATION | 已完成 | 契约、引擎、投影、模拟和研发规约 | — |
-| [RULE-001 规则接入](tasks/RULE-001.md) | 接口与预检已验证，真实模块待接入 | `packages/script-format`、`packages/engine` | FOUNDATION。真实剧本自动主持需要兼容的规则模块及整局验收。 |
-| [RULE-002 本地技能规则生成](tasks/RULE-002.md) | 《黯月初升》已通过订阅实测 | 本地 CLI、最小规则模块适配 | RULE-001 的规则模块和覆盖契约。 |
+| [RULE-001 规则接入](tasks/RULE-001.md) | 已接入权威提交、主持事务与正式角色定向回归 | `packages/script-format`、`packages/engine` | FOUNDATION。真人和模型玩家整局仍需联机与运行层。 |
+| [RULE-002 角色规则 skill](tasks/RULE-002.md) | skill 迁移与多版本规则库已完成回归；图片单角色流程已验，整图夜序未验 | `.claude/skills/role-rules`、角色资料库与引擎适配 | RULE-001。真人和真实模型玩家体验尚未验收。 |
 | [NET-001 联机房间](tasks/NET-001.md) | 可领取 | `apps/server`、`packages/room` | FOUNDATION |
 | [WEB-001 玩家工作区](tasks/WEB-001.md) | 可领取 | `apps/web`、`packages/ui` | FOUNDATION。可先用替身。 |
-| [RUN-001 运行层](tasks/RUN-001.md) | 可领取 | `apps/agent-worker`、`packages/agent-runtime` | FOUNDATION。直接用引擎测试。 |
+| [RUN-001 运行层](tasks/RUN-001.md) | 可领取；模型接入在本任务完善 Agent 时实现，仅 API | `apps/agent-worker`、`packages/agent-runtime` | FOUNDATION。三个职责共享运行代码、隔离权限；先直接用引擎替身测试。 |
 | [MEM-001 记忆](tasks/MEM-001.md) | 可领取 | `packages/agent-memory` | FOUNDATION。用可见事件 fixture。 |
 | [PLAY-001 玩家与主持](tasks/PLAY-001.md) | 待前置 | `packages/agent-player`、`packages/agent-storyteller` | RUN-001、MEM-001 |
 | [E2E-001 联机验收](tasks/E2E-001.md) | 待前置 | 浏览器联调与真人测试 | NET-001、WEB-001、RUN-001、RULE-001。真人 AI 体验验收另需 PLAY-001。 |
 
 ## 执行优先级
 
-- **本地技能规则生成先验证最小链路。** RULE-002 已通过订阅调用为《黯月初升》生成候选规则，并通过替身验证最小规则能走通 RULE-001 的覆盖检查和执行入口。NET-001、RUN-001、MEM-001 随后按共享候选、投影和提交边界开发。完整自动主持以实际剧本和席位配置的规则覆盖为准。
+- **先打通完整文字对局。** RULE-001、RULE-002 落地确定性内核、已验证自动技能和未验证角色的工具裁定。规则提取收拢到项目本地 skill，由当前会话生成，脚本只做离线准备、校验和多版本导入，不保留独立模型通道。三个原版排除旅行者后使用完整角色池验收，分别记录自动规则、主持裁定、模型理解及真人体验；不要求所有灵活技能先编译为底层程序。模型接入延期到 RUN-001，在轻量运行层只接 API，不建网关或订阅后备。NET-001、RUN-001、MEM-001 消费同一提交、投影和裁定边界。
 - **文字入口同步并行。** WEB-001 先用同一契约实现入席、查看本人资料、公私聊与提交动作，便于真人尽早加入。有了完整回放后，按真人体验找到应优先调整的界面与 Agent 行为。
 - **最后集成并测真人。** 替身走完流程后，结合 PLAY-001 的玩家与主持行为接入，执行 E2E-001。投入顺序见[项目目标](../00-project/README.md)。可并行开发表示接口清楚，交付优先级仍以最小文字闭环为准。
 

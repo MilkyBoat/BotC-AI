@@ -1,0 +1,26 @@
+{
+  "libraryVersion": "57ed351c41246946",
+  "script": "#暗流涌动.json",
+  "players": 10,
+  "seed": 1,
+  "control": {"storyteller": "current-session-model", "players": "fixed-fixture"},
+  "actualCommands": 39,
+  "rulings": 3,
+  "choices": 36,
+  "days": 2,
+  "ended": true,
+  "winner": "good",
+  "entrypoint": "pnpm script:play，实际 CLI journal 回放与追加，所有操作通过 RuleMatch",
+  "verifiedScenes": [
+    "首夜恶魔伪装、投毒、调查员和图书管理员信息按正式自动规则执行。",
+    "第一日处决恶魔后红唇接任，普通善胜没有提前结束。",
+    "第二夜新恶魔攻击守鸦人，当前会话模型通过领域工具安排死后能力，以 ask 取得玩家选择，私下给出真实角色。",
+    "第二日按标准提名和投票处决最后恶魔，善良获胜，没有使用强制 win 工具。"
+  ],
+  "privacy": "完整阵容、个人选择和主持视图留在 .runs 秘密记录，报告不包含席位身份或夜间目标。",
+  "limits": [
+    "这是确定性自动技能、当前会话模型裁定和固定玩家替身的短局，不是真人或真实模型玩家体验。",
+    "只验证守鸦人裁定，没有覆盖本桌之外的管家、酒鬼或全部角色组合。",
+    "提名和投票由固定替身控制，不包含公开讨论、私聊或策略质量评价。"
+  ]
+}

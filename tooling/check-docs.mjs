@@ -10,7 +10,7 @@ function markdown(dir) {
     return path.endsWith('.md') ? [path] : []
   })
 }
-const paths = ['README.md', 'AGENTS.md', ...['docs', 'apps', 'packages'].flatMap(markdown)]
+const paths = ['README.md', 'AGENTS.md', ...['docs', 'apps', 'packages', '.claude/skills/role-rules'].flatMap(markdown)]
 const errors = []
 for (const path of paths) {
   const markdownText = readFileSync(path, 'utf8')
