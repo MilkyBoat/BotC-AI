@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -35,6 +35,7 @@ test('script compile filters directory Markdown by role name or ID and accepts a
   writeFileSync(script, JSON.stringify(entries))
   writeFileSync(single, '整份独立文本')
   writeFileSync(join(directory, 'codex'), String.raw`#!/usr/bin/env node
+import assert from 'node:assert/strict'
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 const args = process.argv.slice(2)
 if (args[0] === 'login') {
@@ -42,16 +43,28 @@ if (args[0] === 'login') {
 } else {
   const input = readFileSync(0, 'utf8')
   const request = JSON.parse(input.slice(input.indexOf('\n\n') + 2))
+  const schema = JSON.parse(readFileSync(args[args.indexOf('--output-schema') + 1], 'utf8'))
+  const roleIds = schema.properties.roles.required
+  assert.deepEqual(roleIds, ['custom', 'zeta', 'alpha', 'missing'])
+  const candidateSchema = schema.properties.roles.properties.custom.properties.candidate.anyOf[0]
+  const allowedSources = [request.script.source, ...request.roleTexts.map(item => item.source)]
+  assert.deepEqual(candidateSchema.properties.sources.items.enum, allowedSources)
+  const roles = Object.fromEntries(roleIds.map(id => [id, { candidate: null, gaps: [] }]))
+  roles.custom.candidate = {
+    sources: [process.env.BOTC_RULE_TEST_INVALID_SOURCE ?? allowedSources.at(-1)], trigger: '开场',
+    conditions: [], target: null, effects: ['查看提示'], audience: null,
+  }
+  roles.missing.gaps = ['材料未说明触发条件']
   appendFileSync(process.env.BOTC_RULE_TEST_TRACE, JSON.stringify(request) + '\n')
   writeFileSync(args[args.indexOf('--output-last-message') + 1],
-    JSON.stringify({ candidates: [], gaps: [], privateOpeningChoice: null }))
+    JSON.stringify({ roles, privateOpeningChoice: null }))
 }
 `, { mode: 0o755 })
+  const env = { ...process.env, PATH: `${directory}${delimiter}${process.env.PATH ?? ''}`, BOTC_RULE_TEST_TRACE: trace }
 
   for (const [file, out] of [[notes, 'folder.json'], [single, 'single.json']] as const) {
     const result = spawnSync(process.execPath, [cli, script, '--text', file, '--out', out], {
-      cwd: directory, encoding: 'utf8',
-      env: { ...process.env, PATH: `${directory}${delimiter}${process.env.PATH ?? ''}`, BOTC_RULE_TEST_TRACE: trace },
+      cwd: directory, encoding: 'utf8', env,
     })
     assert.ifError(result.error)
     assert.equal(result.status, 0, result.stderr)
@@ -69,4 +82,21 @@ if (args[0] === 'login') {
   ])
   const draft = JSON.parse(readFileSync(join(directory, 'folder.json'), 'utf8'))
   assert.deepEqual(draft.inputs, ['script:script.json', 'text:1:alpha.md', 'text:2:zeta.md', 'text:3:角色甲.md'])
+  assert.deepEqual(draft.candidates.map(({ roleId, sources }: { roleId: string; sources: string[] }) => ({ roleId, sources })),
+    [{ roleId: 'custom', sources: ['text:3:角色甲.md'] }])
+  assert(draft.gaps.some((gap: { roleId: string; message: string }) =>
+    gap.roleId === 'missing' && gap.message === '材料未说明触发条件'))
+
+  const invalid = spawnSync(process.execPath, [cli, script, '--text', notes, '--out', 'invalid.json'], {
+    cwd: directory, encoding: 'utf8', env: { ...env, BOTC_RULE_TEST_INVALID_SOURCE: '角色甲.md' },
+  })
+  assert.ifError(invalid.error)
+  assert.equal(invalid.status, 1)
+  assert.match(invalid.stderr, /角色 custom 引用了本次未提供的来源/)
+  assert(!existsSync(join(directory, 'invalid.json')))
+  const runs = join(directory, '.runs')
+  const [failed] = readdirSync(runs)
+  assert(failed)
+  const raw = JSON.parse(readFileSync(join(runs, failed, 'result.json'), 'utf8'))
+  assert.deepEqual(raw.roles.custom.candidate.sources, ['角色甲.md'])
 })

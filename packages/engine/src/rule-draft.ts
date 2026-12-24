@@ -43,17 +43,24 @@ const object = (properties: Record<string, object>) => ({
   type: 'object', properties, required: Object.keys(properties), additionalProperties: false,
 })
 
-export const extractionSchema = object({
-  candidates: array(object({
-    roleId: string, sources: array(string), trigger: optionalText, conditions: array(string),
-    target: optionalText, effects: array(string), audience: optionalText,
-  })),
-  gaps: array(object({ roleId: string, message: string })),
-  privateOpeningChoice: { anyOf: [object({
-    roleId: string, seat: integer, timeoutMs: integer,
-    options: array(object({ id: string, label: string, message: string })),
-  }), { type: 'null' }] },
-})
+export function extractionSchema(script: ScriptDocument, inputs: string[]) {
+  const roleId = { type: 'string', enum: script.roles.map(role => role.id) }
+  const sources = { type: 'string', enum: inputs }
+  const role = object({
+    candidate: { anyOf: [object({
+      sources: array(sources), trigger: optionalText, conditions: array(string),
+      target: optionalText, effects: array(string), audience: optionalText,
+    }), { type: 'null' }] },
+    gaps: array(string),
+  })
+  return object({
+    roles: object(Object.fromEntries(roleId.enum.map(id => [id, role]))),
+    privateOpeningChoice: { anyOf: [object({
+      roleId, seat: integer, timeoutMs: integer,
+      options: array(object({ id: string, label: string, message: string })),
+    }), { type: 'null' }] },
+  })
+}
 
 function text(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0
@@ -103,8 +110,11 @@ export function makeRuleDraft(value: unknown, script: ScriptDocument, inputs: st
   const roleIds = new Set(script.roles.map(role => role.id))
   const extracted = new Set<string>()
   for (const { roleId, sources } of result.candidates) {
-    if (!roleIds.has(roleId) || extracted.has(roleId) || sources.some(source => !inputs.includes(source))) {
-      throw new Error('候选含不属于本次输入的角色、来源或重复角色')
+    if (!roleIds.has(roleId)) throw new Error(`候选角色 ID 不在剧本中：${roleId}`)
+    if (extracted.has(roleId)) throw new Error(`角色候选重复：${roleId}`)
+    const unknownSources = sources.filter(source => !inputs.includes(source))
+    if (unknownSources.length) {
+      throw new Error(`角色 ${roleId} 引用了本次未提供的来源：${JSON.stringify(unknownSources)}`)
     }
     extracted.add(roleId)
   }
@@ -123,6 +133,27 @@ export function makeRuleDraft(value: unknown, script: ScriptDocument, inputs: st
     binding: { moduleId: 'local.rule-draft', version: draftVersion(scriptDigest, result) },
     scriptDigest, inputs, reviewedSeats: null, ...result,
   }
+}
+
+export function makeRuleDraftFromRoleExtraction(value: unknown, script: ScriptDocument, inputs: string[]): RuleDraft {
+  const data = value as {
+    roles?: Record<string, { candidate: Omit<Candidate, 'roleId'> | null; gaps: string[] }>
+    privateOpeningChoice?: unknown
+  } | null
+  if (!data?.roles || Object.keys(data.roles).length !== script.roles.length) {
+    throw new Error('模型返回的角色清单与剧本不符')
+  }
+  const candidates: Candidate[] = []
+  const gaps: Extraction['gaps'] = []
+  for (const { id } of script.roles) {
+    const entry = data.roles[id]
+    if (!Object.hasOwn(data.roles, id) || !entry || entry.candidate === undefined || !texts(entry.gaps)) {
+      throw new Error(`角色 ${id} 的候选或缺项结构无效`)
+    }
+    if (entry.candidate !== null) candidates.push({ ...entry.candidate, roleId: id })
+    gaps.push(...entry.gaps.map(message => ({ roleId: id, message })))
+  }
+  return makeRuleDraft({ candidates, gaps, privateOpeningChoice: data.privateOpeningChoice }, script, inputs)
 }
 
 /** Trusted tooling adapts one fixed action. Candidates are data and never executed as code. */
