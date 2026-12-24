@@ -59,7 +59,7 @@ const adjudicatedModule: RuleModule<State> = {
   initialize(_, now) {
     const windows: RuleWindow[] = [{
       id: 'setup', actor: 'moderator', expiresAt: now + 30_000, candidates: [],
-      adjudication: { seat: 1, roleId: '_1', hook: 'setup', rules: '确认本桌测试配置', reminders: [] },
+      adjudication: { seat: 1, roleId: '_1', hook: 'setup', rules: '确认本桌测试配置', reminders: [], sources: ['_1'] },
     }]
     return { state: { windows }, windows, events: [] }
   },

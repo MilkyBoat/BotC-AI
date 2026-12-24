@@ -37,7 +37,8 @@ function fixture(roles: RoleMechanism[], start: Step[]) {
   const script = parsed.document
   const game = structuredClone(base)
   game.flows.find(flow => flow.id === 'start')!.steps = [set('phase', 'day'), set('dayNumber', 1), ...start]
-  const rules: MechanismRules = { format: 'mechanism-rules/1', scriptDigest: mechanismScriptDigest(script), inputs: [source], game, roles }
+  const inputs = [...new Set(roles.flatMap(role => role.sources))]
+  const rules: MechanismRules = { format: 'mechanism-rules/1', scriptDigest: mechanismScriptDigest(script), inputs, game, roles }
   const module = createMechanismModule(rules, roles.map(role => role.id))
   const result = RuleMatch.start({ script, seats: roles.map((_, i) => i + 1), binding: module.binding, module }, 0)
   assert(result.ok, JSON.stringify(result.coverage))
@@ -93,6 +94,7 @@ test('玩家无法读魔典、消费裁定窗口或提交主持事务，来源�
   const game = fixture([mediated('judge', ['day']), ...ordinary()], [hook('day', [1]), wait()])
   const window = game.window()
   assert(game.view().grimoire)
+  assert.deepEqual(window.adjudication?.sources, [source])
   for (const seat of [1, 2, 3, 4, 5]) {
     assert(!Object.hasOwn(game.view(seat), 'grimoire'))
     assert.equal(game.view(seat).windows.length, 0)
@@ -321,23 +323,31 @@ test('询问必须单独提交，混入其它工具整笔拒绝', () => {
 })
 
 test('获得能力保留真实角色和阵营，后续裁定带被复制能力资料，撤销后恢复', () => {
-  const game = fixture([mediated('judge', ['day']), ...ordinary()], [hook('day', [1]),
+  const copySource = 'script:copied-ability.json'
+  const otherRoles = ordinary().map(role => role.id === 'demon' ? { ...role, sources: [source, copySource] } : role)
+  const game = fixture([mediated('judge', ['day']), ...otherRoles], [hook('day', [1]),
     emit('copied-identity', [fn('role', 1), fn('alignment', 1)]), hook('day', [1]),
-    emit('removed-identity', [fn('role', 1), fn('alignment', 1)]), wait()])
+    emit('removed-identity', [fn('role', 1), fn('alignment', 1)]), hook('day', [1]), wait()])
   const cursor = game.view(1).cursor
   game.adjudicate([{ op: 'ability', target: 1, roleId: 'demon' }])
   assert.deepEqual(game.effect('copied-identity'), ['judge', 'good'])
   const current = game.window()
   assert.equal(current.adjudication!.roleId, 'judge')
   assert.match(current.adjudication!.rules, /获得能力 demon/)
+  assert.deepEqual(current.adjudication?.sources, [source, copySource])
   const player = (game.view().grimoire as { players: { seat: number; roleId: string; alignment: string; ability: string | null }[] }).players.find(player => player.seat === 1)!
   assert.deepEqual({ roleId: player.roleId, alignment: player.alignment, ability: player.ability },
     { roleId: 'judge', alignment: 'good', ability: 'demon' })
   assert.equal(game.events(1, cursor).filter(event => event.kind === 'identity').length, 0)
-  game.adjudicate([{ op: 'ability', target: 1, roleId: null }])
+  const ruling = { mode: 'normal', reason: '按当前资料清除获得的能力', sources: [copySource],
+    tools: [{ op: 'ability', target: 1, roleId: null }] }
+  assert(game.dispatch('moderator', { type: 'rule.adjudicate', windowId: current.id, ruling }).ok)
   assert.deepEqual(game.effect('removed-identity'), ['judge', 'good'])
   const cleared = (game.view().grimoire as { players: { seat: number; ability: string | null }[] }).players.find(player => player.seat === 1)!
   assert.equal(cleared.ability, null)
+  const clearedWindow = game.window()
+  assert.deepEqual(clearedWindow.adjudication?.sources, [source])
+  assert.equal(game.dispatch('moderator', { type: 'rule.adjudicate', windowId: clearedWindow.id, ruling }).ok, false)
 })
 
 

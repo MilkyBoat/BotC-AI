@@ -224,6 +224,7 @@ test('独立裁定入口只向受权主持开放当前资料，裁定一次后�
   const view = await available.json() as RuleView
   assert.equal(view.viewer, 'moderator')
   assert.equal(view.windows[0]?.adjudication?.hook, 'setup')
+  assert.deepEqual(view.windows[0]?.adjudication?.sources, ['_1'])
   assert.deepEqual(view.grimoire, { memo: '裁定专属测试材料' })
   const ruling = {
     requestId: 'setup', epoch: view.epoch,

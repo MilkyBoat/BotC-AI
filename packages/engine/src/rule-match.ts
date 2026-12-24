@@ -110,7 +110,9 @@ export class RuleMatch<State> {
           !isRuleId(window.adjudication.roleId) || !isRuleId(window.adjudication.hook) ||
           typeof window.adjudication.rules !== 'string' || !window.adjudication.rules.trim() ||
           !Array.isArray(window.adjudication.reminders) ||
-          !window.adjudication.reminders.every(reminder => typeof reminder === 'string'))) {
+          !window.adjudication.reminders.every(reminder => typeof reminder === 'string') ||
+          (window.adjudication.sources !== undefined &&
+            (!Array.isArray(window.adjudication.sources) || !window.adjudication.sources.every(isRuleId))))) {
         throw new Error('规则模块返回了无效的主持裁定窗口')
       }
       if (!candidateIds.size && !window.adjudication) throw new Error('规则行动窗口缺少候选')

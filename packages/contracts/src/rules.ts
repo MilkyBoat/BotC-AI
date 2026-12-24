@@ -43,7 +43,14 @@ export interface RuleWindow {
   actor: RuleViewer
   expiresAt: number
   candidates: readonly RuleCandidate[]
-  adjudication?: { seat: number; roleId: string; hook: string; rules: string; reminders: readonly string[] }
+  adjudication?: {
+    seat: number
+    roleId: string
+    hook: string
+    rules: string
+    reminders: readonly string[]
+    sources?: readonly string[]
+  }
 }
 
 export type RuleAction =

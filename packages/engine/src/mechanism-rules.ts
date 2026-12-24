@@ -261,6 +261,12 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
     if (state.toolDepth > 0) state.dirtyIdentity.add(player)
     else events.push(...identity(state, player))
   }
+  function rulingSources(state: State, seat: number): string[] {
+    const role = roles.get(state.roster.get(seat)!)!
+    const copy = state.abilities.get(seat)
+    const sources = [...role.sources, ...(copy ? roles.get(copy)!.sources : [])]
+    return [...new Set(sources.filter(isRuleId))]
+  }
   function rulingWindow(state: State, seat: number, hook: string, now: number): RuleWindow {
     const roleId = state.roster.get(seat)!
     const role = roles.get(roleId)!
@@ -269,7 +275,7 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
     const definition = copy ? state.definitions.get(copy) : undefined
     return { id: `mechanism-${++state.nextWindow}`, actor: 'moderator', expiresAt: now + 600_000,
       candidates: [{ id: 'adjudicate', label: '提交工具裁定' }],
-      adjudication: { seat, roleId, hook, rules: [role.adjudication?.rules ??
+      adjudication: { seat, roleId, hook, sources: rulingSources(state, seat), rules: [role.adjudication?.rules ??
         `${String(state.definitions.get(roleId)?.name)}：${state.definitions.get(roleId)?.ability ?? ''}\n${role.assumptions.join('\n')}`,
         ...(copied ? [`获得能力 ${copy}：${String(definition?.name)}。`, copied.adjudication?.rules ?? `${state.definitions.get(copy!)?.ability ?? ''}\n${copied.assumptions.join('\n')}`] : [])].join('\n'),
         reminders: [...(role.adjudication?.reminders ?? []), ...role.gaps,
@@ -299,9 +305,7 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
   }
   function toolsValid(state: State, window: RuleWindow, ruling: RuleRuling) {
     const context = window.adjudication!
-    const role = roles.get(context.roleId)!
-    const copy = state.abilities.get(context.seat)
-    const sources = [...role.sources, ...(copy ? roles.get(copy)!.sources : [])]
+    const sources = rulingSources(state, context.seat)
     if (ruling.sources.some(source => !sources.includes(source))) return false
     if (ruling.tools.some(tool => tool.op === 'ask') && ruling.tools.length !== 1) return false
     const owned = new Map([...state.tokens, ...state.effects].map(([id, token]) => [id, token.sourceSeat]))
