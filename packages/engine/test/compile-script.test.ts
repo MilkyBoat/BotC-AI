@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 const root = fileURLToPath(new URL('../../../', import.meta.url))
 const cli = fileURLToPath(new URL('../src/compile-script.ts', import.meta.url))
 
-test('script compile supplies each role Markdown file in order and accepts a single file', {
+test('script compile filters directory Markdown by role name or ID and accepts a single file', {
   skip: process.platform === 'win32',
 }, t => {
   const directory = mkdtempSync(join(root, '.rule-compile-'))
@@ -17,12 +17,22 @@ test('script compile supplies each role Markdown file in order and accepts a sin
   const trace = join(directory, 'requests.jsonl')
   const script = join(directory, 'script.json')
   const single = join(directory, 'single.txt')
+  const entries = [
+    { id: '_meta', name: '剧本名称' },
+    { id: 'custom', name: '角色甲', team: 'townsfolk', ability: '角色简介' },
+    { id: 'zeta' },
+    'alpha',
+    'missing',
+  ]
   mkdirSync(join(notes, 'nested'), { recursive: true })
   writeFileSync(join(notes, 'zeta.md'), '后读角色')
   writeFileSync(join(notes, 'alpha.md'), '先读角色')
-  writeFileSync(join(notes, 'ignore.txt'), '目录中忽略非 Markdown 文件')
-  writeFileSync(join(notes, 'nested', 'nested.md'), '目录中忽略子目录')
-  writeFileSync(script, JSON.stringify(['alpha', 'zeta']))
+  writeFileSync(join(notes, '角色甲.md'), '按中文名匹配的角色')
+  writeFileSync(join(notes, '角色甲补充.md'), '忽略仅名称前缀匹配的文件')
+  writeFileSync(join(notes, '剧本名称.md'), '忽略剧本元数据')
+  writeFileSync(join(notes, 'alpha.txt'), '目录中忽略非 Markdown 文件')
+  writeFileSync(join(notes, 'nested', 'missing.md'), '目录中忽略子目录')
+  writeFileSync(script, JSON.stringify(entries))
   writeFileSync(single, '整份独立文本')
   writeFileSync(join(directory, 'codex'), String.raw`#!/usr/bin/env node
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
@@ -48,14 +58,15 @@ if (args[0] === 'login') {
   }
   const requests = readFileSync(trace, 'utf8').trim().split('\n').map(line => JSON.parse(line))
   assert.deepEqual(requests, [
-    { script: { source: 'script:script.json', entries: ['alpha', 'zeta'] }, roleTexts: [
+    { script: { source: 'script:script.json', entries }, roleTexts: [
       { source: 'text:1:alpha.md', text: '先读角色' },
       { source: 'text:2:zeta.md', text: '后读角色' },
+      { source: 'text:3:角色甲.md', text: '按中文名匹配的角色' },
     ] },
-    { script: { source: 'script:script.json', entries: ['alpha', 'zeta'] }, roleTexts: [
+    { script: { source: 'script:script.json', entries }, roleTexts: [
       { source: 'text:1:single.txt', text: '整份独立文本' },
     ] },
   ])
   const draft = JSON.parse(readFileSync(join(directory, 'folder.json'), 'utf8'))
-  assert.deepEqual(draft.inputs, ['script:script.json', 'text:1:alpha.md', 'text:2:zeta.md'])
+  assert.deepEqual(draft.inputs, ['script:script.json', 'text:1:alpha.md', 'text:2:zeta.md', 'text:3:角色甲.md'])
 })

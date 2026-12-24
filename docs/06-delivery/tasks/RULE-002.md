@@ -10,11 +10,11 @@
 
 ## 本地运行
 
-通过官方 Codex CLI 登录 ChatGPT 后运行以下命令。目录内只读取直接包含的 `.md` 文件，按文件名排序，保留每篇文件名作为来源。`--text` 也接受单个文件，可重复或省略。输入正文会随单次生成请求发给 Codex。输出路径需尚未存在。
+通过官方 Codex CLI 登录 ChatGPT 后运行以下命令。目录内只读取文件名（去掉 `.md` 扩展名）与剧本角色名称或 ID 完全一致的 Markdown 文件，按文件名排序并记录来源。剧本只有角色 ID 时，按 ID 匹配。显式传入单个文件时直接读取。`--text` 可重复或省略。输入正文会随单次生成请求发给 Codex。输出路径需尚未存在。
 
 ```bash
 pnpm script:compile ./script.json --out ./.runs/rules.json \
-  --text ./角色说明
+  --text ./data/wiki
 RULE_VERSION=$(node -p 'require("./.runs/rules.json").binding.version')
 pnpm script:check ./script.json --seats 1,2 --draft ./.runs/rules.json \
   --module-id local.rule-draft --version "$RULE_VERSION"

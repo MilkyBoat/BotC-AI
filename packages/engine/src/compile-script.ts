@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
-import { basename, join, resolve } from 'node:path'
+import { basename, join, parse, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { parseScriptJson } from '../../script-format/src/index.ts'
 import { extractionSchema, makeRuleDraft } from './rule-draft.ts'
@@ -50,10 +50,13 @@ async function extract(input: unknown): Promise<unknown> {
   }
 }
 
-async function roleTextFiles(path: string): Promise<string[]> {
+async function roleTextFiles(path: string, roleNames: ReadonlySet<string>): Promise<string[]> {
   if (!(await stat(path)).isDirectory()) return [path]
   const entries = await readdir(path, { withFileTypes: true })
-  return entries.filter(entry => entry.isFile() && /\.md$/i.test(entry.name))
+  return entries.filter(entry => {
+    const { name, ext } = parse(entry.name)
+    return entry.isFile() && ext.toLowerCase() === '.md' && roleNames.has(name)
+  })
     .map(entry => entry.name).sort().map(name => join(path, name))
 }
 
@@ -71,7 +74,12 @@ async function main(args: string[]) {
   const parsed = parseScriptJson(await readFile(file, 'utf8'))
   if (!parsed.ok) throw new Error(JSON.stringify(parsed.issues, null, 2))
   const source = `script:${basename(file)}`
-  const files = (await Promise.all((values.text ?? []).map(roleTextFiles))).flat()
+  const roleNames = new Set<string>()
+  for (const { id, source } of parsed.document.roles) {
+    roleNames.add(id)
+    if (typeof source !== 'string' && typeof source.name === 'string') roleNames.add(source.name)
+  }
+  const files = (await Promise.all((values.text ?? []).map(path => roleTextFiles(path, roleNames)))).flat()
   const roleTexts = await Promise.all(files.map(async (path, index) => ({
     source: `text:${index + 1}:${basename(path)}`,
     text: await readFile(path, 'utf8'),
