@@ -1,12 +1,13 @@
 import { isChatText } from './index.ts'
 import type { RuleView } from './rules.ts'
-import { parseRuleCommand } from './rules.ts'
+import { isRuleId, parseRuleCommand } from './rules.ts'
 
 export type TableAction =
   | { type: 'room.ready'; ready: boolean }
   | { type: 'room.start' }
   | { type: 'chat.public'; text: string }
-  | { type: 'chat.invite' | 'chat.leave'; seat: number }
+  | { type: 'chat.invite'; seat: number }
+  | { type: 'chat.leave'; seat: number }
   | { type: 'chat.reply'; seat: number; accept: boolean }
   | { type: 'chat.private'; seat: number; text: string }
   | { type: 'rule.choose'; windowId: string; candidateId: string }
@@ -17,11 +18,29 @@ export interface TableCommand {
   action: TableAction
 }
 
+export type AgentConversationAction =
+  | { type: 'chat.public' }
+  | { type: 'chat.invite' | 'chat.reply' | 'chat.private'; seat: number }
+
+export interface AgentConversationOpportunity {
+  id: string
+  expiresAt: number
+  actions: AgentConversationAction[]
+}
+
+export interface AgentConversationCommand {
+  requestId: string
+  epoch: number
+  opportunityId: string
+  action: Extract<TableAction, { type: AgentConversationAction['type'] }>
+}
+
 export interface TableMember {
   seat: number
   name: string
   controller: 'human' | 'ai'
   ready: boolean
+  privateChatAvailable?: boolean
 }
 
 export type TableEvent = { from: number; at: number } & (
@@ -41,6 +60,7 @@ export interface TableView {
   epoch: number
   members: TableMember[]
   rule: RuleView | null
+  agentConversation?: AgentConversationOpportunity
   events: TableEvent[]
   privateChat: {
     incomingInvites: number[]
@@ -106,4 +126,16 @@ export function parseTableCommand(value: unknown): TableCommand | null {
     }
   }
   return null
+}
+
+export function parseAgentConversationCommand(value: unknown): AgentConversationCommand | null {
+  if (!isRecord(value) || !hasOnly(value, 'requestId', 'epoch', 'opportunityId', 'action') ||
+      !isRuleId(value.opportunityId)) return null
+
+  const command = parseTableCommand({ requestId: value.requestId, epoch: value.epoch, action: value.action })
+  if (!command) return null
+  const { action } = command
+  if (action.type !== 'chat.public' && action?.type !== 'chat.invite' &&
+      action?.type !== 'chat.reply' && action?.type !== 'chat.private') return null
+  return { requestId: command.requestId, epoch: command.epoch, opportunityId: value.opportunityId, action }
 }
