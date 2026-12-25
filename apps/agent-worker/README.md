@@ -1,0 +1,21 @@
+# BotC 对局 Worker
+
+使用仓库锁定的 DeepSeek Harness 组件。Worker 按房间和职责绑定授权，在窗口内通过房间服务器提交普通选择或私密裁定。每次决策各自使用内存会话。当前支持 AI 玩家与独立裁定，公开主持及跨窗口的 DSH 会话恢复待接入。
+
+## 本机联调
+
+1. 在房间服务配置 `BOTC_PLAYER_AGENT_TOKEN`，将空席交给外部 Worker。需要私密裁定时单独配置 `BOTC_ADJUDICATOR_TOKEN`。两种令牌保持不同，并分别注入需要对应职责的 Worker。
+2. 创建房间并让真人入座。启动 Worker 时指定房间和要托管的空席。可以重复写 `--seat`，或通过 `--adjudicator` 绑定私密裁定职责。
+3. 模型替身用 `--stub`。它固定选择第一项普通候选。私密裁定联调用测试代码注入已准备的结构化响应。
+
+```bash
+corepack pnpm --filter @evolving/agent-worker dsh --room ABCDEF --seat 2 --stub
+```
+
+真实模型联调使用相同命令并省略 `--stub`。通过 Worker 环境变量提供 `BOTC_MODEL`、`BOTC_MODEL_BASE_URL` 和 `BOTC_MODEL_API_KEY`。`BOTC_MODEL_BASE_URL` 为兼容 OpenAI Chat Completions 的 API 根地址，例如 `https://model.example/v1`。房间服务默认 `http://127.0.0.1:3000`，可用 `BOTC_ROOM_URL` 指定其他本机地址。
+
+玩家只收到本席有权查看的短历史和候选。普通说书人选择只传候选，私密裁定只传当前窗口和获准魔典。裁定的合法来源由服务端窗口提供。日志只记录席位和操作结果类别。默认检查使用替身，无需模型密钥。
+
+```bash
+corepack pnpm --filter @evolving/agent-worker test
+```
