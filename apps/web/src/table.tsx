@@ -33,7 +33,7 @@ export function Participants({ view, submit, disabled }: PanelProps) {
           <div className="seat-content">
             <div className="seat-name">{member.name}{member.seat === view.viewer && <span className="seat-label">你</span>}</div>
             <span className="seat-status">
-              {member.seat === view.host ? '房主' : member.controller === 'ai' ? '模拟 AI' : '玩家'}
+              {member.seat === view.host ? '房主' : member.controller === 'ai' ? 'AI 玩家' : '玩家'}
               {view.phase === 'lobby' && (member.ready ? ' · 已准备' : ' · 待准备')}
               {invited && ' · 私聊待确认'}{connected && ' · 私聊已开启'}
             </span>
@@ -136,6 +136,12 @@ function fields(data: RuleData): Record<string, RuleData> {
   return typeof data === 'object' && data !== null && !Array.isArray(data) ? data as Record<string, RuleData> : {}
 }
 
+function factionName(value: RuleData | undefined) {
+  if (value === 'good') return '善良阵营'
+  if (value === 'evil') return '邪恶阵营'
+  return null
+}
+
 function phaseName(data: RuleData) {
   const { phase, day } = fields(data)
   const name = phase === 'day' ? '白天' : phase === 'night' ? '夜晚' : null
@@ -177,6 +183,10 @@ function ruleLine(event: RuleEvent) {
   }
   if (event.kind === 'phase') return phaseName(event.data) ?? '阶段推进'
   if (event.kind === 'identity') return `身份更新：${fields(event.data).name ?? fields(event.data).roleId ?? '已确认'}`
+  if (event.kind === 'game-over') {
+    const winner = factionName(fields(event.data).winner)
+    return winner ? `对局结束：${winner}获胜` : '对局结束'
+  }
   const detail = displayValue(event.data)
   return detail ? `${effectTitles[event.kind] ?? event.kind}：${detail}` : effectTitles[event.kind] ?? event.kind
 }
@@ -187,11 +197,17 @@ export function RulePanel({ view, disabled, submit }: PanelProps) {
     fields(data.data).player === view.viewer)?.data
   const own = identity?.type === 'rule.effect' ? fields(identity.data) : {}
   const identityName = typeof own.name === 'string' ? own.name : typeof own.roleId === 'string' ? own.roleId : null
-  const alignment = own.alignment === 'good' ? '善良阵营' : own.alignment === 'evil' ? '邪恶阵营' : null
+  const alignment = factionName(own.alignment)
+  const outcome = log.findLast(({ data }) => data.type === 'rule.effect' && data.kind === 'game-over')?.data
+  const winner = outcome?.type === 'rule.effect' ? factionName(fields(outcome.data).winner) : null
   const windows = view.rule?.windows ?? []
   const messages = view.events.filter(isMessage)
 
   return <aside className="rule-panel">
+    {winner && <section className="panel inset" aria-labelledby="outcome-title">
+      <h2 id="outcome-title">结算结果</h2>
+      <strong>{winner}获胜</strong>
+    </section>}
     <section className="panel inset identity" aria-labelledby="identity-title">
       <h2 id="identity-title">我的身份</h2>
       {identityName ? <strong className="identity-name">{identityName}</strong> : <p>等待身份公布。</p>}

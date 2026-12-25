@@ -167,7 +167,7 @@ function Table({ view, link, leave }: {
         ? <section className="panel lobby">
             <h2>等候开局</h2>
             <p>你在 {view.viewer} 号位{isHost ? '，是本桌房主' : ''}。</p>
-            {isHost && <p>玩家都准备后即可开局，空位由模拟 AI 补齐。</p>}
+            {isHost && <p>玩家都准备后即可开局，空位由 AI 补齐。</p>}
             <div className="button-row">
               <button disabled={busy} onClick={() => void submit({ type: 'room.ready', ready: !ready })}
                 >{ready ? '取消准备' : '准备'}</button>
