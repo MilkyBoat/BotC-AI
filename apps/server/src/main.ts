@@ -1,5 +1,6 @@
 import { parseArgs } from 'node:util'
 import { createSimulatedPlayer } from '../../agent-worker/src/simulated-player.ts'
+import { createLocalTrial } from './local-trial.ts'
 import { readLocalTableProfile } from './profile-local.ts'
 import { createTableApi } from './table-api.ts'
 
@@ -9,22 +10,32 @@ try {
     options: {
       rules: { type: 'string' }, deal: { type: 'string' }, players: { type: 'string' }, seed: { type: 'string' },
       host: { type: 'string', default: '127.0.0.1' },
-      port: { type: 'string', default: '3000' }, help: { type: 'boolean' },
+      port: { type: 'string', default: '3000' }, dsh: { type: 'boolean' }, help: { type: 'boolean' },
     },
   })
   const [script] = positionals
   if (values.help || !script || positionals.length !== 1 || !values.rules) {
-    console.log('用法：node apps/server/src/main.ts <剧本.json> --rules <规则或角色库.json> [--deal 角色ID,角色ID,... | --players 10 --seed 1] [--host 127.0.0.1] [--port 3000]')
+    console.log('用法：node apps/server/src/main.ts <剧本.json> --rules <规则或角色库.json> [--deal 角色ID,角色ID,... | --players 10 --seed 1] [--host 127.0.0.1] [--port 3000] [--dsh]')
     if (!values.help) process.exitCode = 2
   } else {
     const port = Number(values.port)
     if (!Number.isInteger(port) || port < 1 || port > 65_535) throw new Error('端口需要是 1 到 65535 的整数')
+    const trial = values.dsh ? createLocalTrial({ host: values.host, port }) : undefined
     const profile = await readLocalTableProfile(script, values.rules, values)
-    const { server, close } = createTableApi({
-      profile, attachAi: createSimulatedPlayer, adjudicatorToken: process.env.BOTC_ADJUDICATOR_TOKEN,
+    const roomOptions = trial ? {
+      adjudicatorToken: trial.adjudicatorToken, playerAgentToken: trial.playerAgentToken,
+      onRoomStarted: trial.onRoomStarted,
+    } : {
+      attachAi: createSimulatedPlayer, adjudicatorToken: process.env.BOTC_ADJUDICATOR_TOKEN,
       playerAgentToken: process.env.BOTC_PLAYER_AGENT_TOKEN,
-      publicHostToken: process.env.BOTC_PUBLIC_HOST_TOKEN,
+    }
+    const { server, close: closeApi } = createTableApi({
+      profile, ...roomOptions, publicHostToken: process.env.BOTC_PUBLIC_HOST_TOKEN,
     })
+    const close = () => {
+      trial?.close()
+      closeApi()
+    }
     process.once('SIGINT', close)
     process.once('SIGTERM', close)
     server.once('error', (error: Error) => {
