@@ -3,30 +3,45 @@ import { test } from 'node:test'
 import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
 import type { RoomAgentPort } from '../../../packages/agent-runtime/src/room-agent-port.ts'
 import type { RuleCommand, RuleViewer, RuleWindow } from '../../../packages/contracts/src/rules.ts'
+import type { AgentConversationCommand, AgentConversationOpportunity, TableEvent } from '../../../packages/contracts/src/table.ts'
 import { createDshRoomRuntime } from '../src/dsh-runtime.ts'
 import { DshSyntheticAdapter } from '../src/dsh-stub.ts'
 
-function fakeRoom(viewer: RuleViewer, window: RuleWindow, secret?: string) {
-  let open = true
+function fakeRoom(viewer: RuleViewer, initialWindow?: RuleWindow, secret?: string) {
+  let window = initialWindow
+  let conversation: AgentConversationOpportunity | undefined
   let epoch = 1
+  let messages: TableEvent[] = viewer === 'moderator' ? [] : [{ kind: 'chat.public', at: 1, from: 1, text: '本席文本' }]
   const commands: RuleCommand[] = []
+  const social: AgentConversationCommand[] = []
   const port: RoomAgentPort = {
     viewer,
     async read() {
       return {
         rule: {
-          viewer, epoch, cursor: 0, events: [], windows: open ? [window] : [],
+          viewer, epoch, cursor: 0, events: [], windows: window ? [window] : [],
           ...(secret ? { grimoire: { secret } } : {}),
         },
-        messages: viewer === 'moderator' ? [] : [{ kind: 'chat.public', at: 1, from: 1, text: '本席文本' }],
+        messages,
+        ...(conversation ? { conversation } : {}),
       }
     },
     async submit(command) {
       commands.push(command)
       return { ok: true, requestId: command.requestId, replayed: false }
     },
+    async submitConversation(command) {
+      social.push(command)
+      return { ok: true, requestId: command.requestId, replayed: false }
+    },
   }
-  return { port, commands, closeWindow: () => { open = false }, replaceController: () => { epoch += 1 } }
+  return {
+    port, commands, social,
+    setWindow: (next: RuleWindow) => { window = next },
+    setConversation: (next: AgentConversationOpportunity) => { conversation = next },
+    setMessages: (next: TableEvent[]) => { messages = next },
+    replaceController: () => { epoch += 1 },
+  }
 }
 
 function playerWindow(): RuleWindow {
@@ -117,6 +132,86 @@ test('控权切换只取消失效席位，不提交迟到动作', { timeout: 500
     assert.equal(cancelled, true)
     assert.deepEqual(player.commands, [])
     assert.equal(referee.commands.length, 1)
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('对话只提供当前席位可见资料，授权收件人只提交一次', { timeout: 5000 }, async () => {
+  const player = fakeRoom(2)
+  player.setConversation({
+    id: 'incoming-1', expiresAt: Date.now() + 30000, actions: [{ type: 'chat.private', seat: 1 }],
+  })
+  player.setMessages([
+    { kind: 'chat.public', from: 3, at: 1, text: '公开资料' },
+    { kind: 'chat.private', from: 1, to: 2, at: 2, text: '授权私聊' },
+    { kind: 'chat.private', from: 1, to: 3, at: 3, text: '他席私聊' },
+  ])
+  const requests: GenerateOptions[] = []
+  const runtime = await createDshRoomRuntime({
+    model: 'fixture',
+    adapter: new DshSyntheticAdapter(options => {
+      requests.push(options)
+      return [
+        { name: 'botc_choose', args: { candidateId: 'invalid' } },
+        { name: 'botc_chat', args: { choice: 'chat.private:3', text: '非法收件人' } },
+        { name: 'botc_chat', args: { choice: 'chat.private:1', text: '请说一下你的依据。' } },
+        { name: 'botc_chat', args: { choice: 'chat.private:1', text: '重复动作' } },
+      ]
+    }),
+  })
+  try {
+    const actor = runtime.bind({ port: player.port })
+    await actor.poll()
+    await actor.whenIdle()
+    await actor.poll()
+    assert.equal(requests.length, 1)
+    assert.deepEqual(requests[0]?.tools?.map(tool => tool.name).sort(), ['botc_chat', 'botc_view'])
+    const input = JSON.stringify(requests[0]?.messages)
+    assert.match(input, /授权私聊/)
+    assert.doesNotMatch(input, /他席私聊/)
+    assert.deepEqual(player.commands, [])
+    assert.deepEqual(player.social.map(({ opportunityId, epoch, action }) => ({ opportunityId, epoch, action })), [{
+      opportunityId: 'incoming-1', epoch: 1, action: { type: 'chat.private', seat: 1, text: '请说一下你的依据。' },
+    }])
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('新的规则窗口取消同席在途发言，随后按规则候选提交', { timeout: 5000 }, async () => {
+  const player = fakeRoom(2)
+  player.setConversation({
+    id: 'public-trigger', expiresAt: Date.now() + 30000, actions: [{ type: 'chat.public' }],
+  })
+  let started = () => {}
+  const conversationStarted = new Promise<void>(resolve => { started = resolve })
+  let cancelled = false
+  const runtime = await createDshRoomRuntime({
+    model: 'fixture',
+    adapter: new DshSyntheticAdapter(options => {
+      if (options.tools?.some(tool => tool.name === 'botc_choose')) {
+        return { name: 'botc_choose', args: { candidateId: 'valid' } }
+      }
+      started()
+      return new Promise(resolve => options.signal!.addEventListener('abort', () => {
+        cancelled = true
+        resolve({ name: 'botc_chat', args: { choice: 'chat.public', text: '窗口已失效' } })
+      }, { once: true }))
+    }),
+  })
+  try {
+    const actor = runtime.bind({ port: player.port })
+    await actor.poll()
+    await conversationStarted
+    player.setWindow(playerWindow())
+    await actor.poll()
+    await actor.whenIdle()
+    assert.equal(cancelled, true)
+    assert.deepEqual(player.social, [])
+    await actor.poll()
+    await actor.whenIdle()
+    assert.equal(player.commands.length, 1)
   } finally {
     await runtime.close()
   }

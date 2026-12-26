@@ -1,16 +1,18 @@
 import type { Receipt } from '../../contracts/src/index.ts'
 import type { RuleCommand, RuleView, RuleViewer } from '../../contracts/src/rules.ts'
-import type { TableEvent, TableView } from '../../contracts/src/table.ts'
+import type { AgentConversationCommand, AgentConversationOpportunity, TableEvent, TableView } from '../../contracts/src/table.ts'
 
 export interface AgentRoomSnapshot {
   rule: RuleView
   messages: readonly TableEvent[]
+  conversation?: AgentConversationOpportunity
 }
 
 export interface RoomAgentPort {
   readonly viewer: RuleViewer
   read(signal?: AbortSignal): Promise<AgentRoomSnapshot | null>
   submit(command: RuleCommand, signal?: AbortSignal): Promise<Receipt>
+  submitConversation?(command: AgentConversationCommand, signal?: AbortSignal): Promise<Receipt>
 }
 
 interface RoomAgentPortOptions {
@@ -61,6 +63,34 @@ export function createRoomAgentPort({ baseUrl, roomId, viewer, token }: RoomAgen
   const path = new URL(`/internal/rooms/${roomId}/${role}/`, base)
   const authorization = `Bearer ${token}`
 
+  async function submit(endpoint: string, command: RuleCommand | AgentConversationCommand, signal?: AbortSignal) {
+    const headers = { Authorization: authorization, 'Content-Type': 'application/json' }
+    const body = JSON.stringify(command)
+    async function send(): Promise<Receipt> {
+      const response = await fetch(new URL(endpoint, path), {
+        method: 'POST', headers, body, redirect: 'error', signal: requestSignal(signal),
+      })
+      if (!response.ok) {
+        await response.body?.cancel()
+        throw new RoomRequestError(response.status)
+      }
+      const receipt = await readJson(response) as Receipt
+      if (!receipt || receipt.requestId !== command.requestId ||
+          (receipt.ok === true ? typeof receipt.replayed !== 'boolean'
+            : receipt.ok !== false || typeof receipt.code !== 'string')) {
+        throw new Error('房间没有返回有效回执')
+      }
+      return receipt
+    }
+    try {
+      return await send()
+    } catch (error) {
+      if (signal?.aborted || (error instanceof RoomRequestError && error.status < 500)) throw error
+      // 连接中断时，原命令可能已经生效。第二次发送保留原请求 ID 和请求体。
+      return send()
+    }
+  }
+
   return {
     viewer,
     async read(signal) {
@@ -88,35 +118,16 @@ export function createRoomAgentPort({ baseUrl, roomId, viewer, token }: RoomAgen
           (viewer !== 'moderator' && Object.hasOwn(rule, 'grimoire'))) {
         throw new Error('房间返回了未经绑定的视图')
       }
-      return { rule, messages: table?.events ?? [] }
-    },
-    async submit(command, signal) {
-      const headers = { Authorization: authorization, 'Content-Type': 'application/json' }
-      const body = JSON.stringify(command)
-      async function send(): Promise<Receipt> {
-        const response = await fetch(new URL('commands', path), {
-          method: 'POST', headers, body, redirect: 'error', signal: requestSignal(signal),
-        })
-        if (!response.ok) {
-          await response.body?.cancel()
-          throw new RoomRequestError(response.status)
-        }
-        const receipt = await readJson(response) as Receipt
-        if (!receipt || receipt.requestId !== command.requestId ||
-            (receipt.ok === true ? typeof receipt.replayed !== 'boolean'
-              : receipt.ok !== false || typeof receipt.code !== 'string')) {
-          throw new Error('房间没有返回有效回执')
-        }
-        return receipt
-      }
-      try {
-        return await send()
-      } catch (error) {
-        if (signal?.aborted || (error instanceof RoomRequestError && error.status < 500)) throw error
-        // 连接中断时，原命令可能已经生效。第二次发送保留原请求 ID 和请求体。
-        return send()
+      return {
+        rule, messages: table?.events ?? [],
+        ...(table?.agentConversation ? { conversation: table.agentConversation } : {}),
       }
     },
+    submit: (command, signal) => submit('commands', command, signal),
+    ...(viewer !== 'moderator' ? {
+      submitConversation: (command: AgentConversationCommand, signal?: AbortSignal) =>
+        submit('social-commands', command, signal),
+    } : {}),
   }
 }
 
