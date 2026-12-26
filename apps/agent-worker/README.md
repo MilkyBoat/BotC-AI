@@ -21,3 +21,11 @@ corepack pnpm --filter @evolving/agent-worker dsh --room ABCDEF --seat 2 --stub
 ```bash
 corepack pnpm --filter @evolving/agent-worker test
 ```
+
+## 单窗口诊断
+
+在直接运行 DSH Worker 时加上 `--trace`，标准输出按行写 JSON。用房号、席位、窗口号和决策号串起记录，模型轮次按模型请求号区分。日志记录请求起止、工具名、参数外形、本地校验、提交和引擎回执状态。含身份的提示、魔典、模型正文、工具参数值和凭据均不输出。
+
+```bash
+node --env-file=.env apps/agent-worker/src/dsh-main.ts --room ABCDEF --adjudicator --trace
+```

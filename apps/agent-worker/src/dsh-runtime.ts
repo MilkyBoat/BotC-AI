@@ -21,6 +21,8 @@ import type { RuleWindow } from '../../../packages/contracts/src/rules.ts'
 import { parseAgentConversationCommand } from '../../../packages/contracts/src/table.ts'
 import type { AgentConversationAction, AgentConversationOpportunity } from '../../../packages/contracts/src/table.ts'
 import { adjudicationToolParameters } from './dsh-rule-tool.ts'
+import { observeDshDecision } from './dsh-trace.ts'
+import type { DshTrace, TraceEmitter } from './dsh-trace.ts'
 
 const playerTool = 'botc_choose'
 const refereeTool = 'botc_rule'
@@ -121,6 +123,7 @@ interface ActorOptions {
   model: string
   now?: () => number
   onResult?: (event: DecisionEvent) => void
+  onTrace?: (event: DshTrace) => void
 }
 
 /** 每个角色独占当前窗口的会话。重取局面时只向该角色的端口请求。 */
@@ -137,6 +140,19 @@ export class DshRoomActor {
     this.#ctx = ctx
     this.#options = options
     this.#now = options.now ?? Date.now
+  }
+
+  #trace(decision: Decision, event: string, details: Record<string, unknown> = {}): void {
+    const { port, onTrace } = this.#options
+    if (!onTrace) return
+    try {
+      onTrace({
+        ...details, event, at: new Date().toISOString(), actor: port.viewer, windowId: decision.opportunity.window.id,
+        decisionId: decision.requestId, ...(port.roomId ? { roomId: port.roomId } : {}),
+      })
+    } catch {
+      // 诊断输出失败时，继续走同一决定和提交路径。
+    }
   }
 
   #ruleWindows(snapshot: AgentRoomSnapshot): RuleWindow[] {
@@ -190,9 +206,17 @@ export class DshRoomActor {
       epoch: snapshot.rule.epoch, opportunity, requestId: randomUUID(), controller: new AbortController(), submitted: false,
     }
     this.#active = decision
+    this.#trace(decision, 'decision_started', {
+      kind: opportunity.kind === 'conversation' ? 'conversation' : opportunity.window.adjudication ? 'adjudication' : 'choice',
+      ...(opportunity.kind === 'rule' && opportunity.window.adjudication
+        ? { hook: opportunity.window.adjudication.hook } : {}),
+      epoch: decision.epoch,
+    })
     decision.done = this.#run(decision, snapshot).catch(() => {
+      this.#trace(decision, 'decision_error', { aborted: decision.controller.signal.aborted })
       if (!decision.controller.signal.aborted) this.#options.onResult?.('failed')
     }).finally(() => {
+      this.#trace(decision, 'decision_ended', { aborted: decision.controller.signal.aborted, attemptedSubmission: decision.submitted })
       if (this.#active === decision) this.#active = undefined
     })
   }
@@ -200,17 +224,25 @@ export class DshRoomActor {
   async #submit(
     decision: Decision, send: (current: Opportunity, signal: AbortSignal) => Promise<Receipt>,
   ): Promise<string> {
-    if (decision.submitted || this.#active !== decision) return '此决策已尝试提交。'
+    if (decision.submitted || this.#active !== decision) {
+      this.#trace(decision, 'submission_skipped', { reason: 'duplicate_or_inactive' })
+      return '此决策已尝试提交。'
+    }
     // 先占用本地提交机会，并发重复工具调用不会发出第二份请求。
     decision.submitted = true
     const signal = decision.controller.signal
     try {
       const current = this.#current(await this.#options.port.read(signal), decision)
-      if (!current) throw new Error('当前窗口已失效')
+      if (!current) {
+        this.#trace(decision, 'command_validation', { ok: false, reason: 'window_inactive' })
+        throw new Error('当前窗口已失效')
+      }
       const receipt = await send(current, signal)
+      this.#trace(decision, 'engine_receipt', receipt.ok ? { ok: true, replayed: receipt.replayed } : { ok: false, code: receipt.code })
       this.#options.onResult?.(receipt.ok ? receipt.replayed ? 'replayed' : 'settled' : 'rejected')
       return receipt.ok ? '操作已由规则引擎接受。' : '规则引擎未接受此操作。'
     } catch {
+      this.#trace(decision, 'submission_error', { aborted: signal.aborted })
       this.#options.onResult?.('failed')
       throw new Error('操作未完成，请等待服务端的下一次机会')
     }
@@ -219,6 +251,7 @@ export class DshRoomActor {
   #submitRule(decision: Decision, action: unknown): Promise<string> {
     const command = parseRuleCommand({ requestId: decision.requestId, epoch: decision.epoch, action })
     if (!command || (command.action.type !== 'rule.choose' && command.action.type !== 'rule.adjudicate')) {
+      this.#trace(decision, 'command_validation', { ok: false, reason: 'invalid_rule_command' })
       throw new Error('无效的规则操作')
     }
     return this.#submit(decision, (current, signal) => {
@@ -227,8 +260,10 @@ export class DshRoomActor {
           !current.window.candidates.some(candidate => candidate.id === action.candidateId)) ||
           (action.type === 'rule.adjudicate' &&
           !action.ruling.sources.every(source => sourcesFor(current.window).includes(source)))) {
+        this.#trace(decision, 'command_validation', { ok: false, reason: 'candidate_or_source_inactive' })
         throw new Error('窗口或候选已失效')
       }
+      this.#trace(decision, 'engine_submit', { action: command.action.type })
       return this.#options.port.submit(command, signal)
     })
   }
@@ -240,13 +275,18 @@ export class DshRoomActor {
       requestId: decision.requestId, epoch: decision.epoch, opportunityId: decision.opportunity.window.id,
       action: message ? { ...action, text } : action,
     })
-    if (!command) throw new Error('发言需要 1 至 300 字，其他操作只提供选项')
+    if (!command) {
+      this.#trace(decision, 'command_validation', { ok: false, reason: 'invalid_conversation_command' })
+      throw new Error('发言需要 1 至 300 字，其他操作只提供选项')
+    }
     return this.#submit(decision, (current, signal) => {
       const port = this.#options.port
       if (current.kind !== 'conversation' || !port.submitConversation ||
           !chatChoices(current.window).some(item => item.id === choice.id)) {
+        this.#trace(decision, 'command_validation', { ok: false, reason: 'conversation_choice_inactive' })
         throw new Error('对话选项已失效')
       }
+      this.#trace(decision, 'engine_submit', { action: command.action.type })
       return port.submitConversation(command, signal)
     })
   }
@@ -255,10 +295,12 @@ export class DshRoomActor {
     const { opportunity, controller } = decision
     const { window } = opportunity
     const { roomId, viewer } = this.#options.port
+    const emit: TraceEmitter = (event, details) => this.#trace(decision, event, details)
     const handle = await this.#ctx.agents.create({
       sessionId: randomUUID() as CreateAgentOptions['sessionId'],
       agentOptions: { provider, model: this.#options.model },
-      setup: (scope) => {
+      setup: (scope, agent) => {
+        if (this.#options.onTrace) observeDshDecision(scope, agent, emit)
         scope.tools.register(defineTool({
           name: viewTool,
           description: '刷新当前会话有权查看的本窗口资料',

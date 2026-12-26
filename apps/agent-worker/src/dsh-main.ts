@@ -8,13 +8,13 @@ import { DshSyntheticAdapter, selectFirstCandidate } from './dsh-stub.ts'
 async function main(): Promise<void> {
   const { values } = parseArgs({ options: {
     room: { type: 'string' }, seat: { type: 'string', multiple: true }, adjudicator: { type: 'boolean' },
-    stub: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
+    stub: { type: 'boolean' }, trace: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
   } })
   if (values.help) {
-    console.log('用法：pnpm --filter @evolving/agent-worker dsh --room 房间号 [--seat 席位号 ...] [--adjudicator] [--stub]')
+    console.log('用法：pnpm --filter @evolving/agent-worker dsh --room 房间号 [--seat 席位号 ...] [--adjudicator] [--stub] [--trace]')
     return
   }
-  const { room, seat = [], adjudicator, stub } = values
+  const { room, seat = [], adjudicator, stub, trace } = values
   if (!room || !/^[0-9A-F]{6}$/.test(room) || (!seat.length && !adjudicator)) {
     throw new Error('请指定六位大写房间号和至少一个席位或裁定身份')
   }
@@ -47,9 +47,11 @@ async function main(): Promise<void> {
     runtime = await createDshRoomRuntime(stub
       ? { model: 'botc-stub', adapter: new DshSyntheticAdapter(selectFirstCandidate) }
       : { model: model!, baseUrl: baseUrl! })
-    const actors = ports.map(port => runtime!.bind({ port, onResult: result => {
-      console.log('BotC 窗口结果', port.viewer, result)
-    } }))
+    const actors = ports.map(port => runtime!.bind({
+      port,
+      ...(trace ? { onTrace: event => console.log(JSON.stringify(event)) }
+        : { onResult: result => console.log('BotC 窗口结果', port.viewer, result) }),
+    }))
     while (!controller.signal.aborted) {
       await Promise.all(actors.map(actor => actor.poll(controller.signal)))
       await sleep(250, undefined, { signal: controller.signal })
