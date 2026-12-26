@@ -29,6 +29,7 @@ interface ApiOptions {
   now?(): number
   schedule?(run: () => void, delay: number): () => void
   attachAi?(seat: AiSeatInput): AiSeat
+  onRoomStarted?(roomId: string, aiSeats: readonly number[]): void
 }
 
 interface RoomEntry {
@@ -116,7 +117,7 @@ function invalidate(requestId: string): Receipt {
 }
 
 export function createTableApi({
-  profile, adjudicatorToken, playerAgentToken, now = Date.now, schedule = defaultSchedule, attachAi,
+  profile, adjudicatorToken, playerAgentToken, now = Date.now, schedule = defaultSchedule, attachAi, onRoomStarted,
 }: ApiOptions) {
   if (playerAgentToken && playerAgentToken === adjudicatorToken) throw new Error('玩家和裁定凭据必须不同')
   const rooms = new Map<string, RoomEntry>()
@@ -301,7 +302,10 @@ export function createTableApi({
       advance(entry, at)
       const playing = entry.room.playing
       const receipt = entry.room.command(seat, input, at)
-      if (!playing && entry.room.playing) attachPlayers(entry)
+      if (!playing && entry.room.playing) {
+        attachPlayers(entry)
+        onRoomStarted?.(entry.room.id, entry.room.aiSeats)
+      }
       if (receipt.ok && !receipt.replayed) publish(entry)
       arm(entry)
       send(response, 200, receipt)
