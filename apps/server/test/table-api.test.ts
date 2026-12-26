@@ -339,3 +339,132 @@ test('外部玩家只接管 AI 席位，以房间时钟校验本席行动和重�
   assert.equal((await overdue.json() as Receipt).ok, false)
   assert.equal(hasPhase(await api.view(later.roomId, later.cookie), 'discussion'), true)
 })
+
+test('外部 AI 对话机会只消费一次，公私聊继续遵守房间的受众与双向确认', async t => {
+  const playerAgentToken = 'test-conversation-player'
+  const adjudicatorToken = 'test-conversation-adjudicator'
+  let time = 10_000
+  const api = await startApi({ playerAgentToken, adjudicatorToken, now: () => time })
+  t.after(api.close)
+  const { roomId, cookie: host } = await api.member('/api/rooms', '甲')
+  const { cookie: guest } = await api.member(`/api/rooms/${roomId}/join`, '乙')
+  const ready = { type: 'room.ready', ready: true } as const
+  for (const cookie of [host, guest]) assert((await api.command(roomId, cookie, 'ready', ready)).ok)
+  assert((await api.command(roomId, host, 'start', { type: 'room.start' })).ok)
+  const endpoint = `${api.base}/internal/rooms/${roomId}/player-agents/3`
+  const headers = { Authorization: `Bearer ${playerAgentToken}` }
+  async function aiView() {
+    const res = await fetch(`${endpoint}/view`, { headers })
+    assert.equal(res.status, 200)
+    return await res.json() as TableView
+  }
+  async function submit(requestId: string, opportunityId: string, action: TableAction, epoch = 0): Promise<Receipt> {
+    const res = await fetch(`${endpoint}/social-commands`, {
+      method: 'POST', headers: { ...json, ...headers }, body: JSON.stringify({ requestId, epoch, opportunityId, action }),
+    })
+    assert.equal(res.status, 200)
+    return await res.json() as Receipt
+  }
+  assert.equal((await aiView()).agentConversation, undefined)
+  const unauthorised = await fetch(`${endpoint}/social-commands`, {
+    method: 'POST', headers: { Cookie: host, Authorization: `Bearer ${adjudicatorToken}` },
+  })
+  assert.equal(unauthorised.status, 401)
+
+  assert((await api.command(roomId, host, 'pub-first', { type: 'chat.public', text: '第一条讨论' })).ok)
+  const first = (await aiView()).agentConversation
+  assert(first)
+  assert.deepEqual(first.actions, [{ type: 'chat.public' }, { type: 'chat.invite', seat: 1 }])
+  const hostView = await api.view(roomId, host)
+  assert.equal(hostView.agentConversation, undefined)
+  assert.equal(hostView.members[2]?.privateChatAvailable, true)
+
+  assert((await api.command(roomId, host, 'pub-next', { type: 'chat.public', text: '新的讨论' })).ok)
+  const next = (await aiView()).agentConversation
+  assert(next)
+  assert.notEqual(first.id, next.id)
+  const answer = { type: 'chat.public', text: '公开回应' } as const
+  assert.deepEqual(await submit('superseded', first.id, answer),
+    { ok: false, requestId: 'superseded', code: 'NOT_ALLOWED' })
+  assert.deepEqual(await submit('stale', next.id, answer, 1),
+    { ok: false, requestId: 'stale', code: 'STALE_CONTROL' })
+  assert.deepEqual(await submit('premature-ai', next.id, { type: 'chat.private', seat: 1, text: '不能提前发送' }),
+    { ok: false, requestId: 'premature-ai', code: 'NOT_ALLOWED' })
+  assert.deepEqual(await submit('foreign-invite', next.id, { type: 'chat.invite', seat: 2 }),
+    { ok: false, requestId: 'foreign-invite', code: 'NOT_ALLOWED' })
+
+  const replies = await Promise.all([submit('answer', next.id, answer), submit('answer', next.id, answer)])
+  assert.deepEqual(replies.map(receipt => receipt.ok && receipt.replayed).sort(), [false, true])
+  assert.deepEqual(await submit('answer', next.id, { ...answer, text: '改写原包' }),
+    { ok: false, requestId: 'answer', code: 'REQUEST_CONFLICT' })
+  assert.equal((await aiView()).agentConversation, undefined)
+  assert.equal((await api.view(roomId, guest)).events.filter(event => event.kind === 'chat.public' && event.from === 3).length, 1)
+
+  assert((await api.command(roomId, host, 'invite-ai', { type: 'chat.invite', seat: 3 })).ok)
+  const invitation = (await aiView()).agentConversation
+  assert(invitation)
+  assert.deepEqual(invitation.actions, [{ type: 'chat.reply', seat: 1 }])
+  assert((await submit('accept', invitation.id, { type: 'chat.reply', accept: true, seat: 1 })).ok)
+  assert.equal((await aiView()).agentConversation, undefined)
+  assert((await api.command(roomId, host, 'private-ai', { type: 'chat.private', seat: 3, text: '私聊给 AI' })).ok)
+  const privateResponse = (await aiView()).agentConversation
+  assert(privateResponse)
+  assert.deepEqual(privateResponse.actions, [{ type: 'chat.private', seat: 1 }])
+  assert((await submit('private-answer', privateResponse.id, { type: 'chat.private', seat: 1, text: 'AI 私聊回复' })).ok)
+  assert.equal((await api.view(roomId, host)).events.filter(event => event.kind === 'chat.private').length, 2)
+  const outsider = await api.view(roomId, guest)
+  assert(outsider.events.every(event => event.kind === 'chat.public'))
+  assert.deepEqual(outsider.privateChat, { incomingInvites: [], outgoingInvites: [], connectedPeers: [] })
+  const hostRoute = await fetch(`${api.base}/internal/rooms/${roomId}/adjudicator/view`, {
+    headers: { Authorization: `Bearer ${adjudicatorToken}` },
+  })
+  assert.doesNotMatch(JSON.stringify(await hostRoute.json()), /私聊给 AI|AI 私聊回复/)
+
+  assert((await api.command(roomId, host, 'expire-trigger', { type: 'chat.public', text: '等待过期' })).ok)
+  const expired = (await aiView()).agentConversation
+  assert(expired)
+  time = expired.expiresAt
+  assert.deepEqual(await submit('expired', expired.id, answer), { ok: false, requestId: 'expired', code: 'EXPIRED' })
+  assert.equal((await aiView()).agentConversation, undefined)
+
+  assert((await api.command(roomId, host, 'phase-trigger', { type: 'chat.public', text: '讨论即将结束' })).ok)
+  const duringDay = (await aiView()).agentConversation
+  assert(duringDay)
+  assert((await api.command(roomId, guest, 'finish', {
+    type: 'rule.choose', windowId: 'discussion-2', candidateId: 'confirm',
+  })).ok)
+  assert.deepEqual(await submit('after-end', duringDay.id, answer),
+    { ok: false, requestId: 'after-end', code: 'NOT_ALLOWED' })
+  assert.equal((await aiView()).agentConversation, undefined)
+  assert.equal((await api.view(roomId, host)).members[2]?.privateChatAvailable, undefined)
+})
+
+test('多人桌每条真人公聊只轮到一名 AI，AI 自己的消息不再触发模型机会', async t => {
+  const playerAgentToken = 'test-rotating-player'
+  const api = await startApi({ playerAgentToken })
+  t.after(api.close)
+  const { roomId, cookie: host } = await api.member('/api/rooms', '独立玩家')
+  assert((await api.command(roomId, host, 'ready', { type: 'room.ready', ready: true })).ok)
+  assert((await api.command(roomId, host, 'start', { type: 'room.start' })).ok)
+  const path = (seat: number) => `${api.base}/internal/rooms/${roomId}/player-agents/${seat}`
+  const headers = { Authorization: `Bearer ${playerAgentToken}` }
+  async function opportunity(seat: number) {
+    const view = await fetch(path(seat) + '/view', { headers })
+    return ((await view.json()) as TableView).agentConversation
+  }
+  assert((await api.command(roomId, host, 'first', { type: 'chat.public', text: '第一次交流' })).ok)
+  const first = await opportunity(2)
+  assert(first)
+  assert.equal(await opportunity(3), undefined)
+  const submit = await fetch(path(2) + '/social-commands', {
+    method: 'POST', headers: { ...json, ...headers },
+    body: JSON.stringify({ requestId: 'second-seat', epoch: 0, opportunityId: first.id, action: { type: 'chat.public', text: '二号回应' } }),
+  })
+  assert.equal((await submit.json() as Receipt).ok, true)
+  assert.equal(await opportunity(2), undefined)
+  assert.equal(await opportunity(3), undefined)
+
+  assert((await api.command(roomId, host, 'second', { type: 'chat.public', text: '第二次交流' })).ok)
+  assert.equal(await opportunity(2), undefined)
+  assert(await opportunity(3))
+})

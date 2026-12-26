@@ -199,6 +199,13 @@ export class RuleMatch<State> {
     return { ok: true, requestId, replayed: false }
   }
 
+  /** 只从规则日志中读取向全桌公开的事件。 */
+  publicView(now: number): Pick<RuleView, 'cursor' | 'events'> {
+    if (!Number.isSafeInteger(now) || now < this.#lastTime) throw new Error('规则视图的查询时间无效')
+    this.#advanceExpired(now)
+    return projectEvents<RuleViewer | null, RuleEvent>(this.#events, null)
+  }
+
   view(viewer: RuleViewer, now: number, after = 0): RuleView {
     if (!this.#isViewer(viewer)) throw new Error('规则视角无效')
     if (!Number.isSafeInteger(now) || now < this.#lastTime) throw new Error('规则视图的查询时间无效')

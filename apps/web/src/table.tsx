@@ -23,11 +23,11 @@ export function Participants({ view, submit, disabled }: PanelProps) {
     </header>
     <ul className="seats">
       {view.members.map(member => {
-        const otherHuman = member.seat !== view.viewer && member.controller === 'human'
+        const inviteable = member.seat !== view.viewer && (member.controller === 'human' || member.privateChatAvailable)
         const accepting = incomingInvites.includes(member.seat)
         const invited = outgoingInvites.includes(member.seat)
         const connected = connectedPeers.includes(member.seat)
-        const canInvite = view.phase === 'playing' && otherHuman && !accepting && !invited && !connected
+        const canInvite = view.phase === 'playing' && inviteable && !accepting && !invited && !connected
         return <li className="seat" key={member.seat}>
           <span className="seat-number">{member.seat}</span>
           <div className="seat-content">

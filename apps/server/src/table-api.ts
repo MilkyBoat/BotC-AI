@@ -207,7 +207,7 @@ export function createTableApi({
     do id = randomBytes(3).toString('hex').toUpperCase()
     while (rooms.has(id))
     const entry: RoomEntry = {
-      room: new TableRoom(id, name, profile), sessions: new Map(), sockets: new Map(),
+      room: new TableRoom(id, name, profile, Boolean(playerAgentAuthorization)), sessions: new Map(), sockets: new Map(),
       ai: [], cancelTick: null, alarmAt: null, changed: false,
     }
     rooms.set(id, entry)
@@ -231,16 +231,17 @@ export function createTableApi({
     if (action === 'view' && request.method === 'GET') {
       const at = now()
       advance(entry, at)
-      const view = seat === null ? entry.room.adjudicatorView(at) : entry.room.view(seat, at)
+      const view = seat === null ? entry.room.adjudicatorView(at) : entry.room.aiView(seat, at)
       if (!view) throw new RequestFailure(409, 'ROOM_NOT_STARTED', '对局尚未开始')
       send(response, 200, view)
       return
     }
-    if (action === 'commands' && request.method === 'POST') {
+    if ((action === 'commands' || (action === 'social-commands' && seat !== null)) && request.method === 'POST') {
       const input = await readJson(request)
       const at = now()
       advance(entry, at)
-      const receipt = seat === null ? entry.room.adjudicatorCommand(input, at) : entry.room.aiCommand(seat, input, at)
+      const receipt = seat === null ? entry.room.adjudicatorCommand(input, at) :
+        action === 'social-commands' ? entry.room.aiConversationCommand(seat, input, at) : entry.room.aiCommand(seat, input, at)
       if (receipt.ok && !receipt.replayed) publish(entry)
       arm(entry)
       send(response, 200, receipt)
@@ -257,7 +258,7 @@ export function createTableApi({
       await handleLocalAgent(request, response, adjudicatorRoute[1]!, adjudicatorRoute[2]!, null)
       return
     }
-    const playerAgentRoute = /^\/internal\/rooms\/([0-9A-F]{6})\/player-agents\/([1-9][0-9]*)\/(view|commands)$/.exec(path)
+    const playerAgentRoute = /^\/internal\/rooms\/([0-9A-F]{6})\/player-agents\/([1-9][0-9]*)\/(view|commands|social-commands)$/.exec(path)
     if (playerAgentRoute) {
       await handleLocalAgent(request, response, playerAgentRoute[1]!, playerAgentRoute[3]!, Number(playerAgentRoute[2]))
       return

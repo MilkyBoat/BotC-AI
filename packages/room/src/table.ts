@@ -1,19 +1,25 @@
+import { randomUUID } from 'node:crypto'
 import type { Receipt, Rejection } from '../../contracts/src/index.ts'
 import { parseRuleCommand } from '../../contracts/src/rules.ts'
-import { parseTableCommand } from '../../contracts/src/table.ts'
-import type { TableAction, TableEvent, TableMember, TableView } from '../../contracts/src/table.ts'
+import { parseAgentConversationCommand, parseTableCommand } from '../../contracts/src/table.ts'
+import type {
+  AgentConversationAction, AgentConversationOpportunity, TableAction, TableEvent, TableMember, TableView,
+} from '../../contracts/src/table.ts'
 import type { RuleMatch } from '../../engine/src/rule-match.ts'
 import { projectEvents } from '../../visibility/src/events.ts'
 
 export interface TableProfile {
   title: string
   seats: readonly number[]
-  start(now: number): Pick<RuleMatch<never>, 'dispatch' | 'view' | 'nextDeadline'> | null
+  start(now: number): Pick<RuleMatch<never>, 'dispatch' | 'view' | 'publicView' | 'nextDeadline'> | null
 }
 
 type ChatState = { invitedBy: number } | { active: true }
 type ChatAction = Extract<TableAction, { seat: number }>
 type StoredEvent = { audience: 'public' | readonly number[]; data: TableEvent }
+type PendingConversation = { phase: number; opportunity: AgentConversationOpportunity }
+
+const conversationDuration = 45_000
 
 function peerKey(seat: number, peer: number): string {
   return seat < peer ? `${seat}:${peer}` : `${peer}:${seat}`
@@ -30,8 +36,11 @@ export class TableRoom {
   #events: StoredEvent[] = []
   #accepted = new Map<string, string>()
   #tickId = 0
+  #externalAi: boolean
+  #conversations = new Map<number, PendingConversation>()
+  #publicSpeakerIndex = 0
 
-  constructor(id: string, name: string, profile: TableProfile) {
+  constructor(id: string, name: string, profile: TableProfile, externalAi = false) {
     if (profile.seats.length === 0 || new Set(profile.seats).size !== profile.seats.length ||
         !profile.seats.every(seat => Number.isSafeInteger(seat) && seat > 0)) {
       throw new Error('房间配置必须提供互不重复的正整数席位')
@@ -39,6 +48,7 @@ export class TableRoom {
     this.id = id
     this.host = profile.seats[0]!
     this.#profile = profile
+    this.#externalAi = externalAi
     this.join(name)
   }
 
@@ -103,6 +113,42 @@ export class TableRoom {
     return this.command(seat, command, now)
   }
 
+  aiView(seat: number, now: number): TableView {
+    const view = this.view(seat, now)
+    const opportunity = this.#conversation(seat, now)
+    return opportunity ? { ...view, agentConversation: opportunity } : view
+  }
+
+  aiConversationCommand(seat: number, input: unknown, now: number): Receipt {
+    const command = parseAgentConversationCommand(input)
+    if (!command) return { ok: false, code: 'INVALID_COMMAND', requestId: '' }
+    const { requestId, epoch, opportunityId, action } = command
+    const reject = (code: Rejection): Receipt => ({ ok: false, requestId, code })
+    const member = this.#members.get(seat)
+    if (!this.#externalAi || member?.controller !== 'ai') return reject('INVALID_ACTOR')
+    if (!this.#match) return reject('WRONG_PHASE')
+    if (epoch !== this.#match.view(seat, now).epoch) return reject('STALE_CONTROL')
+    const key = `${seat}:${epoch}:${requestId}`
+    const payload = JSON.stringify({ opportunityId, action })
+    const previous = this.#accepted.get(key)
+    if (previous !== undefined) {
+      return previous === payload ? { ok: true, requestId, replayed: true } : reject('REQUEST_CONFLICT')
+    }
+
+    const pending = this.#conversations.get(seat)?.opportunity
+    if (pending?.id === opportunityId && now >= pending.expiresAt) return reject('EXPIRED')
+    const current = this.#conversation(seat, now)
+    if (current?.id !== opportunityId || !current.actions.some(candidate => candidate.type === action.type &&
+        (!('seat' in candidate) || ('seat' in action && action.seat === candidate.seat)))) {
+      return reject('NOT_ALLOWED')
+    }
+    const rejection = this.#apply(member, action, now)
+    if (rejection) return reject(rejection)
+    this.#conversations.delete(seat)
+    this.#accepted.set(key, payload)
+    return { ok: true, requestId, replayed: false }
+  }
+
   adjudicatorView(now: number) {
     const view = this.#match?.view('moderator', now) ?? null
     if (view && !view.windows.some(window => window.adjudication)) delete view.grimoire
@@ -142,9 +188,70 @@ export class TableRoom {
     if (!this.playing) return 'WRONG_PHASE'
     if (action.type === 'chat.public') {
       this.#events.push({ audience: 'public', data: { kind: action.type, from: seat, at: now, text: action.text } })
+      if (member.controller === 'human') this.#offerPublicConversation(seat, now)
       return null
     }
-    return this.#privateCommand(seat, action, now)
+    const withAi = this.#externalAi && member.controller === 'human' && this.isAiSeat(action.seat)
+    const phase = withAi ? this.#conversationPhase(now) : null
+    if (withAi && phase === null && action.type !== 'chat.leave') return 'WRONG_PHASE'
+    const rejection = this.#privateCommand(seat, action, now)
+    if (rejection || phase === null) return rejection
+    if (action.type === 'chat.invite') {
+      this.#offerConversation(action.seat, phase, [{ type: 'chat.reply', seat }], now)
+    } else if (action.type === 'chat.private' || (action.type === 'chat.reply' && action.accept)) {
+      this.#offerConversation(action.seat, phase, [{ type: 'chat.private', seat }], now)
+    }
+    return null
+  }
+
+  #conversationPhase(now: number): number | null {
+    const latest = this.#match?.publicView(now).events.findLast(({ data }) =>
+      data.type === 'rule.effect' && ['phase', 'day-start', 'night-start', 'game-over'].includes(data.kind))
+    if (!latest || latest.data.type !== 'rule.effect') return null
+    const { kind, data } = latest.data
+    if (kind === 'day-start') return latest.cursor
+    if (kind !== 'phase' || !data || typeof data !== 'object' || !('phase' in data)) return null
+    const phase = data.phase
+    return phase === 'day' || phase === 'opening' || phase === 'discussion' ? latest.cursor : null
+  }
+
+  #offerConversation(seat: number, phase: number, actions: AgentConversationAction[], now: number) {
+    this.#conversations.set(seat, {
+      phase,
+      opportunity: { id: randomUUID(), expiresAt: now + conversationDuration, actions },
+    })
+  }
+
+  #conversation(seat: number, now: number, phase = this.#conversationPhase(now)): AgentConversationOpportunity | undefined {
+    const pending = this.#conversations.get(seat)
+    if (!this.#externalAi || !pending || pending.phase !== phase || now >= pending.opportunity.expiresAt) return
+    const actions = pending.opportunity.actions.filter(action => {
+      if (action.type === 'chat.public') return true
+      const state = this.#chats.get(peerKey(seat, action.seat))
+      if (action.type === 'chat.invite') return !state
+      if (action.type === 'chat.reply') return state && 'invitedBy' in state && state.invitedBy === action.seat
+      return state && 'active' in state
+    })
+    if (actions.length) return { ...pending.opportunity, actions }
+  }
+
+  #offerPublicConversation(human: number, now: number) {
+    if (!this.#externalAi) return
+    const phase = this.#conversationPhase(now)
+    if (phase === null) return
+    const seats = this.aiSeats
+    for (let offset = 0; offset < seats.length; offset++) {
+      const index = (this.#publicSpeakerIndex + offset) % seats.length
+      const seat = seats[index]!
+      if (this.#conversation(seat, now, phase)?.actions.some(action => action.type !== 'chat.public' && action.type !== 'chat.invite')) {
+        continue
+      }
+      this.#publicSpeakerIndex = (index + 1) % seats.length
+      const actions: AgentConversationAction[] = [{ type: 'chat.public' }]
+      if (!this.#chats.has(peerKey(human, seat))) actions.push({ type: 'chat.invite', seat: human })
+      this.#offerConversation(seat, phase, actions, now)
+      return
+    }
   }
 
   #privateCommand(seat: number, action: ChatAction, now: number): Rejection | null {
@@ -190,12 +297,14 @@ export class TableRoom {
       else if (chat.invitedBy === seat) privateChat.outgoingInvites.push(peer)
       else privateChat.incomingInvites.push(peer)
     }
+    const aiChatAvailable = this.#externalAi && this.#conversationPhase(now) !== null
     return {
       roomId: this.id, title: this.#profile.title, seatLimit: this.#profile.seats.length,
       phase: this.playing ? 'playing' : 'lobby', viewer: seat, host: this.host, epoch: rule?.epoch ?? 0,
       members: this.#profile.seats.flatMap(id => {
         const member = this.#members.get(id)
-        return member ? [{ ...member }] : []
+        if (!member) return []
+        return [{ ...member, ...(member.controller === 'ai' && aiChatAvailable ? { privateChatAvailable: true } : {}) }]
       }),
       rule, events: projectEvents(this.#events, seat).events.map(event => event.data), privateChat,
     }
