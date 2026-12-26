@@ -26,6 +26,7 @@ interface ApiOptions {
   profile: TableProfile
   adjudicatorToken?: string | undefined
   playerAgentToken?: string | undefined
+  publicHostToken?: string | undefined
   now?(): number
   schedule?(run: () => void, delay: number): () => void
   attachAi?(seat: AiSeatInput): AiSeat
@@ -117,13 +118,18 @@ function invalidate(requestId: string): Receipt {
 }
 
 export function createTableApi({
-  profile, adjudicatorToken, playerAgentToken, now = Date.now, schedule = defaultSchedule, attachAi, onRoomStarted,
+  profile, adjudicatorToken, playerAgentToken, publicHostToken,
+  now = Date.now, schedule = defaultSchedule, attachAi, onRoomStarted,
 }: ApiOptions) {
   if (playerAgentToken && playerAgentToken === adjudicatorToken) throw new Error('玩家和裁定凭据必须不同')
+  if (publicHostToken && (publicHostToken === playerAgentToken || publicHostToken === adjudicatorToken)) {
+    throw new Error('公开主持凭据必须独立')
+  }
   const rooms = new Map<string, RoomEntry>()
   const websocket = new WebSocketServer({ noServer: true, maxPayload: 1024 })
   const adjudicatorAuthorization = adjudicatorToken ? Buffer.from(`Bearer ${adjudicatorToken}`) : null
   const playerAgentAuthorization = playerAgentToken ? Buffer.from(`Bearer ${playerAgentToken}`) : null
+  const publicHostAuthorization = publicHostToken ? Buffer.from(`Bearer ${publicHostToken}`) : null
   let closing = false
 
   function flush(entry: RoomEntry) {
@@ -254,6 +260,18 @@ export function createTableApi({
   async function handle(request: IncomingMessage, response: ServerResponse) {
     if (!sameOrigin(request)) throw new RequestFailure(403, 'CROSS_ORIGIN', '请从房间页面提交')
     const path = pathOf(request)
+    const publicHostRoute = /^\/internal\/rooms\/([0-9A-F]{6})\/public-host\/view$/.exec(path)
+    if (publicHostRoute) {
+      requireLocalAgent(request, publicHostAuthorization,
+        new RequestFailure(401, 'PUBLIC_HOST_REQUIRED', '需要本机公开主持凭据'))
+      if (request.method !== 'GET') throw new RequestFailure(405, 'METHOD_NOT_ALLOWED', '公开视图只允许读取')
+      const entry = rooms.get(publicHostRoute[1]!)
+      if (!entry) throw new RequestFailure(404, 'ROOM_NOT_FOUND', '未找到房间，请检查房号')
+      const at = now()
+      advance(entry, at)
+      send(response, 200, entry.room.publicHostView(at))
+      return
+    }
     const adjudicatorRoute = /^\/internal\/rooms\/([0-9A-F]{6})\/adjudicator\/(view|commands)$/.exec(path)
     if (adjudicatorRoute) {
       await handleLocalAgent(request, response, adjudicatorRoute[1]!, adjudicatorRoute[2]!, null)

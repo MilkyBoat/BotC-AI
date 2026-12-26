@@ -5,7 +5,7 @@ import test from 'node:test'
 import { WebSocket } from 'ws'
 import type { Receipt } from '../../../packages/contracts/src/index.ts'
 import type { RuleView } from '../../../packages/contracts/src/rules.ts'
-import type { TableAction, TableView } from '../../../packages/contracts/src/table.ts'
+import type { PublicHostView, TableAction, TableView } from '../../../packages/contracts/src/table.ts'
 import { createSimulatedPlayer } from '../../agent-worker/src/simulated-player.ts'
 import { createTableApi } from '../src/table-api.ts'
 import { createFixtureProfile } from './fixture.ts'
@@ -467,4 +467,62 @@ test('多人桌每条真人公聊只轮到一名 AI，AI 自己的消息不再�
   assert((await api.command(roomId, host, 'second', { type: 'chat.public', text: '第二次交流' })).ok)
   assert.equal(await opportunity(2), undefined)
   assert(await opportunity(3))
+})
+
+test('公开主持只从公开事件源读取，私聊和裁定材料不会改变其视图', async t => {
+  const adjudicatorToken = 'fixture-private-host'
+  const playerAgentToken = 'fixture-player'
+  const publicHostToken = 'fixture-public-host'
+  assert.throws(() => createTableApi({
+    profile: createFixtureProfile(), adjudicatorToken, publicHostToken: adjudicatorToken,
+  }), /公开主持凭据必须独立/)
+  const api = await startApi({ profile: createFixtureProfile(true), publicHostToken, adjudicatorToken, playerAgentToken })
+  t.after(api.close)
+  const { roomId, cookie: host } = await api.member('/api/rooms', '甲')
+  const { cookie: guest } = await api.member(`/api/rooms/${roomId}/join`, '乙')
+  const internal = `${api.base}/internal/rooms/${roomId}`
+  const openView = `${internal}/public-host/view`
+  const auth = (token: string) => ({ Authorization: `Bearer ${token}` })
+  const publicAuthorization = auth(publicHostToken)
+  async function publicView(): Promise<PublicHostView> {
+    const response = await fetch(openView, { headers: publicAuthorization })
+    assert.equal(response.status, 200)
+    assert.equal(response.headers.get('cache-control'), 'no-store')
+    return await response.json() as PublicHostView
+  }
+
+  assert.equal((await publicView()).phase, 'lobby')
+  assert.equal((await fetch(openView, { headers: { Cookie: host } })).status, 401)
+  assert.equal((await fetch(openView, { headers: auth(adjudicatorToken) })).status, 401)
+  assert.equal((await fetch(openView, { headers: auth(playerAgentToken) })).status, 401)
+  assert.equal((await fetch(openView, { method: 'POST', headers: publicAuthorization })).status, 405)
+  assert.equal((await fetch(`${internal}/adjudicator/view`, { headers: publicAuthorization })).status, 401)
+  assert.equal((await fetch(`${internal}/player-agents/3/view`, { headers: publicAuthorization })).status, 401)
+
+  const ready = { type: 'room.ready', ready: true } as const
+  for (const cookie of [host, guest]) assert((await api.command(roomId, cookie, 'ready', ready)).ok)
+  assert((await api.command(roomId, host, 'start', { type: 'room.start' })).ok)
+  assert.deepEqual((await publicView()).rule, { cursor: 0, events: [] })
+  const setup = await fetch(`${internal}/adjudicator/commands`, {
+    method: 'POST', headers: { ...json, ...auth(adjudicatorToken) },
+    body: JSON.stringify({
+      requestId: 'setup', epoch: 0, action: {
+        type: 'rule.adjudicate', windowId: 'setup',
+        ruling: { mode: 'normal', reason: '测试秘密规则材料', sources: ['_1'], tools: [] },
+      },
+    }),
+  })
+  assert.equal((await setup.json() as Receipt).ok, true)
+  const before = await publicView()
+  assert.equal(before.rule.cursor, 1)
+  assert.doesNotMatch(JSON.stringify(before), /测试身份|开局私有|测试秘密规则材料|grimoire|opening-/)
+
+  assert((await api.command(roomId, host, 'invite', { type: 'chat.invite', seat: 2 })).ok)
+  assert((await api.command(roomId, guest, 'accept', { type: 'chat.reply', seat: 1, accept: true })).ok)
+  assert((await api.command(roomId, host, 'private-message', { type: 'chat.private', seat: 2, text: '第三方不可见' })).ok)
+  assert((await api.command(roomId, host, 'private-choice', chooseOpening)).ok)
+  assert.deepEqual(await publicView(), before)
+
+  assert((await api.command(roomId, guest, 'public-message', { type: 'chat.public', text: '公开讨论' })).ok)
+  assert.deepEqual((await publicView()).messages.map(event => event.text), ['公开讨论'])
 })

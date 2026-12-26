@@ -3,7 +3,7 @@ import type { Receipt, Rejection } from '../../contracts/src/index.ts'
 import { parseRuleCommand } from '../../contracts/src/rules.ts'
 import { parseAgentConversationCommand, parseTableCommand } from '../../contracts/src/table.ts'
 import type {
-  AgentConversationAction, AgentConversationOpportunity, TableAction, TableEvent, TableMember, TableView,
+  AgentConversationAction, AgentConversationOpportunity, PublicHostView, TableAction, TableEvent, TableMember, TableView,
 } from '../../contracts/src/table.ts'
 import type { RuleMatch } from '../../engine/src/rule-match.ts'
 import { projectEvents } from '../../visibility/src/events.ts'
@@ -147,6 +147,18 @@ export class TableRoom {
     this.#conversations.delete(seat)
     this.#accepted.set(key, payload)
     return { ok: true, requestId, replayed: false }
+  }
+
+  publicHostView(now: number): PublicHostView {
+    return {
+      roomId: this.id,
+      title: this.#profile.title,
+      phase: this.playing ? 'playing' : 'lobby',
+      members: [...this.#members.values()].map(member => ({ ...member })),
+      rule: this.#match?.publicView(now) ?? { cursor: 0, events: [] },
+      messages: this.#events.flatMap(({ audience, data }) =>
+        audience === 'public' && data.kind === 'chat.public' ? [{ ...data }] : []),
+    }
   }
 
   adjudicatorView(now: number) {

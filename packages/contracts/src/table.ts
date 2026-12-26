@@ -69,6 +69,15 @@ export interface TableView {
   }
 }
 
+export interface PublicHostView {
+  roomId: string
+  title: string
+  phase: TableView['phase']
+  members: TableMember[]
+  rule: Pick<RuleView, 'cursor' | 'events'>
+  messages: Extract<TableEvent, { kind: 'chat.public' }>[]
+}
+
 export interface TableErrorResponse {
   code: string
   message: string
