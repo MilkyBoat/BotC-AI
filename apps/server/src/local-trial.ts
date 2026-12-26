@@ -30,6 +30,7 @@ export function createLocalTrial({ host, port, env = process.env, workerPath = d
     BOTC_MODEL: model,
     BOTC_MODEL_BASE_URL: modelBaseUrl,
     BOTC_MODEL_API_KEY: modelApiKey,
+    ...(env.BOTC_MODEL_MAX_TOKENS === undefined ? {} : { BOTC_MODEL_MAX_TOKENS: env.BOTC_MODEL_MAX_TOKENS }),
   }
   const workers = new Map<string, ChildProcess>()
   let closing = false

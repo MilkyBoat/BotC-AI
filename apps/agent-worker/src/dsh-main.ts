@@ -3,6 +3,7 @@ import { parseArgs } from 'node:util'
 import type { RuleViewer } from '../../../packages/contracts/src/rules.ts'
 import { loadRoomAgentPort } from '../../../packages/agent-runtime/src/room-agent-port.ts'
 import { createDshRoomRuntime } from './dsh-runtime.ts'
+import { readDshOutputBudget } from './dsh-model-budget.ts'
 import { DshSyntheticAdapter, selectFirstCandidate } from './dsh-stub.ts'
 
 async function main(): Promise<void> {
@@ -46,7 +47,7 @@ async function main(): Promise<void> {
   try {
     runtime = await createDshRoomRuntime(stub
       ? { model: 'botc-stub', adapter: new DshSyntheticAdapter(selectFirstCandidate) }
-      : { model: model!, baseUrl: baseUrl! })
+      : { model: model!, baseUrl: baseUrl!, maxTokens: readDshOutputBudget(process.env.BOTC_MODEL_MAX_TOKENS) })
     const actors = ports.map(port => runtime!.bind({
       port,
       ...(trace ? { onTrace: event => console.log(JSON.stringify(event)) }

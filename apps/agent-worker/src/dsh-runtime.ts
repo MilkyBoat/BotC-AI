@@ -20,6 +20,7 @@ import { parseRuleCommand } from '../../../packages/contracts/src/rules.ts'
 import type { RuleWindow } from '../../../packages/contracts/src/rules.ts'
 import { parseAgentConversationCommand } from '../../../packages/contracts/src/table.ts'
 import type { AgentConversationAction, AgentConversationOpportunity } from '../../../packages/contracts/src/table.ts'
+import { readDshOutputBudget } from './dsh-model-budget.ts'
 import { adjudicationToolParameters } from './dsh-rule-tool.ts'
 import { observeDshDecision } from './dsh-trace.ts'
 import type { DshTrace, TraceEmitter } from './dsh-trace.ts'
@@ -32,7 +33,7 @@ const evidenceTool = 'botc_evidence'
 const keyEnv = 'BOTC_MODEL_API_KEY'
 const provider = 'botc-model'
 
-type ModelBinding = { model: string } & ({ adapter: LlmAdapter } | { baseUrl: string })
+type ModelBinding = { model: string } & ({ adapter: LlmAdapter } | { baseUrl: string; maxTokens?: number })
 type DecisionEvent = 'settled' | 'replayed' | 'rejected' | 'failed'
 type Opportunity =
   | { kind: 'rule'; window: RuleWindow }
@@ -414,7 +415,7 @@ export async function createDshRoomRuntime(model: ModelBinding) {
       providers: {
         [provider]: {
           api: 'openai-completions', apiKeyEnv: keyEnv, baseURL: model.baseUrl,
-          models: [{ id: model.model, maxTokens: 1024 }],
+          models: [{ id: model.model, maxTokens: readDshOutputBudget(model.maxTokens?.toString()) }],
         },
       },
     })

@@ -15,6 +15,7 @@ const env = {
   BOTC_MODEL: '本机测试模型',
   BOTC_MODEL_BASE_URL: 'http://127.0.0.1:1/v1',
   BOTC_MODEL_API_KEY: 'mock-only',
+  BOTC_MODEL_MAX_TOKENS: '6144',
   BOTC_DSH_TEST_PARENT_ONLY: 'not-for-worker',
 }
 
@@ -34,6 +35,7 @@ appendFileSync(trace, JSON.stringify({
   args: process.argv.slice(2),
   roomUrl: process.env.BOTC_ROOM_URL,
   hasModel: process.env.BOTC_MODEL_API_KEY === 'mock-only',
+  maxTokens: process.env.BOTC_MODEL_MAX_TOKENS,
   separateTokens: !!process.env.BOTC_PLAYER_AGENT_TOKEN && !!process.env.BOTC_ADJUDICATOR_TOKEN &&
     process.env.BOTC_PLAYER_AGENT_TOKEN !== process.env.BOTC_ADJUDICATOR_TOKEN,
   hasOtherEnv: 'BOTC_DSH_TEST_PARENT_ONLY' in process.env,
@@ -98,7 +100,7 @@ appendFileSync(trace, JSON.stringify({
   const started = await waitForTrace(trace => trace.endsWith('\n'))
   assert.deepEqual(JSON.parse(started), {
     args: ['--room', roomId, '--adjudicator', '--seat', '2', '--seat', '3'],
-    roomUrl: 'http://127.0.0.1:1234', hasModel: true, separateTokens: true, hasOtherEnv: false,
+    roomUrl: 'http://127.0.0.1:1234', hasModel: true, maxTokens: '6144', separateTokens: true, hasOtherEnv: false,
   })
   trial.close()
   assert.equal(await waitForTrace(trace => trace.endsWith('stopped\n')), started + 'stopped\n')
