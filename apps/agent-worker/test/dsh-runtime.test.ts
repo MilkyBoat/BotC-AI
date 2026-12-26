@@ -7,7 +7,7 @@ import type { AgentConversationCommand, AgentConversationOpportunity, TableEvent
 import { createDshRoomRuntime } from '../src/dsh-runtime.ts'
 import { DshSyntheticAdapter } from '../src/dsh-stub.ts'
 
-function fakeRoom(viewer: RuleViewer, initialWindow?: RuleWindow, secret?: string) {
+function fakeRoom(viewer: RuleViewer, initialWindow?: RuleWindow, secret?: string, roomId?: string) {
   let window = initialWindow
   let conversation: AgentConversationOpportunity | undefined
   let epoch = 1
@@ -16,6 +16,7 @@ function fakeRoom(viewer: RuleViewer, initialWindow?: RuleWindow, secret?: strin
   const social: AgentConversationCommand[] = []
   const port: RoomAgentPort = {
     viewer,
+    ...(roomId ? { roomId } : {}),
     async read() {
       return {
         rule: {
@@ -212,6 +213,48 @@ test('新的规则窗口取消同席在途发言，随后按规则候选提交',
     await actor.poll()
     await actor.whenIdle()
     assert.equal(player.commands.length, 1)
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('玩家可回查近期上下文外的本席证据，他席引用无法读取', { timeout: 5000 }, async () => {
+  const player = fakeRoom(2, undefined, undefined, '0ABC12')
+  player.setConversation({
+    id: 'public-trigger', expiresAt: Date.now() + 30000, actions: [{ type: 'chat.public' }],
+  })
+  player.setMessages([
+    { kind: 'chat.private', from: 1, to: 2, at: 1, text: '早期合法承诺' },
+    { kind: 'chat.private', from: 1, to: 3, at: 2, text: '不能访问的消息' },
+    ...Array.from({ length: 12 }, (_, index): TableEvent => ({
+      kind: 'chat.public', from: 1, at: index + 3, text: `近期线索 ${index}`,
+    })),
+  ])
+  const requests: GenerateOptions[] = []
+  class RecordingAdapter extends DshSyntheticAdapter {
+    override stream(options: GenerateOptions) {
+      requests.push(options)
+      return super.stream(options)
+    }
+  }
+  const runtime = await createDshRoomRuntime({
+    model: 'fixture',
+    adapter: new RecordingAdapter(() => [
+      { name: 'botc_evidence', args: { ref: '0ABC12:3:chat:1' } },
+      { name: 'botc_evidence', args: { ref: '0ABC12:2:chat:1' } },
+      { name: 'botc_chat', args: { choice: 'chat.public', text: '我想核对一条线索。' } },
+    ]),
+  })
+  try {
+    const actor = runtime.bind({ port: player.port })
+    await actor.poll()
+    await actor.whenIdle()
+    assert.deepEqual(requests[0]?.tools?.map(tool => tool.name).sort(), ['botc_chat', 'botc_evidence', 'botc_view'])
+    assert.doesNotMatch(JSON.stringify(requests[0]?.messages), /早期合法承诺/)
+    assert.match(JSON.stringify(requests[1]?.messages), /早期合法承诺/)
+    assert.match(JSON.stringify(requests[1]?.messages), /该引用在当前席位不可用/)
+    assert.doesNotMatch(JSON.stringify(requests.map(request => request.messages)), /不能访问的消息/)
+    assert.equal(player.social.length, 1)
   } finally {
     await runtime.close()
   }

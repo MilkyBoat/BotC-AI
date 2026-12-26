@@ -9,6 +9,7 @@ export interface AgentRoomSnapshot {
 }
 
 export interface RoomAgentPort {
+  readonly roomId?: string
   readonly viewer: RuleViewer
   read(signal?: AbortSignal): Promise<AgentRoomSnapshot | null>
   submit(command: RuleCommand, signal?: AbortSignal): Promise<Receipt>
@@ -92,7 +93,7 @@ export function createRoomAgentPort({ baseUrl, roomId, viewer, token }: RoomAgen
   }
 
   return {
-    viewer,
+    roomId, viewer,
     async read(signal) {
       const response = await fetch(new URL('view', path), {
         headers: { Authorization: authorization },

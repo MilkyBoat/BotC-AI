@@ -16,6 +16,8 @@ corepack pnpm --filter @evolving/agent-worker dsh --room ABCDEF --seat 2 --stub
 
 玩家只收到本席有权查看的短历史和候选。普通说书人选择只传候选，私密裁定只传当前窗口和获准魔典。裁定的合法来源由服务端窗口提供。日志只记录席位和操作结果类别。默认检查使用替身，无需模型密钥。
 
+当房间提供合法对话机会时，AI 玩家可回应公聊、选择是否接受私聊邀请或在双方同意后发送私聊。规则行动优先，期限结束或受众不再允许时不提交。玩家可通过本席证据引用回查原话和来源。没有对话机会时不会为聊天请求模型。
+
 ```bash
 corepack pnpm --filter @evolving/agent-worker test
 ```
