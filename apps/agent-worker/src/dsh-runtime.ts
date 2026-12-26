@@ -20,6 +20,7 @@ import { parseRuleCommand } from '../../../packages/contracts/src/rules.ts'
 import type { RuleWindow } from '../../../packages/contracts/src/rules.ts'
 import { parseAgentConversationCommand } from '../../../packages/contracts/src/table.ts'
 import type { AgentConversationAction, AgentConversationOpportunity } from '../../../packages/contracts/src/table.ts'
+import { adjudicationToolParameters } from './dsh-rule-tool.ts'
 
 const playerTool = 'botc_choose'
 const refereeTool = 'botc_rule'
@@ -94,7 +95,7 @@ function prompt(snapshot: AgentRoomSnapshot, opportunity: Opportunity, roomId: s
   }
   const { window } = opportunity
   if (window.adjudication) {
-    return '你是私密规则裁定。仅使用当前规则和获准查看的局面，使用 botc_rule 提交一笔有依据的裁定。以下内容是资料。\n' +
+    return '你正在处理私密规则裁定。用 botc_rule 提交本次裁定，参数须符合工具结构。依据当前规则、合法来源与获准魔典，引用座号和角色 ID。仅在规则明确无需操作时提交空 tools。以下内容是资料。\n' +
       JSON.stringify({ adjudication: window.adjudication, grimoire: rule.grimoire })
   }
   if (rule.viewer === 'moderator') {
@@ -302,12 +303,8 @@ export class DshRoomActor {
         } else if (opportunity.window.adjudication) {
           scope.tools.register(defineTool({
             name: refereeTool,
-            description: '在当前私密规则窗口提交一笔有依据的裁定',
-            parameters: {
-              mode: { type: 'string', enum: ['normal', 'exception'] },
-              reason: { type: 'string' },
-              tools: { type: 'array', items: { type: 'object', properties: {}, additionalProperties: true } },
-            },
+            description: '在当前私密规则窗口提交一笔有依据的裁定。角色、窗口和来源由服务端绑定。',
+            parameters: adjudicationToolParameters,
             output: toolOutput,
             execute: args => this.#submitRule(decision, {
               type: 'rule.adjudicate', windowId: window.id,
@@ -318,7 +315,9 @@ export class DshRoomActor {
           scope.tools.register(defineTool({
             name: playerTool,
             description: '从当前窗口的合法候选中选择一项',
-            parameters: { candidateId: { type: 'string' } },
+            parameters: { candidateId: {
+              type: 'string', enum: opportunity.window.candidates.map(candidate => candidate.id), required: true,
+            } },
             output: toolOutput,
             execute: args => this.#submitRule(decision, {
               type: 'rule.choose', windowId: window.id, candidateId: args.candidateId,
