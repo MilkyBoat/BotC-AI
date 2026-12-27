@@ -42,6 +42,7 @@ export interface RuleWindow {
   id: string
   actor: RuleViewer
   expiresAt: number
+  prompt?: string
   candidates: readonly RuleCandidate[]
   adjudication?: {
     seat: number

@@ -26,6 +26,7 @@ export interface DeveloperRoomView {
   roomId: string
   title: string
   capturedAt: number
+  roleNames?: Readonly<Record<string, string>>
   worker: 'waiting' | 'running' | 'stopped' | 'failed'
   agents: (DeveloperAgent & { active: boolean })[]
   grimoire: Json | null

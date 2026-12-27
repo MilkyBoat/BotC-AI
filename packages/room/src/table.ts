@@ -10,6 +10,7 @@ import { projectEvents } from '../../visibility/src/events.ts'
 
 export interface TableProfile {
   title: string
+  roleNames?: Readonly<Record<string, string>>
   seats: readonly number[]
   start(now: number): Pick<RuleMatch<never>, 'dispatch' | 'view' | 'publicView' | 'nextDeadline' | 'grimoireSnapshot'> | null
 }
@@ -317,6 +318,7 @@ export class TableRoom {
     return {
       roomId: this.id, title: this.#profile.title, seatLimit: this.#profile.seats.length,
       phase: this.playing ? 'playing' : 'lobby', viewer: seat, host: this.host, epoch: rule?.epoch ?? 0,
+      ...(this.#profile.roleNames ? { roleNames: this.#profile.roleNames } : {}),
       members: this.#profile.seats.flatMap(id => {
         const member = this.#members.get(id)
         if (!member) return []

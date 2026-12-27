@@ -7,6 +7,7 @@ import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { parseScriptJson } from '../../../../packages/script-format/src/index.ts'
+import { readRoleTiming } from '../../../../packages/script-format/src/role-timing.ts'
 import { mechanismScriptDigest } from '../../../../packages/engine/src/mechanism-rules.ts'
 import type { BaseMechanisms, RoleMechanism } from '../../../../packages/engine/src/mechanism-schema.ts'
 import { readRoleLibrary, roleVersion } from '../../../../packages/engine/src/role-library.ts'
@@ -102,7 +103,7 @@ test('prepare 在无 PATH 且存在模型环境变量时仍只生成本地请求
   assert.equal(prepared.format, 'role-generation-request/1')
   assert.deepEqual(prepared.context.script.entries, [alpha])
   assert.deepEqual(prepared.context.referenceRoles, [alpha, zeta])
-  assert.deepEqual(prepared.context.versions, [{ id: 'alpha', version: roleVersion(alpha) }])
+  assert.deepEqual(prepared.context.versions, [{ id: 'alpha', version: roleVersion(alpha), timing: readRoleTiming(alpha.ability) }])
   assert.deepEqual(prepared.context.scripts, [{ source: source(script), path: script, metadata,
     scriptDigest: mechanismScriptDigest(parseDocument(script)) }])
   const textSources = ['角色甲资料', '独立说明'].map((text, index) => ({
@@ -116,6 +117,24 @@ test('prepare 在无 PATH 且存在模型环境变量时仍只生成本地请求
   const before = readFileSync(request, 'utf8')
   assert.equal(f.run([script, '--prepare', request]).status, 1)
   assert.equal(readFileSync(request, 'utf8'), before)
+})
+
+test('角色提取请求识别夜晚星号，拒绝将其生成成首夜行动', t => {
+  const f = fixture(t)
+  const script = f.json('marked.json', [{ ...alpha, ability: '每个夜晚＊，选择一名玩家。', firstNight: 0 }])
+  const request = join(f.directory, 'request.json')
+  success(f.run([script, '--prepare', request]))
+  assert.deepEqual(JSON.parse(readFileSync(request, 'utf8')).context.versions[0].timing,
+    { laterNightsOnly: true, skipGlobalFirstNight: true })
+  const role = mechanism('alpha', [source(script)])
+  role.steps.firstNight = [{ op: 'choose', actor: { fn: 'actor', args: [] }, candidates: [1], save: 'selected', timeoutMs: 10 }]
+  const result = f.importResult(script, [role])
+  assert.equal(result.status, 1)
+  assert.match(result.stderr, /夜间频率带星号.*首夜/)
+  assert(!existsSync(f.library))
+  assert.equal(readRoleTiming('每个夜晚*，选择。首夜，另外获得开局信息。').skipGlobalFirstNight, false)
+  assert.equal(readRoleTiming('Each night*, choose a player.').skipGlobalFirstNight, true)
+  assert.equal(readRoleTiming('每个夜晚，选择一名玩家。').skipGlobalFirstNight, false)
 })
 
 function parseDocument(script: string) {

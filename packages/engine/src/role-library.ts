@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto'
 import type { ScriptDocument, RoleEntry } from '../../script-format/src/index.ts'
 import { parseScriptJson } from '../../script-format/src/index.ts'
-import type { BaseMechanisms, MechanismRules, RoleMechanism } from './mechanism-schema.ts'
+import { readRoleTiming } from '../../script-format/src/role-timing.ts'
+import type { BaseMechanisms, MechanismRules, RoleMechanism, Step } from './mechanism-schema.ts'
 import { mechanismScriptDigest, readBaseMechanisms, readMechanismRules } from './mechanism-rules.ts'
 
 export interface LibraryRole {
@@ -19,6 +20,28 @@ export interface RoleLibrary {
 
 export function roleVersion(definition: LibraryRole['definition']): string {
   return createHash('sha256').update(JSON.stringify(definition)).digest('hex').slice(0, 16)
+}
+
+function opensFirstNightChoice(steps: readonly Step[], game: BaseMechanisms, visited = new Set<string>()): boolean {
+  for (const step of steps) {
+    if (step.op === 'choose') return true
+    if (step.op === 'if' && (opensFirstNightChoice(step.yes, game, visited) || opensFirstNightChoice(step.no, game, visited))) return true
+    if ((step.op === 'loop' || step.op === 'each') && opensFirstNightChoice(step.steps, game, visited)) return true
+    if (step.op === 'call' && !visited.has(step.flow)) {
+      visited.add(step.flow)
+      const flow = game.flows.find(flow => flow.id === step.flow)
+      if (flow && opensFirstNightChoice(flow.steps, game, visited)) return true
+    }
+  }
+  return false
+}
+
+function validateRoleTiming({ definition, mechanism }: LibraryRole, game: BaseMechanisms) {
+  if (!readRoleTiming(definition.ability).skipGlobalFirstNight) return
+  if ((typeof definition.firstNight === 'number' && definition.firstNight > 0) ||
+      mechanism.adjudication?.hooks.includes('firstNight') || opensFirstNightChoice(mechanism.steps.firstNight, game)) {
+    throw new Error(`角色 ${mechanism.id} 的夜间频率带星号，与首夜顺位、自动行动或裁定冲突`)
+  }
 }
 
 function roleKey(role: LibraryRole): string {
@@ -85,6 +108,7 @@ export function readRoleLibrary(value: unknown): RoleLibrary {
     keys.add(key)
     readMechanismRules({ format: 'mechanism-rules/1', scriptDigest: mechanismScriptDigest(parsed.document),
       inputs: library.inputs, game: library.game, roles: [role.mechanism] })
+    validateRoleTiming(role, library.game)
   }
   return library
 }

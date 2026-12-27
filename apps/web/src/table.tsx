@@ -14,6 +14,10 @@ function seatName(view: TableView, seat: number) {
   return view.members.find(member => member.seat === seat)?.name ?? `${seat} 号位`
 }
 
+function roleName(view: TableView, role: string) {
+  return view.roleNames?.[role] ?? role
+}
+
 export function Participants({ view, submit, disabled }: PanelProps) {
   const { incomingInvites, outgoingInvites, connectedPeers } = view.privateChat
   return <section className="panel participants" aria-labelledby="participants-title">
@@ -161,6 +165,7 @@ const effectTitles: Record<string, string> = {
   'ability-question': '技能询问',
   'adjudicated-message': '说书人消息',
   'day-start': '进入白天',
+  'evil-bluffs': '诈称角色',
   'game-over': '对局结束',
   identity: '身份更新',
   'night-start': '进入夜晚',
@@ -176,13 +181,23 @@ function displayValue(value: RuleData): string {
   return Object.values(value).map(displayValue).filter(Boolean).join(' · ')
 }
 
-function ruleLine(event: RuleEvent) {
+function ruleLine(event: RuleEvent, view: TableView) {
   if (event.type === 'rule.choice') {
     const picked = event.window.candidates.find(item => item.id === event.candidateId)
     return picked ? `已提交：${picked.label}` : '操作已超时'
   }
   if (event.kind === 'phase') return phaseName(event.data) ?? '阶段推进'
-  if (event.kind === 'identity') return `身份更新：${fields(event.data).name ?? fields(event.data).roleId ?? '已确认'}`
+  const data = fields(event.data)
+  if (event.kind === 'identity') return `身份更新：${data.name ?? (typeof data.roleId === 'string' ? roleName(view, data.roleId) : '已确认')}`
+  if (event.kind === 'evil-bluffs' && Array.isArray(event.data)) {
+    return `可诈称的角色：${event.data.filter(role => typeof role === 'string').map(role => roleName(view, role)).join('、')}`
+  }
+  if (event.kind === 'nomination-turn' && typeof data.actor === 'number') return `轮到 ${seatName(view, data.actor)} 提名`
+  if (event.kind === 'nomination' && typeof data.actor === 'number' && typeof data.target === 'number') {
+    return `${seatName(view, data.actor)} 提名 ${seatName(view, data.target)}`
+  }
+  if (event.kind === 'ballot-opened' && typeof data.player === 'number') return `开始对 ${seatName(view, data.player)} 投票`
+  if (event.kind === 'ballot-result' && typeof data.player === 'number') return `${seatName(view, data.player)} 获得 ${data.votes} 张赞成票`
   if (event.kind === 'game-over') {
     const winner = factionName(fields(event.data).winner)
     return winner ? `对局结束：${winner}获胜` : '对局结束'
@@ -196,11 +211,19 @@ export function RulePanel({ view, disabled, submit }: PanelProps) {
   const identity = log.findLast(({ data }) => data.type === 'rule.effect' && data.kind === 'identity' &&
     fields(data.data).player === view.viewer)?.data
   const own = identity?.type === 'rule.effect' ? fields(identity.data) : {}
-  const identityName = typeof own.name === 'string' ? own.name : typeof own.roleId === 'string' ? own.roleId : null
+  const identityName = typeof own.name === 'string' ? own.name : typeof own.roleId === 'string' ? roleName(view, own.roleId) : null
   const alignment = factionName(own.alignment)
   const outcome = log.findLast(({ data }) => data.type === 'rule.effect' && data.kind === 'game-over')?.data
   const winner = outcome?.type === 'rule.effect' ? factionName(fields(outcome.data).winner) : null
   const windows = view.rule?.windows ?? []
+  const bluffEvent = log.findLast(({ data }) => data.type === 'rule.effect' && data.kind === 'evil-bluffs')?.data
+  const dayEvent = log.findLast(({ data }) => data.type === 'rule.effect' &&
+    ['phase', 'game-over', 'nomination-turn', 'ballot-opened', 'ballot-result'].includes(data.kind))?.data
+  const dayStart = log.findLast(({ data }) => data.type === 'rule.effect' && data.kind === 'phase' && fields(data.data).phase === 'day')?.cursor ?? 0
+  const lastBallot = log.findLast(({ cursor, data }) => cursor > dayStart && data.type === 'rule.effect' && data.kind === 'ballot-result')?.data
+  const dayStatus = dayEvent?.type === 'rule.effect' && (dayEvent.kind === 'phase' && fields(dayEvent.data).phase === 'day'
+    ? '自由讨论，等待房主开启提名。'
+    : ['nomination-turn', 'ballot-opened', 'ballot-result'].includes(dayEvent.kind) ? ruleLine(dayEvent, view) : '')
   const messages = view.events.filter(isMessage)
 
   return <aside className="rule-panel">
@@ -212,11 +235,15 @@ export function RulePanel({ view, disabled, submit }: PanelProps) {
       <h2 id="identity-title">我的身份</h2>
       {identityName ? <strong className="identity-name">{identityName}</strong> : <p>等待身份公布。</p>}
       {alignment && <span className="seat-status">{alignment}</span>}
+      {bluffEvent && <p>{ruleLine(bluffEvent, view)}</p>}
     </section>
     <section className="panel inset" aria-labelledby="actions-title">
       <h2 id="actions-title">待处理动作</h2>
+      {dayStatus && <p className="seat-status" role="status">{dayStatus}</p>}
+      {dayStatus && lastBallot && lastBallot !== dayEvent && <p className="seat-status">上轮投票 · {ruleLine(lastBallot, view)}</p>}
       {windows.length === 0 && <p className="empty">当前没有待提交的动作。</p>}
       {windows.map(window => <div className="rule-window" key={window.id}>
+        {window.prompt && <strong>{window.prompt}</strong>}
         <p className="seat-status">截止 {timeFormat.format(window.expiresAt)}</p>
         <div className="rule-options">
           {window.candidates.map(candidate => <button key={candidate.id} disabled={disabled}
@@ -229,7 +256,7 @@ export function RulePanel({ view, disabled, submit }: PanelProps) {
       <summary>对局记录</summary>
       {log.length === 0 && messages.length === 0 && <p className="empty">还没有可回看的记录。</p>}
       {log.length > 0 && <ul aria-label="规则记录">
-        {log.map(({ data, cursor }) => <li key={cursor}>{ruleLine(data)}</li>)}
+        {log.map(({ data, cursor }) => <li key={cursor}>{ruleLine(data, view)}</li>)}
       </ul>}
       {messages.length > 0 && <ul aria-label="可见聊天记录">
         {messages.map((message, index) => <li key={`${message.at}-${index}`}>{chatLine(message, view)}：{message.text}</li>)}

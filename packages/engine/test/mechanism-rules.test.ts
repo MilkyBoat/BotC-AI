@@ -85,7 +85,7 @@ const role = (id: string, steps: Partial<RoleMechanism['steps']> = {}, gaps: str
     beforeDeath: [], afterDeath: [], nomination: [], afterVote: [], checkWin: [], ...steps },
 })
 
-function fixture(definitions: { id: string; team?: string; firstNight?: number; otherNight?: number }[],
+function fixture(definitions: { id: string; team?: string; ability?: string; firstNight?: number; otherNight?: number }[],
   roles: RoleMechanism[], deal = definitions.map(item => item.id), start?: Step[]) {
   const parsed = parseScriptJson(JSON.stringify(definitions.map(item => ({ name: item.id, ability: '测试规则', team: 'townsfolk', ...item }))))
   assert(parsed.ok)
@@ -215,18 +215,16 @@ test('half the living count puts a candidate on the block and dead voters spend 
   const definitions = Array.from({ length: 6 }, (_, i) => ({ id: `role-${i + 1}`, team: i === 3 ? 'demon' : 'townsfolk' }))
   const game = fixture(definitions, definitions.map(({ id }) => role(id)), undefined,
     [set('alive', [1, 2, 3, 4]), set('phase', 'day'), call('day')])
-  game.choose('moderator', '3')
-  game.choose('moderator', '1')
+  game.choose(1, '开始提名')
+  game.choose(1, '3')
   for (let player = 1; player <= 6; player++) game.choose(player, player <= 2 ? '赞成' : '反对')
   assert.deepEqual(game.effect('ballot-result'), { player: 3, votes: 2 })
-  game.choose('moderator', '4')
-  game.choose('moderator', '2')
+  game.choose(2, '4')
   for (let player = 1; player <= 6; player++) game.choose(player, player === 5 ? '赞成' : '反对')
-  game.choose('moderator', '2')
-  game.choose('moderator', '3')
+  game.choose(3, '2')
   for (const player of [1, 2, 3, 4, 6]) game.choose(player, '反对')
   assert.equal(game.match.view(5, 30).windows.length, 0)
-  game.choose('moderator', '结束白天')
+  game.choose(4, '跳过提名')
   assert.deepEqual(game.effect('player-executed'), { player: 3 })
 })
 
@@ -235,13 +233,13 @@ test('nomination and after-vote hooks expose nominators and adjust valid votes',
   const game = fixture(definitions, [role('a', { nomination: [emit('nomination-data', [get('nominationActor'), get('nominationTarget')])],
     afterVote: [set('yesVotes', expr('remove', get('yesVotes'), 1))] }), role('b'), role('c'), role('demon')],
   undefined, [set('phase', 'day'), call('day')])
-  game.choose('moderator', '3')
-  game.choose('moderator', '1')
+  game.choose(1, '开始提名')
+  game.choose(1, '3')
   assert.deepEqual(game.effect('nomination-data'), [1, 3])
   for (let player = 1; player <= 4; player++) game.choose(player, player <= 2 ? '赞成' : '反对')
   assert.deepEqual(game.effect('ballot-result'), { player: 3, votes: 1 })
-  game.choose('moderator', '2')
-  assert(!game.match.view('moderator', 8).windows[0]?.candidates.some(candidate => candidate.id === '1'))
+  assert.equal(game.match.view(1, 8).windows.length, 0)
+  assert(!game.match.view(2, 8).windows[0]?.candidates.some(candidate => candidate.id === '3'))
 })
 
 test('a first-nomination execution ends the day without a ballot or second execution', () => {
@@ -254,8 +252,8 @@ test('a first-nomination execution ends the day without a ballot or second execu
       emit('immediate-execution', get('executedPlayer'), 'public'),
     ] },
   ] }), role('other'), role('demon')], undefined, [set('phase', 'day'), call('day')])
-  game.choose('moderator', '2')
-  game.choose('moderator', '1')
+  game.choose(1, '开始提名')
+  game.choose(1, '2')
   assert.equal(game.effect('immediate-execution'), 1)
   assert.equal(game.effect('ballot-opened'), undefined)
   assert.equal(game.effects().filter(item => item.kind === 'player-died').length, 1)
@@ -267,12 +265,30 @@ test('death hooks see execution separately from whether the victim can die', () 
     { op: 'if', test: expr('eq', get('victim'), actor), yes: [set('preventDeath', true)], no: [] },
   ] }), role('observer', { dayEnd: [emit('execution-state', [get('executed'), get('executedPlayer'), get('lastExecutedRole'), get('alive')])] }),
   role('other'), role('demon')], undefined, [set('phase', 'day'), call('day')])
-  game.choose('moderator', '1')
-  game.choose('moderator', '2')
+  game.choose(1, '开始提名')
+  game.choose(1, '跳过提名')
+  game.choose(2, '1')
   for (let player = 1; player <= 4; player++) game.choose(player, '赞成')
-  game.choose('moderator', '结束白天')
+  game.choose(3, '跳过提名')
+  game.choose(4, '跳过提名')
   assert.deepEqual(game.effect('execution-state'), [true, 1, 'immune', [1, 2, 3, 4]])
   assert.equal(game.effect('player-died'), undefined)
+})
+
+test('星号只限制全局首夜的夜间技能，保留开局设置和后续夜晚', () => {
+  const game = fixture([
+    { id: 'marked', team: 'demon', ability: '每个夜晚*，你可以选择一名玩家。' },
+    { id: 'observer', ability: '首夜，获知一个公开数字。' }, { id: 'a' }, { id: 'b' },
+  ], [
+    role('marked', {
+      setup: [emit('setup-kept', true)], firstNight: [emit('invalid-first-night', true)],
+      night: [emit('marked-night', get('dayNumber'))],
+    }), role('observer', { firstNight: [emit('observer-night', get('dayNumber'))] }), role('a'), role('b'),
+  ], undefined, [call('night'), call('night')])
+  assert.equal(game.effect('setup-kept'), true)
+  assert.equal(game.effect('invalid-first-night'), undefined)
+  assert.equal(game.effect('observer-night'), 1)
+  assert.equal(game.effect('marked-night'), 2)
 })
 
 test('seven-player evil setup shares teammates and three undealt bluffs only privately', () => {

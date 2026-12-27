@@ -52,9 +52,16 @@ function isJsonObject(value: Json): value is Readonly<Record<string, Json>> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
-function Grimoire({ value }: { value: Json }) {
+const playerStatus: Record<string, string> = {
+  poisoned: '中毒', drunken: '醉酒', disabled: '能力失效', protected: '受到保护',
+  suppressed: '停止唤醒', abilityAfterDeath: '死后保留能力', apparentDead: '假死',
+}
+
+function Grimoire({ value, roleNames }: { value: Json; roleNames: DeveloperRoomView['roleNames'] }) {
   const state = isJsonObject(value) ? value : null
   const players: readonly Json[] = state && Array.isArray(state.players) ? state.players : []
+  const marks: readonly Json[] = state && Array.isArray(state.marks) ? state.marks : []
+  const roleName = (value: Json | undefined) => typeof value === 'string' ? roleNames?.[value] ?? value : '未知'
   return <section className="panel grimoire" aria-labelledby="grimoire-title">
     <header className="panel-heading"><h2 id="grimoire-title">真实魔典</h2>
       {state && <span>{state.phase === 'day' ? '白天' : state.phase === 'night' ? '夜晚' : String(state.phase ?? '开局')}
@@ -62,11 +69,23 @@ function Grimoire({ value }: { value: Json }) {
     </header>
     {value === null ? <p className="empty">开局后显示规则引擎的魔典。</p> : <>
       {players.length > 0 && <table>
-        <thead><tr><th>席位</th><th>真实角色</th><th>阵营</th><th>存活</th></tr></thead>
+        <thead><tr><th>席位</th><th>真实角色</th><th>状态与标记</th></tr></thead>
         <tbody>{players.filter(isJsonObject).map(player => <tr key={String(player.seat)}>
-          <td>{String(player.seat)}</td><td>{String(player.roleId)}</td>
-          <td>{player.alignment === 'good' ? '善良' : player.alignment === 'evil' ? '邪恶' : '未知'}</td>
-          <td>{player.alive ? '存活' : '死亡'}</td>
+          <td>{String(player.seat)}</td><td><strong>{roleName(player.roleId)}</strong>
+            <span className="role-detail">{player.alignment === 'good' ? '善良' : player.alignment === 'evil' ? '邪恶' : '未知'}</span>
+            {player.perceived && player.perceived !== player.roleId && <span className="role-detail">感知为 {roleName(player.perceived)}</span>}
+            {player.ability && <span className="role-detail">获得 {roleName(player.ability)}</span>}
+          </td>
+          <td><ul className="role-markers">
+            <li>{player.alive ? '存活' : '死亡'}</li>
+            {Array.isArray(player.statuses) && player.statuses.filter(status => typeof status === 'string').map(status =>
+              <li key={status} className="status-token">{playerStatus[status] ?? status}</li>)}
+            {marks.filter(isJsonObject).filter(mark => mark.target === player.seat).map(mark => <li key={String(mark.id)}
+              title={`${typeof mark.roleId === 'string' ? roleName(mark.roleId) : '规则'} · ${String(mark.sourceSeat)} 号位`}>
+              {typeof mark.label === 'string' ? mark.label : String(mark.id)}
+              {typeof mark.value === 'number' || typeof mark.value === 'string' ? ` · ${mark.value}` : ''}
+            </li>)}
+          </ul></td>
         </tr>)}</tbody>
       </table>}
       <details className="grimoire-data"><summary>完整魔典数据</summary><pre>{JSON.stringify(value, null, 2)}</pre></details>
@@ -169,7 +188,7 @@ function DeveloperWindow() {
         {timeline.map((event, index) => <Observation key={`${event.decisionId}-${event.at}-${event.event}-${index}`} event={event} />)}
         {!!agent?.discarded && <p className="note archive-note">保留最近 180 条记录，较早的 {agent.discarded} 条已清理。</p>}
       </section>
-      <Grimoire value={view.grimoire} />
+      <Grimoire value={view.grimoire} roleNames={view.roleNames} />
     </main>}
   </div>
 }

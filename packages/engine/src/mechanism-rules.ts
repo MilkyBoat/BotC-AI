@@ -4,6 +4,7 @@ import type { AdjudicationRejection } from '../../contracts/src/index.ts'
 import { isRuleId } from '../../contracts/src/rules.ts'
 import type { EffectExpiry, EffectPolicy, GrimoireTool, Json, RuleAudience, RuleEffectEvent, RuleRuling, RuleViewer, RuleWindow } from '../../contracts/src/rules.ts'
 import type { ScriptDocument } from '../../script-format/src/index.ts'
+import { readRoleTiming } from '../../script-format/src/role-timing.ts'
 import { baseMechanismsSchema, mechanismRulesSchema } from './mechanism-schema.ts'
 import type { BaseMechanisms, Expression, Hook, MechanismRules, Step, Value } from './mechanism-schema.ts'
 import type { ModuleCoverageIssue, RuleModule, RuleTransition } from './rule-module.ts'
@@ -38,7 +39,7 @@ export function readMechanismRules(value: unknown): MechanismRules {
   function check(steps: Step[]) {
     for (const step of steps) {
       for (const [key, expr] of Object.entries(step)) {
-        if (['value', 'audience', 'data', 'actor', 'candidates', 'test', 'items', 'players', 'player', 'role', 'alignment'].includes(key) ||
+        if (['value', 'audience', 'data', 'actor', 'candidates', 'prompt', 'test', 'items', 'players', 'player', 'role', 'alignment'].includes(key) ||
             (step.op === 'set' && key === 'key')) checkExpression(expr as Expression)
       }
       if (step.op === 'set' && (typeof step.key !== 'string' && (typeof step.key !== 'object' || step.key === null || Array.isArray(step.key)) ||
@@ -463,7 +464,9 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
       reconcile(state)
       if (frame.at === 0 && frame.role) {
         const night = frame.hook === 'firstNight' || frame.hook === 'night'
-        if (state.roster.get(frame.actor!) !== frame.role || (night &&
+        const firstNight = night && state.variables.get('phase') === 'night' && state.variables.get('dayNumber') === 1
+        const skill = state.definitions.get(state.abilities.get(frame.actor!) ?? frame.role)
+        if (state.roster.get(frame.actor!) !== frame.role || firstNight && readRoleTiming(skill?.ability).skipGlobalFirstNight || (night &&
             ((!frame.allowDead && !alive(state, frame.actor!) && !statuses(state, 'abilityAfterDeath').includes(frame.actor!)) ||
              (!roles.get(frame.role)?.adjudication && statuses(state, 'suppressed').includes(frame.actor!))))) {
           state.frames.pop()
@@ -546,8 +549,11 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
                 candidates.has(String(option))) throw new Error('规则行动候选需要唯一的数字或字符串')
             candidates.set(String(option), option)
           }
+          const prompt = step.prompt === undefined ? null : evaluate(step.prompt)
           const window = { id: `mechanism-${++state.nextWindow}`, actor: actor as RuleViewer, expiresAt: now + step.timeoutMs,
-            candidates: [...candidates.keys()].map(id => ({ id, label: id })) }
+            ...(typeof prompt === 'string' ? { prompt } : {}), candidates: [...candidates].map(([id, option]) => ({
+              id, label: typeof option === 'number' ? `${option} 号位` : String(state.definitions.get(id)?.name ?? id),
+            })) }
           state.choice = { window, save: step.save, candidates }
           break
         }
@@ -733,7 +739,7 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
         state.inquiry = window
         state.answers.push({ seat: context.seat, roleId: context.roleId, target: ask.target, question: ask.question, answer: null })
         const next: RuleWindow = { id: `mechanism-${++state.nextWindow}`, actor: ask.target, expiresAt: now + 120_000,
-          candidates: ask.candidates.map(id => ({ id, label: id })) }
+          prompt: ask.question, candidates: ask.candidates.map(id => ({ id, label: String(state.definitions.get(id)?.name ?? id) })) }
         state.choice = { window: next, save: '', candidates: new Map(ask.candidates.map(id => [id, id])) }
         events.push({ audience: [ask.target, 'moderator'], data: { type: 'rule.effect', kind: 'ability-question', data: { text: ask.question } } })
         return { state, windows: [next], events }

@@ -44,8 +44,13 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; font: .78rem/1.
 .archive-note { border-top: 1px solid var(--edge); }
 .grimoire table { border-collapse: collapse; width: 100%; text-align: left; font-size: .8rem; table-layout: fixed; }
 .grimoire th, .grimoire td { padding: .55rem .45rem; border-bottom: 1px solid var(--edge); overflow-wrap: anywhere; }
-.grimoire th:nth-child(2) { width: 43%; }
+.grimoire th:first-child { width: 14%; }
+.grimoire th:nth-child(2) { width: 31%; }
 .grimoire th { color: var(--muted); font-weight: 500; }
+.role-detail { display: block; color: var(--muted); }
+.role-markers { list-style: none; display: flex; flex-wrap: wrap; gap: .28rem; padding: 0; margin: 0; }
+.role-markers li { padding: .12rem .35rem; background: #25383b; border-radius: 4px; }
+.role-markers .status-token { color: #ffe2a7; background: #443723; }
 .grimoire-data summary { padding: .9rem; color: var(--accent); }
 .grimoire-data pre { max-height: 32rem; overflow: auto; }
 .access { width: min(28rem, 100%); margin: 9vh auto 0; padding: 0 1rem; }

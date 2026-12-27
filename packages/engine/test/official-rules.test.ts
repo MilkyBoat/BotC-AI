@@ -117,19 +117,21 @@ test('official opening information stays bounded at fifteen players and private'
 
 test('official slayer can defer and then shoot in the same day', () => {
   const game = scenario(['1_1', '1_12', ...idle], [set('phase', 'day'), call('day')])
-  game.choose('moderator', '玩家发动技能')
-  game.choose('moderator', '2')
+  game.choose(1, '开始提名')
+  game.choose(1, '跳过提名')
+  game.choose(2, '发动技能')
   game.choose(2, '暂不使用')
-  game.choose('moderator', '玩家发动技能')
-  game.choose('moderator', '2')
+  game.choose(2, '发动技能')
   game.choose(2, '1')
   assert.deepEqual(game.effects().find(event => event.kind === 'game-over')?.data, { winner: 'good' })
 })
 
 test('official virgin executes the nominator and cancels the ballot', () => {
   const game = scenario(['1_1', '1_13', ...idle], [set('phase', 'day'), call('day')])
-  game.choose('moderator', '2')
-  game.choose('moderator', '3')
+  game.choose(1, '开始提名')
+  game.choose(1, '跳过提名')
+  game.choose(2, '跳过提名')
+  game.choose(3, '2')
   assert(!game.effects().some(event => event.kind === 'ballot-opened'))
   assert(game.effects().some(event => event.kind === 'player-died' &&
     (event.data as { player: number }).player === 3))
@@ -169,7 +171,8 @@ test('official poisoned mayor does not win when the poisoner clears poison earli
     const poisoner = reverse ? 2 : 1, mayor = reverse ? 1 : 2
     const game = scenario(deal, [set('alive', [1, 2, 3]), set('poisoned', [mayor]),
       set(`1_5:${poisoner}:target`, mayor), set('phase', 'day'), call('day'), emit('continued', true)])
-    game.choose('moderator', '结束白天')
+    game.choose(1, '开始提名')
+    for (const player of [1, 2, 3]) game.choose(player, '跳过提名')
     assert(!game.effects().some(event => event.kind === 'game-over'))
     assert(game.effects().some(event => event.kind === 'continued'))
   }

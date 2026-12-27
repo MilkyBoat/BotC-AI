@@ -5,6 +5,7 @@ import { parseArgs } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { parseScriptJson } from '../../../../packages/script-format/src/index.ts'
 import type { ScriptDocument } from '../../../../packages/script-format/src/index.ts'
+import { readRoleTiming } from '../../../../packages/script-format/src/role-timing.ts'
 import { mechanismExtractionSchema } from '../../../../packages/engine/src/mechanism-schema.ts'
 import { mechanismScriptDigest, readBaseMechanisms, readMechanismRules, scriptForRoles } from '../../../../packages/engine/src/mechanism-rules.ts'
 import { mergeRoleLibrary, readRoleLibrary, roleVersion } from '../../../../packages/engine/src/role-library.ts'
@@ -100,7 +101,10 @@ async function main() {
     await writeFile(values.prepare, JSON.stringify({ format: 'role-generation-request/1', instructions: mechanismInstructions,
       context: { script: { entries: selected.map(role => role.source) }, scripts: documents.map(item => ({ source: item.source, path: item.path,
         metadata: item.document.metadata, scriptDigest: mechanismScriptDigest(item.document) })), referenceRoles: document.source, roleTexts,
-        versions: selected.map(role => ({ id: role.id, version: roleVersion(role.source as Exclude<typeof role.source, string>) })),
+        versions: selected.map(role => {
+          const definition = role.source as Exclude<typeof role.source, string>
+          return { id: role.id, version: roleVersion(definition), timing: readRoleTiming(definition.ability) }
+        }),
         gameContract: game.contract, flows: game.flows.map(flow => flow.id) },
       schema: mechanismExtractionSchema(ids, inputs), scriptDigest: mechanismScriptDigest(document), game }, null, 2) + '\n', { flag: 'wx' })
     console.log(JSON.stringify({ output: values.prepare, roles: selected.length, provider: 'current-session' }))

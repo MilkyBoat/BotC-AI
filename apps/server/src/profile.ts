@@ -25,6 +25,8 @@ export function createTableProfile(script: ScriptDocument, rules: MechanismRules
   return {
     title,
     seats,
+    roleNames: Object.fromEntries(script.roles.flatMap(({ id, source }) =>
+      typeof source === 'object' && typeof source.name === 'string' ? [[id, source.name]] : [])),
     start(at) {
       const result = build(at)
       return result.ok ? result.match : null

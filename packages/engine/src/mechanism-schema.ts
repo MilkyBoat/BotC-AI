@@ -17,7 +17,7 @@ export type Hook = typeof hooks[number]
 export type Step =
   | { op: 'set'; key: Expression; value: Expression }
   | { op: 'emit'; audience: Expression; kind: string; data: Expression }
-  | { op: 'choose'; actor: Expression; candidates: Expression; save: string; timeoutMs: number }
+  | { op: 'choose'; actor: Expression; candidates: Expression; save: string; timeoutMs: number; prompt?: Expression }
   | { op: 'if'; test: Expression; yes: Step[]; no: Step[] }
   | { op: 'loop'; test: Expression; steps: Step[] }
   | { op: 'each'; items: Expression; save: string; steps: Step[] }
@@ -57,6 +57,7 @@ const ref = (name: string) => ({ $ref: `#/$defs/${name}` })
 const expression = ref('expression')
 const steps = arr(ref('step'))
 const step = (op: Step['op'], fields: Record<string, object> = {}) => obj({ op: enm([op]), ...fields })
+const choice = step('choose', { actor: expression, candidates: expression, save: str, timeoutMs: { type: 'integer' } })
 
 const definitions = {
   expression: { anyOf: [
@@ -67,7 +68,7 @@ const definitions = {
   step: { anyOf: [
     step('set', { key: expression, value: expression }),
     step('emit', { audience: expression, kind: str, data: expression }),
-    step('choose', { actor: expression, candidates: expression, save: str, timeoutMs: { type: 'integer' } }),
+    { ...choice, properties: { ...choice.properties, prompt: expression } },
     step('if', { test: expression, yes: steps, no: steps }),
     step('loop', { test: expression, steps }),
     step('each', { items: expression, save: str, steps }),

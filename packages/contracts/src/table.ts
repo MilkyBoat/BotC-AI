@@ -59,6 +59,7 @@ export interface TableView {
   host: number
   epoch: number
   members: TableMember[]
+  roleNames?: Readonly<Record<string, string>>
   rule: RuleView | null
   agentConversation?: AgentConversationOpportunity
   events: TableEvent[]

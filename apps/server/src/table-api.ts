@@ -280,6 +280,7 @@ export function createTableApi({
       const actor = new URL(request.url ?? '/', 'http://localhost').searchParams.get('actor') ?? 'moderator'
       send(response, 200, {
         roomId, title: profile.title, capturedAt: now(), worker: observation?.worker ?? 'waiting',
+        ...(profile.roleNames ? { roleNames: profile.roleNames } : {}),
         agents: observation?.agents.map(agent => ({
           ...agent, events: String(agent.actor) === actor ? agent.events : [],
           active: agent.events.findLast(event => event.event === 'decision_started' || event.event === 'decision_ended')?.event === 'decision_started',
