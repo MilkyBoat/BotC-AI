@@ -105,7 +105,7 @@ interface State {
   effects: Map<string, { sourceSeat: number; roleId: string; target: number; status: string; expires: EffectExpiry; policy: EffectPolicy }>
   winHolds: Map<number, string>
   adjudications: Set<string>
-  intervention: { window: RuleWindow; frames: Frame[]; choice: State['choice']; ownerAlive: boolean; ownerRole: string | null; dayOpen: Value } | null
+  intervention: { window: RuleWindow; frames: Frame[]; choice: State['choice']; inquiry: State['inquiry']; ownerAlive: boolean; ownerRole: string | null; dayOpen: Value } | null
   pendingEvents: RuleTransition<State>['events'][number][]
   dirtyIdentity: Set<number>
   /** 正在等待玩家作答的询问窗口，记录所属技能与答案下标，避免角色之间串答。 */
@@ -401,12 +401,22 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
       if (requiredHooks.includes(context.hook as Hook)) {
         const skillId = state.skillWindows.get(window.id) ?? window.id
         const needed = Math.max(1, requiredChoices(context.roleId, context.hook as Hook))
-        const answered = state.answers.filter((answer, index) =>
-          state.answerMeta[index]?.skillId === skillId && answer.answer !== null).length
-        if (answered < needed) return { issue: 'choice_required' }
+        const answers = state.answers.filter((answer, index) =>
+          state.answerMeta[index]?.skillId === skillId && answer.answer !== null)
+        if (answers.length < needed) return { issue: 'choice_required' }
+        // 修改角色的裁定必须与本次取得的选人、选角两条答案一致；直接核对答案值，不解析问句。
+        for (const [index, tool] of ruling.tools.entries()) {
+          if (tool.op !== 'role') continue
+          const values = answers.map(answer => answer.answer)
+          const seatChosen = values.some(value => String(value) === String(tool.target))
+          const roleChosen = values.some(value => String(value) === String(tool.roleId))
+          if (!seatChosen || !roleChosen) return { issue: 'choice_required', operation: index + 1 }
+        }
       }
     }
-    const owned = new Map([...state.tokens, ...state.effects].map(([id, token]) => [id, token.sourceSeat]))
+    // 标记与效果的归属同时看来源席位和来源角色：同席换了角色或复制能力，不能撤掉其它角色创建的效果。
+    const owned = new Map([...state.tokens, ...state.effects].map(([id, token]) => [id, `${token.sourceSeat}:${token.roleId}`]))
+    const mine = `${context.seat}:${context.roleId}`
     for (const [index, tool] of ruling.tools.entries()) {
       const operation = index + 1
       if ('target' in tool && !state.roster.has(tool.target)) return { issue: 'target', operation }
@@ -431,12 +441,12 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
       if (tool.op === 'death' && context.hook !== 'beforeDeath' || tool.op === 'vote' && context.hook !== 'afterVote' ||
           tool.op === 'nomination' && context.hook !== 'nomination') return { issue: 'hook', operation }
       if (tool.op === 'mark' || tool.op === 'effect') {
-        if (owned.has(tool.id) && ruling.mode !== 'exception' && owned.get(tool.id) !== context.seat) return { issue: 'ownership', operation }
-        owned.set(tool.id, context.seat)
+        if (owned.has(tool.id) && ruling.mode !== 'exception' && owned.get(tool.id) !== mine) return { issue: 'ownership', operation }
+        owned.set(tool.id, mine)
       }
       if (tool.op === 'remove') {
         if (!owned.has(tool.id)) return { issue: 'missing_mark', operation }
-        if (ruling.mode !== 'exception' && owned.get(tool.id) !== context.seat) return { issue: 'ownership', operation }
+        if (ruling.mode !== 'exception' && owned.get(tool.id) !== mine) return { issue: 'ownership', operation }
         owned.delete(tool.id)
       }
     }
@@ -795,6 +805,8 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
         // 介入恢复的窗口沿用原技能会话，之前取得的答案仍属于同一次技能。
         const suspendedSkill = state.skillWindows.get(suspended.choice.window.id)
         if (suspendedSkill) state.skillWindows.set(resumedId, suspendedSkill)
+        // 原技能正在等待的玩家询问一并恢复，答案仍写回原技能的那一条记录。
+        if (suspended.inquiry) state.inquiry = suspended.inquiry
       }
     }
     let delivered = events
@@ -864,14 +876,14 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
       if (state.intervention || state.choice?.window.id !== window.id || window.adjudication || !state.roster.has(sourceSeat)) return null
       const role = roles.get(state.roster.get(sourceSeat)!)!
       if (!role.adjudication) return null
-      state.intervention = { window, frames: state.frames, choice: state.choice,
+      state.intervention = { window, frames: state.frames, choice: state.choice, inquiry: state.inquiry,
         ownerAlive: typeof window.actor === 'number' && alive(state, window.actor),
         ownerRole: typeof window.actor === 'number' ? state.roster.get(window.actor)! : null,
         dayOpen: state.variables.get('dayOpen') ?? null }
       state.frames = []
-      const priorWindow = state.choice.window.id
+      // 原询问随玩家窗口一起挂起；介入若自己发问，走介入自己的询问会话，不覆盖原技能。
+      state.inquiry = null
       pause(state, rulingWindow(state, sourceSeat, 'intervention', now))
-      state.skillWindows.set(state.choice!.window.id, state.skillWindows.get(priorWindow) ?? priorWindow)
       return { state, windows: [state.choice!.window], events: [{ audience: ['moderator'],
         data: { type: 'rule.effect', kind: 'adjudication-intervention', data: { sourceSeat, roleId: role.id, reason } } }] }
     },

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
-import type { GrimoireTool, RuleRuling, RuleViewer } from '../../contracts/src/rules.ts'
+import type { GrimoireTool, RuleActor, RuleRuling, RuleViewer } from '../../contracts/src/rules.ts'
 import { parseScriptJson } from '../../script-format/src/index.ts'
 import { createMechanismModule } from '../src/mechanism-rules.ts'
 import type { Expression, Hook, Step } from '../src/mechanism-schema.ts'
@@ -63,7 +63,11 @@ function fixture(file: string, deal: string[], start: Step[]) {
   const check = (id: string, reason = '复核当前真实存活和能力，本次没有需要暂停或改写的特殊胜负。') => {
     while (view().windows[0]?.adjudication?.hook === 'checkWin') ruling(id, 'checkWin', [], reason)
   }
-  return { match, view, ruling, choose, check, effects, effect }
+  return { match, view, ruling, choose, check, effects, effect, now: () => now,
+    dispatch: (actor: RuleActor, action: unknown, at: number, id = `extra-${++now}`) => {
+      if (at > now) now = at
+      return match.dispatch(actor, { requestId: id, epoch: 0, action }, now)
+    } }
 }
 
 const bmr = '#黯月初升.json'
@@ -254,14 +258,27 @@ test('官方麻脸巫婆变更未在场角色并安排新角色个人首夜', ()
   game.ruling('3_52', 'night', [{ op: 'wake', target: 1, awake: true },
     { op: 'role', target: 2, roleId: '3_71' }, { op: 'schedule', target: 2, hook: 'firstNight' },
   ], '麻脸巫婆清醒健康把艺术家变为未在场筑梦师，不改变善良阵营，补个人首夜信息。')
-  game.ruling('3_71', 'firstNight', [{ op: 'ask', target: 2, candidates: ['3', '4', '5'], question: '选择筑梦师目标。' }], '新筑梦师应取得自己的目标选择。')
+  // 新任筑梦师的个人首夜走既有自动步骤：本人窗口选目标，主持从善良与邪恶角色池各选一个。
+  assert.equal(game.view().windows.some(w => w.adjudication?.roleId === '3_71'), false, '筑梦师不再有主持裁定窗口')
+  const targetWindow = game.view(2).windows[0]!
+  assert.equal(targetWindow.actor, 2, '新筑梦师本人选目标')
+  assert.equal(targetWindow.candidates.some(c => c.id === '2'), false, '不能选自己')
   game.choose(2, '3')
-  game.ruling('3_71', 'firstNight', [{ op: 'wake', target: 2, awake: true },
-    { op: 'message', audience: [2, 'moderator'], text: '3号是女裁缝或女巫。' },
-  ], '提供真实善良角色女裁缝和错误邪恶角色女巫。')
+  for (let step = 0; step < 4; step++) {
+    const roleWindow = game.view('moderator').windows[0]
+    if (!roleWindow) break
+    assert.equal(roleWindow.adjudication, undefined, '主持从合法角色候选窗口中选角色，不是裁定')
+    game.choose('moderator', roleWindow.candidates[0]!.id)
+    if (game.effects(2).some(event => event.kind === 'dreamer')) break
+  }
   assert.deepEqual(game.effect('changed-role'), ['3_71', 'good'])
   assert(game.effects(2).some(event => event.kind === 'identity' && (event.data as { roleId: string }).roleId === '3_71'))
   assert(!game.effects(3, otherCursor).some(event => event.kind === 'identity' || event.kind === 'ability-answer' || event.kind === 'adjudicated-message'))
+  const dream = game.effects(2, otherCursor).filter(event => event.kind === 'dreamer')
+  assert.equal(dream.length, 1, '筑梦师结构化结果发给本人与主持')
+  assert.equal((dream[0]?.data as { player: number }).player, 3, '结果针对本次所选目标')
+  assert(!game.effects(1).some(event => event.kind === 'dreamer'), '裁判者看到结构化结果')
+  assert(!game.effects(3, otherCursor).some(event => event.kind === 'dreamer'), '其它席位看不到梦示')
 })
 
 test('官方涡流无处决白天邪胜：日终由自动步骤直接判邪恶，不再有主持窗口', () => {
@@ -396,45 +413,40 @@ test('亡骨魔夜间无人作答时超时不产生死亡', () => {
   assert.equal(killed.length, 0, '未作答不产生死亡')
 })
 
-test('筑梦师每夜必须先取得本次选择才可结算，旧夜答案不再进入新夜裁定', () => {
-  const game = fixture(sav, ['3_71', '3_62', '3_64', '3_61', '3_51'], [
-    set('dayNumber', 2), set('phase', 'night'), hook('night', [1]), emit('night-end', true), wait(),
-  ])
-  const first = game.view().windows[0]!
-  assert.equal(first.adjudication?.roleId, '3_71')
-  assert.equal(first.adjudication?.hook, 'night')
-  // 无本次选择直接结算被拒。
-  const premature = game.match.dispatch('moderator', { requestId: 'no-choice', epoch: 0,
-    action: { type: 'rule.adjudicate', windowId: first.id, ruling: { mode: 'normal', reason: '尚未选择直接发信息',
-      sources: [first.adjudication!.sources![0]!], tools: [] } } }, 5)
-  assert.deepEqual(premature, { ok: false, requestId: 'no-choice', code: 'NOT_ALLOWED',
-    adjudication: { issue: 'choice_required' } })
-  // 询问本人并作答后，同一窗口结算通过。
-  game.ruling('3_71', 'night', [{ op: 'ask', target: 1, candidates: ['2', '3'], question: '筑梦师请选择目标' }], '先取得本人选择')
+test('筑梦师每夜由本人自动窗口选目标，未选或超时就不发信息，也不沿用旧目标', () => {
+  const deal = ['3_71', '3_62', '3_64', '3_61', '3_51']
+  const game = fixture(sav, deal, [set('dayNumber', 2), set('phase', 'night'), hook('night', [1]), emit('night-end', true), wait()])
+  const target = game.view(1).windows[0]!
+  assert.equal(target.actor, 1)
+  assert.equal(target.candidates.some(c => c.id === '1'), false, '不能选自己')
   game.choose(1, '2')
-  const resumed = game.view().windows[0]!
-  assert.equal(resumed.adjudication?.roleId, '3_71')
-  assert.equal((game.view().grimoire as { answers: { answer: string }[] }).answers.length, 1)
-  game.ruling('3_71', 'night', [{ op: 'message', audience: [1], text: '2号是艺术家或洗脑师。' }], '按本次选择发信息')
-  // 进入下一夜：上一夜已消费的答案不再出现，也不能复用。
-  const next = fixture(sav, ['3_71', '3_62', '3_64', '3_61', '3_51'], [
-    set('dayNumber', 2), set('phase', 'night'), hook('night', [1]), emit('night-end', true), wait(),
-  ])
-  next.ruling('3_71', 'night', [{ op: 'ask', target: 1, candidates: ['2', '3'], question: '筑梦师请选择目标' }], '第 2 夜选择')
-  next.choose(1, '2')
-  next.ruling('3_71', 'night', [{ op: 'message', audience: [1], text: '第 2 夜信息。' }], '第 2 夜结算')
-  const night3 = fixture(sav, ['3_71', '3_62', '3_64', '3_61', '3_51'], [
-    set('dayNumber', 3), set('phase', 'night'), hook('night', [1]), emit('night-end', true), wait(),
-  ])
-  const window3 = night3.view().windows[0]!
-  assert.equal(window3.adjudication?.roleId, '3_71')
-  assert.equal(window3.adjudication?.hook, 'night')
-  assert.equal((night3.view().grimoire as { answers: unknown[] }).answers.length, 0, '新夜窗口没有旧答案')
-  const noChoice = night3.match.dispatch('moderator', { requestId: 'night3-no-choice', epoch: 0,
-    action: { type: 'rule.adjudicate', windowId: window3.id, ruling: { mode: 'normal', reason: '复用旧选择直接发信息',
-      sources: [window3.adjudication!.sources![0]!], tools: [] } } }, 5)
-  assert.equal(noChoice.ok, false)
-  assert.equal(noChoice.ok === false && noChoice.code, 'NOT_ALLOWED')
+  // 主持干净地只在合法角色池里选：一个善良、一个邪恶，且二者其一为目标真实角色。
+  const picks: string[] = []
+  for (let step = 0; step < 4; step++) {
+    const roleWindow = game.view('moderator').windows[0]
+    if (!roleWindow) break
+    assert.equal(roleWindow.adjudication, undefined, '善恶角色由既有自动候选窗口选择')
+    assert.equal(roleWindow.candidates.length > 0, true)
+    picks.push(roleWindow.candidates[0]!.id)
+    game.choose('moderator', roleWindow.candidates[0]!.id)
+    if (game.effects(1).some(event => event.kind === 'dreamer')) break
+  }
+  assert(picks.length >= 1 && picks.length <= 2, '主持至多各从善恶池选一次')
+  const dream = game.effects(1).filter(event => event.kind === 'dreamer')
+  assert.equal(dream.length, 1)
+  const shown = dream[0]?.data as { player: number; goodRole: string; evilRole: string }
+  assert.equal(shown.player, 2)
+  assert(picks.includes(shown.goodRole) || picks.includes(shown.evilRole), '结果取自本次主持选出的角色')
+  assert(!game.effects(2).some(event => event.kind === 'dreamer'), '信息只私下发本人和主持')
+
+  // 接下来一整夜没有选目标（超时推进）：不发信息，也不复用上一夜的目标。
+  const night3 = fixture(sav, deal, [set('dayNumber', 3), set('phase', 'night'), hook('night', [1]), emit('night-end', true)])
+  const choice = night3.view(1).windows[0]!
+  assert.equal(choice.actor, 1)
+  const tick = night3.match.dispatch('system', { requestId: 'dreamer-skip', epoch: 0, action: { type: 'tick' } }, choice.expiresAt)
+  assert.equal(tick.ok, true)
+  assert.equal(night3.match.view('moderator', choice.expiresAt).events
+    .filter(event => event.data.type === 'rule.effect' && event.data.kind === 'dreamer').length, 0, '没选目标就不发信息')
 })
 
 test('麻脸巫婆两段问答都保留，完成本次裁定才一起消费，不串到其它角色', () => {
@@ -461,31 +473,21 @@ test('麻脸巫婆两段问答都保留，完成本次裁定才一起消费，�
 })
 
 test('同一夜不同角色各有自己的问答会话，答案不互相可见', () => {
-  const deal = ['3_71', '3_62', '3_52', '3_61', '3_51']
-  const game = fixture(sav, deal, [set('dayNumber', 2), set('phase', 'night'), hook('night', [1]), wait()])
-  // 麻脸巫婆先裁定（序更早），完成问答；随后筑梦师窗口看不到她的答案。
-  let guard = 0
-  while (game.view().windows[0]?.adjudication?.roleId !== '3_71') {
-    const current = game.view().windows[0]!
-    assert(current?.adjudication, '缺少预期裁定窗口')
-    if (current.adjudication!.roleId === '3_52') {
-      game.ruling('3_52', 'night', [{ op: 'ask', target: 3, candidates: ['1', '2'], question: '选择目标玩家' }], '麻脸询问')
-      game.choose(3, '1')
-      game.ruling('3_52', 'night', [{ op: 'ask', target: 3, candidates: ['3_71'], question: '选择角色' }], '第二段')
-      game.choose(3, '3_71')
-      const answers = (game.view().grimoire as { answers: unknown[] }).answers
-      assert.equal(answers.length, 2)
-      game.ruling('3_52', 'night', [], '不改变角色结束本次')
-    } else game.ruling(current.adjudication!.roleId, current.adjudication!.hook, [], '无操作')
-    assert(++guard < 20)
-  }
-  const dreamer = game.view().windows[0]!
-  assert.equal(dreamer.adjudication?.roleId, '3_71')
-  assert.equal((game.view().grimoire as { answers: unknown[] }).answers.length, 0, '筑梦师窗口不含麻脸的答案')
-  const premature = game.match.dispatch('moderator', { requestId: 'dreamer-no-choice', epoch: 0,
-    action: { type: 'rule.adjudicate', windowId: dreamer.id, ruling: { mode: 'normal', reason: '没有本次选择直接发信息',
-      sources: [dreamer.adjudication!.sources![0]!], tools: [] } } }, 5)
-  assert.equal(premature.ok, false)
+  const deal = ['3_52', '3_64', '3_61', '3_53', '3_51']
+  const game = fixture(sav, deal, [set('dayNumber', 2), set('phase', 'night'), hook('night', [1, 2]), wait()])
+  // 麻脸巫婆把 4 号（洗脑师）改成筑梦师，自己的两段问答先结算完成。
+  const first = game.view().windows[0]!
+  assert.equal(first.adjudication?.roleId, '3_52')
+  game.ruling('3_52', 'night', [{ op: 'ask', target: 1, candidates: ['2', '3', '4', '5'], question: '选择目标玩家' }], '第一段：选人')
+  game.choose(1, '4')
+  game.ruling('3_52', 'night', [{ op: 'ask', target: 1, candidates: ['3_71'], question: '选择角色' }], '第二段：选角')
+  game.choose(1, '3_71')
+  assert.equal((game.view().grimoire as { answers: unknown[] }).answers.length, 2)
+  game.ruling('3_52', 'night', [{ op: 'role', target: 4, roleId: '3_71' }], '按两答结算')
+  // 下一名角色（女裁缝）的裁定窗口看不到麻脸巫婆的两段答案。
+  const next = game.view().windows[0]!
+  assert.equal(next.adjudication?.roleId, '3_64', '轮到女裁缝的裁定窗口')
+  assert.equal((game.view().grimoire as { answers: unknown[] }).answers.length, 0, '其它角色的窗口不含麻脸的答案')
 })
 
 test('亡骨魔被压制时不打开夜间自动窗口、不产生击杀，已死爪牙不重复发 pending', () => {
@@ -558,4 +560,50 @@ test('亡骨魔只对本次真正杀死的存活爪牙发保留待办，已死�
   const emitted = liveMinion.effects().filter(event => event.kind === 'vigormortis-pending')
   assert.equal(emitted.length, 1, '活着的爪牙被杀死仍应发出保留能力待办')
   assert.deepEqual(emitted[0]?.data, { minion: 2 })
+})
+
+test('亡骨魔夜间窗口有明确题干，选自己仍是合法候选', () => {
+  const deal = ['3_50', '3_67', '3_68', '3_65', '3_52']
+  const game = fixture(sav, deal, [set('dayNumber', 2), set('phase', 'night'), hook('night', [1]), wait()])
+  const choice = game.view(1).windows[0]!
+  assert.equal(choice.actor, 1)
+  assert.match(choice.prompt ?? '', /杀/, '窗口应有明确的行动题干')
+  assert.equal(choice.candidates.some(candidate => candidate.id === '1'), true, '选择自己本身是合法候选，不是非法动作')
+})
+
+test('麻脸巫婆问答进行中被介入打断，介入结束后原问答仍可作答并结算', () => {
+  const deal = ['3_52', '3_64', '3_61', '3_65', '3_51']
+  const game = fixture(sav, deal, [set('dayNumber', 2), set('phase', 'night'), hook('night', [1]), emit('night-end', true), wait()])
+  const first = game.view().windows[0]!
+  assert.equal(first.adjudication?.roleId, '3_52')
+  // 第一段：选玩家，玩家作答并回到原技能裁定
+  game.ruling('3_52', 'night', [{ op: 'ask', target: 1, candidates: ['2', '3'], question: '选择目标玩家' }], '第一段')
+  game.choose(1, '2')
+  // 第二段：选角色，玩家还未作答时，主持用另一角色介入处理（例如畸形秀演员）
+  game.ruling('3_52', 'night', [{ op: 'ask', target: 1, candidates: ['3_71'], question: '选择角色' }], '第二段')
+  const pending = game.view(1).windows[0]!
+  assert.equal(pending.actor, 1)
+  const intervenable = game.dispatch('moderator', { type: 'rule.intervene', windowId: pending.id, sourceSeat: 4, reason: '临时裁定' },
+    game.now() + 1, 'intervene-now')
+  assert.equal(intervenable.ok, true, JSON.stringify(intervenable))
+  // 介入裁决由 4 号（博学者）按自己的资料完成，不碰麻脸巫婆的问答。
+  const interventionWindow = game.view().windows[0]!
+  assert.equal(interventionWindow.adjudication?.hook, 'intervention')
+  const roles = (game.view().grimoire as { players: { seat: number; roleId: string }[] }).players
+  assert.equal(roles.find(player => player.seat === 4)?.roleId, '3_65')
+  const done = game.dispatch('moderator', { type: 'rule.adjudicate', windowId: interventionWindow.id,
+    ruling: { mode: 'exception', reason: '介入无效果记录', sources: [interventionWindow.adjudication!.sources![0]!], tools: [] } },
+    game.now() + 1, 'intervention-done')
+  assert.equal(done.ok, true, JSON.stringify(done))
+  // 介入结束后，原麻脸巫婆的选角询问仍在，玩家可以作答，并按两段答案结算。
+  const resumed = game.view(1).windows[0]!
+  assert(resumed, '介入结束后应恢复原玩家的询问窗口')
+  assert(resumed.candidates.some(candidate => candidate.id === '3_71'), '恢复的是原技能的选角候选')
+  game.choose(1, '3_71')
+  const settle = game.view().windows[0]!
+  assert.equal(settle.adjudication?.roleId, '3_52')
+  const answers = (game.view().grimoire as { answers: { answer: unknown }[] }).answers
+  assert.deepEqual(answers.map(item => item.answer), ['2', '3_71'], '两段答案都保留')
+  game.ruling('3_52', 'night', [{ op: 'role', target: 2, roleId: '3_71' }], '按两段答案结算')
+  assert.equal((game.view().grimoire as { answers: unknown[] }).answers.length, 0)
 })

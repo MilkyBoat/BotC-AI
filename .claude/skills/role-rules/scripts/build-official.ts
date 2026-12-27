@@ -392,7 +392,7 @@ async function addOfficialAdjudication(library: RoleLibrary) {
   for (const role of library.roles) {
     if (role.definition.team === 'traveler') continue
     const { mechanism, definition } = role
-    if ((mechanism.id.startsWith('1_') && !mechanism.gaps.length) || ['2_37', '3_51'].includes(mechanism.id)) continue
+    if ((mechanism.id.startsWith('1_') && !mechanism.gaps.length) || ['2_37', '3_51', '3_71'].includes(mechanism.id)) continue
     const guidance = adjudicatedRoles[mechanism.id]
     if (!guidance) throw new Error(`角色 ${mechanism.id} 缺少官方裁定触发与说明`)
     const name = String(definition.name)
@@ -420,11 +420,15 @@ function applyVigormortisAuto(library: RoleLibrary) {
   if (!role?.mechanism.adjudication) return
   role.mechanism.adjudication.autoHooks = ['night']
   role.mechanism.adjudication.hooks = role.mechanism.adjudication.hooks.filter(hook => hook !== 'night')
+  const choose = role.mechanism.steps.night.find(step => step.op === 'choose')
+  if (choose?.op === 'choose') {
+    choose.prompt = '亡骨魔，请选择今晚要杀死的玩家（可选任意玩家，包括自己；不行动可等待超时或跳过）'
+  }
 }
 
-/** 筑梦师和麻脸巫婆的夜间结算必须先取得本人本次技能的选择；其它阶段保持原样。 */
+/** 麻脸巫婆的夜间结算必须先取得本人本次技能的选择；其它阶段保持原样。 */
 function applyChoiceRequirements(library: RoleLibrary) {
-  const requirements: Record<string, ('firstNight' | 'night')[]> = { '3_71': ['firstNight', 'night'], '3_52': ['night'] }
+  const requirements: Record<string, ('firstNight' | 'night')[]> = { '3_52': ['night'] }
   for (const [id, hooks] of Object.entries(requirements)) {
     const role = library.roles.find(item => item.mechanism.id === id)
     if (role?.mechanism.adjudication) role.mechanism.adjudication.requiresChoice = hooks

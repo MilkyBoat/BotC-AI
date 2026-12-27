@@ -450,3 +450,21 @@ test('夜间受压制的裁定角色仍处理被动效果，但不会默认登�
   const grimoire = game.view().grimoire as { players: { seat: number; statuses: string[] }[] }
   assert(grimoire.players.find(player => player.seat === 3)!.statuses.includes('poisoned'))
 })
+
+test('同一席位换角色后，旧角色创建的效果不能被新角色裁定撤掉', () => {
+  const game = fixture([mediated('judge', ['day']), mediated('second', ['day']), automatic('demon')], [
+    hook('day', [1]), hook('day', [1]), wait(),
+  ])
+  // judge 在自己的窗口里创建毒来源，并把同一席位换成 second。
+  game.adjudicate([poison('judge-own-poison', 3), { op: 'role', target: 1, roleId: 'second' }])
+  const window = game.window()
+  assert.equal(window.adjudication?.roleId, 'second')
+  const receipt = game.match.dispatch('moderator', { requestId: 'remove-other-role', epoch: 0,
+    action: { type: 'rule.adjudicate', windowId: window.id,
+      ruling: { mode: 'normal', reason: '新角色尝试撤销旧来源效果', sources: [source],
+        tools: [{ op: 'remove', id: 'judge-own-poison' }] } } }, 10)
+  assert.equal(receipt.ok, false)
+  assert.deepEqual(receipt, { ok: false, requestId: 'remove-other-role', code: 'NOT_ALLOWED',
+    adjudication: { issue: 'ownership', operation: 1 } })
+  assert.deepEqual((game.view().grimoire as { effects: { id: string }[] }).effects.map(item => item.id), ['judge-own-poison'])
+})
