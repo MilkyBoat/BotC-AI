@@ -246,39 +246,47 @@ test('官方哲学家获得女裁缝能力：本人选角自动挂载能力，�
   }
 })
 
-test('官方麻脸巫婆变更未在场角色并安排新角色个人首夜', () => {
+test('哲学家醉酒来源跟随所选角色的持有者：原持有者换角后撤销，无关席位不受影响', () => {
+  const game = fixture(sav, ['3_63', '3_52', '3_64', '3_61', '3_51'], [
+    set('phase', 'night'), set('dayNumber', 2), hook('night', [1]), wait(), hook('night', [2]), wait(),
+  ])
+  // 哲学家选 3_64（女裁缝在场）：3 号醉酒。
+  game.choose(1, '3_64')
+  const statuses = () => (game.view().grimoire as { players: { seat: number; roleId: string; statuses: string[] }[] }).players
+  assert(statuses().find(player => player.seat === 3)?.statuses.includes('drunken'), '原持有者在场时醉酒')
+  game.choose('moderator', '继续')
+  // 麻脸巫婆把 3 号改成筑梦师：不再是该角色，来源醉酒随之撤销。
+  const seatChoice = game.view(2).windows.find(w => w.candidates.some(c => c.id === '3'))!
+  assert(seatChoice, '轮到麻脸巫婆本人选人')
+  game.choose(2, '3')
+  const roleChoice = game.view(2).windows.find(w => w.candidates.some(c => c.id === '3_71'))!
+  game.choose(2, '3_71')
+  assert.equal(statuses().find(player => player.seat === 3)?.roleId, '3_71')
+  assert.equal(statuses().find(player => player.seat === 3)?.statuses.includes('drunken'), false, '原持有者换角后不再醉酒')
+  assert.equal(statuses().find(player => player.seat === 4)?.statuses.includes('drunken'), false, '无关席位不受影响')
+})
+
+test('官方麻脸巫婆夜间自动选人、选角并直接执行换角，不靠主持文本或标记冒充结果', () => {
   const game = fixture(sav, ['3_52', '3_62', '3_64', '3_61', '3_51'], [
     set('phase', 'night'), set('dayNumber', 2), hook('night', [1]), emit('changed-role', [fn('role', 2), fn('alignment', 2)]), wait(),
   ])
-  game.ruling('3_52', 'night', [{ op: 'ask', target: 1, candidates: ['2', '3', '4', '5'], question: '选择要改变角色的玩家。' }], '麻脸巫婆选择玩家，尚未施加能力。')
+  // 麻脸巫婆本人先在自动窗口选人、选角，不再经主持裁定，也不允许主持自造文本绕过实际换角。
+  assert.equal(game.view().windows.some(w => w.adjudication?.roleId === '3_52' && w.adjudication.hook === 'night'), false,
+    '麻脸巫婆夜间不再有主持裁定窗口')
+  const seatChoice = game.view(1).windows[0]!
+  assert.equal(seatChoice.actor, 1)
+  assert.equal(seatChoice.adjudication, undefined)
+  assert(seatChoice.candidates.every(c => /^[1-9][0-9]*$/.test(c.id)), '第一段只给席位号')
   game.choose(1, '2')
-  game.ruling('3_52', 'night', [{ op: 'ask', target: 1, candidates: ['3_71'], question: '选择不在场角色。' }], '目标选择为2号，筑梦师不在场，允许选择。')
+  const roleChoice = game.view(1).windows.find(w => w.candidates.some(c => c.id === '3_71'))!
+  assert(roleChoice, '第二段候选是剧本角色 ID')
   game.choose(1, '3_71')
-  const otherCursor = game.view(3).cursor
-  game.ruling('3_52', 'night', [{ op: 'wake', target: 1, awake: true },
-    { op: 'role', target: 2, roleId: '3_71' }, { op: 'schedule', target: 2, hook: 'firstNight' },
-  ], '麻脸巫婆清醒健康把艺术家变为未在场筑梦师，不改变善良阵营，补个人首夜信息。')
-  // 新任筑梦师的个人首夜走既有自动步骤：本人窗口选目标，主持从善良与邪恶角色池各选一个。
-  assert.equal(game.view().windows.some(w => w.adjudication?.roleId === '3_71'), false, '筑梦师不再有主持裁定窗口')
-  const targetWindow = game.view(2).windows[0]!
-  assert.equal(targetWindow.actor, 2, '新筑梦师本人选目标')
-  assert.equal(targetWindow.candidates.some(c => c.id === '2'), false, '不能选自己')
-  game.choose(2, '3')
-  for (let step = 0; step < 4; step++) {
-    const roleWindow = game.view('moderator').windows[0]
-    if (!roleWindow) break
-    assert.equal(roleWindow.adjudication, undefined, '主持从合法角色候选窗口中选角色，不是裁定')
-    game.choose('moderator', roleWindow.candidates[0]!.id)
-    if (game.effects(2).some(event => event.kind === 'dreamer')) break
-  }
   assert.deepEqual(game.effect('changed-role'), ['3_71', 'good'])
-  assert(game.effects(2).some(event => event.kind === 'identity' && (event.data as { roleId: string }).roleId === '3_71'))
-  assert(!game.effects(3, otherCursor).some(event => event.kind === 'identity' || event.kind === 'ability-answer' || event.kind === 'adjudicated-message'))
-  const dream = game.effects(2, otherCursor).filter(event => event.kind === 'dreamer')
-  assert.equal(dream.length, 1, '筑梦师结构化结果发给本人与主持')
-  assert.equal((dream[0]?.data as { player: number }).player, 3, '结果针对本次所选目标')
-  assert(!game.effects(1).some(event => event.kind === 'dreamer'), '裁判者看到结构化结果')
-  assert(!game.effects(3, otherCursor).some(event => event.kind === 'dreamer'), '其它席位看不到梦示')
+  const grimoire = game.view().grimoire as { players: { seat: number; roleId: string; alignment: string }[] }
+  assert.equal(grimoire.players.find(player => player.seat === 2)?.roleId, '3_71', '实际角色已被改为所选角色')
+  assert.equal(grimoire.players.find(player => player.seat === 2)?.alignment, 'good', '换角不改阵营')
+  // 遗留：通用 assign 不重置新角色限次，也不为新角色补个人首夜行动；此项继续记在规则缺项，不伪装通过。
+  assert(!game.effects(2).some(event => event.kind === 'dreamer'), '换角后不会凭空生成筑梦师首夜信息')
 })
 
 test('官方涡流无处决白天邪胜：日终由自动步骤直接判邪恶，不再有主持窗口', () => {
@@ -449,45 +457,57 @@ test('筑梦师每夜由本人自动窗口选目标，未选或超时就不发�
     .filter(event => event.data.type === 'rule.effect' && event.data.kind === 'dreamer').length, 0, '没选目标就不发信息')
 })
 
-test('麻脸巫婆两段问答都保留，完成本次裁定才一起消费，不串到其它角色', () => {
-  const game = fixture(sav, ['3_52', '3_62', '3_64', '3_61', '3_51'], [
-    set('dayNumber', 2), set('phase', 'night'), hook('night', [1]), emit('night-end', true), wait(),
-  ])
-  const first = game.view().windows[0]!
-  assert.equal(first.adjudication?.roleId, '3_52')
-  game.ruling('3_52', 'night', [{ op: 'ask', target: 1, candidates: ['2', '3', '4', '5'], question: '选择要改变角色的玩家' }], '第一段：选玩家')
-  game.choose(1, '2')
-  const mid = game.view().windows[0]!
-  assert.equal(mid.adjudication?.roleId, '3_52')
-  assert.equal((game.view().grimoire as { answers: { answer: string }[] }).answers.length, 1, '第一段答案仍保留')
-  game.ruling('3_52', 'night', [{ op: 'ask', target: 1, candidates: ['3_71'], question: '选择不在场角色' }], '第二段：选角色')
-  game.choose(1, '3_71')
-  const settle = game.view().windows[0]!
-  assert.equal(settle.adjudication?.roleId, '3_52')
-  assert.equal((game.view().grimoire as { answers: { answer: string }[] }).answers.length, 2, '两段答案都在')
-  // 此时若有其它角色需要裁定，也看不到麻脸巫婆的答案。
-  game.ruling('3_52', 'night', [{ op: 'role', target: 2, roleId: '3_71' }], '按两段答案完成本次改变')
-  const after = game.view().grimoire as { answers: unknown[] }
-  assert.equal(after.answers.length, 0, '本次裁定完成后答案被消费')
-  assert.equal(game.effect('night-end'), true)
-})
-
-test('同一夜不同角色各有自己的问答会话，答案不互相可见', () => {
+test('麻脸巫婆的两段结构选择由本人自动窗口完成，选人、选角不串到其它角色', () => {
   const deal = ['3_52', '3_64', '3_61', '3_53', '3_51']
   const game = fixture(sav, deal, [set('dayNumber', 2), set('phase', 'night'), hook('night', [1, 2]), wait()])
-  // 麻脸巫婆把 4 号（洗脑师）改成筑梦师，自己的两段问答先结算完成。
-  const first = game.view().windows[0]!
-  assert.equal(first.adjudication?.roleId, '3_52')
-  game.ruling('3_52', 'night', [{ op: 'ask', target: 1, candidates: ['2', '3', '4', '5'], question: '选择目标玩家' }], '第一段：选人')
+  // 先露出的仍是麻脸巫婆的本人选人窗口（候选人只有席位号）。
+  const seatChoice = game.view(1).windows[0]!
+  assert.equal(seatChoice.actor, 1)
+  assert(seatChoice.candidates.every(c => /^[1-9][0-9]*$/.test(c.id)), '第一段只给席位号')
   game.choose(1, '4')
-  game.ruling('3_52', 'night', [{ op: 'ask', target: 1, candidates: ['3_71'], question: '选择角色' }], '第二段：选角')
+  // 随后是同一技能的选角窗口（候选全部是角色 ID），不会被其它角色插队。
+  const roleChoice = game.view(1).windows.find(w => w.candidates.some(c => c.id === '3_71'))!
+  assert(roleChoice, '第二段候选是角色 ID')
+  assert(roleChoice.candidates.every(c => c.id.includes('_')), '第二段只给角色 ID')
+  // 把 4 号（洗脑师）改成筑梦师；随后轮到女裁缝的主持裁定窗口。
   game.choose(1, '3_71')
-  assert.equal((game.view().grimoire as { answers: unknown[] }).answers.length, 2)
-  game.ruling('3_52', 'night', [{ op: 'role', target: 4, roleId: '3_71' }], '按两答结算')
-  // 下一名角色（女裁缝）的裁定窗口看不到麻脸巫婆的两段答案。
+  const grimoire = game.view().grimoire as { players: { seat: number; roleId: string }[] }
+  assert.equal(grimoire.players.find(player => player.seat === 4)?.roleId, '3_71')
   const next = game.view().windows[0]!
-  assert.equal(next.adjudication?.roleId, '3_64', '轮到女裁缝的裁定窗口')
-  assert.equal((game.view().grimoire as { answers: unknown[] }).answers.length, 0, '其它角色的窗口不含麻脸的答案')
+  assert.equal(next.adjudication?.roleId, '3_64', '随后轮到女裁缝的裁定')
+})
+
+test('洗脑师首夜自动选人、选角后只私下告知目标，不打开主持裁定窗口', () => {
+  const game = fixture(sav, ['3_53', '3_64', '3_62', '3_61', '3_51'], [
+    set('dayNumber', 1), set('phase', 'night'), hook('firstNight', [1]), emit('first-night-end', true), wait(),
+  ])
+  assert.equal(game.view().windows.some(w => w.adjudication?.roleId === '3_53' && w.adjudication.hook === 'firstNight'), false,
+    '洗脑师首夜改走自动窗口')
+  const seatChoice = game.view(1).windows[0]!
+  assert.equal(seatChoice.actor, 1)
+  game.choose(1, '2')
+  const roleChoice = game.view(1).windows.find(w => w.candidates.some(c => c.id === '3_62'))!
+  assert(roleChoice, '第二段候选是善良角色 ID')
+  game.choose(1, '3_62')
+  const g = game.effects(2).filter(event => event.kind === 'madness')
+  assert.equal(g.length, 1, '被疯狂者收到私下通知')
+  assert.equal(g[0]?.data && (g[0].data as { roleId: string }).roleId, '3_62')
+  assert(!game.effects(3).some(event => event.kind === 'madness'), '其他席位看不到')
+  // 疯狂只约束言行，不应给目标附加中毒/醉酒/失能等能力禁用状态。
+  const snapshot = game.view().grimoire as { players: { seat: number; statuses: string[] }[] }
+  assert.deepEqual(snapshot.players.find(player => player.seat === 2)?.statuses, [])
+})
+
+test('钟表匠首夜由现有确定性距离脚本给数，不再留给主持计算', () => {
+  const game = fixture(sav, ['3_72', '3_52', '3_64', '3_61', '3_51'], [
+    set('dayNumber', 1), set('phase', 'night'), hook('firstNight', [1]), emit('first-night-end', true), wait(),
+  ])
+  assert.equal(game.view().windows.some(w => w.adjudication?.roleId === '3_72' && w.adjudication.hook === 'firstNight'), false,
+    '钟表匠首夜不再打开主持裁定窗口')
+  const info = game.effects(1).filter(event => event.kind === 'clockmaker')
+  assert.equal(info.length, 1, '只向本人发送一次距离')
+  assert.deepEqual(info[0]?.data, { distance: 2 }, '2号爪牙与5号恶魔最近距离为2')
+  assert(!game.effects(2).some(event => event.kind === 'clockmaker'), '其他席位看不到钟表匠信息')
 })
 
 test('亡骨魔被压制时不打开夜间自动窗口、不产生击杀，已死爪牙不重复发 pending', () => {
@@ -568,42 +588,32 @@ test('亡骨魔夜间窗口有明确题干，选自己仍是合法候选', () =>
   const choice = game.view(1).windows[0]!
   assert.equal(choice.actor, 1)
   assert.match(choice.prompt ?? '', /杀/, '窗口应有明确的行动题干')
+  assert.doesNotMatch(choice.prompt ?? '', /跳过/, '候选没有跳过选项，题干不能声称可以主动跳过')
   assert.equal(choice.candidates.some(candidate => candidate.id === '1'), true, '选择自己本身是合法候选，不是非法动作')
 })
 
-test('麻脸巫婆问答进行中被介入打断，介入结束后原问答仍可作答并结算', () => {
+test('自动选角窗口被介入打断后，原窗口与后续选角仍在', () => {
   const deal = ['3_52', '3_64', '3_61', '3_65', '3_51']
   const game = fixture(sav, deal, [set('dayNumber', 2), set('phase', 'night'), hook('night', [1]), emit('night-end', true), wait()])
-  const first = game.view().windows[0]!
-  assert.equal(first.adjudication?.roleId, '3_52')
-  // 第一段：选玩家，玩家作答并回到原技能裁定
-  game.ruling('3_52', 'night', [{ op: 'ask', target: 1, candidates: ['2', '3'], question: '选择目标玩家' }], '第一段')
+  const seatChoice = game.view(1).windows[0]!
+  assert.equal(seatChoice.actor, 1)
   game.choose(1, '2')
-  // 第二段：选角色，玩家还未作答时，主持用另一角色介入处理（例如畸形秀演员）
-  game.ruling('3_52', 'night', [{ op: 'ask', target: 1, candidates: ['3_71'], question: '选择角色' }], '第二段')
-  const pending = game.view(1).windows[0]!
-  assert.equal(pending.actor, 1)
-  const intervenable = game.dispatch('moderator', { type: 'rule.intervene', windowId: pending.id, sourceSeat: 4, reason: '临时裁定' },
+  const roleChoice = game.view(1).windows.find(w => w.candidates.some(c => c.id === '3_71'))!
+  assert(roleChoice)
+  // 在轮到本人选角时介入一次（如其它角色触发裁定），介入完成后原选角窗口仍可作答。
+  const intervenable = game.dispatch('moderator', { type: 'rule.intervene', windowId: roleChoice.id, sourceSeat: 4, reason: '临时裁定' },
     game.now() + 1, 'intervene-now')
   assert.equal(intervenable.ok, true, JSON.stringify(intervenable))
-  // 介入裁决由 4 号（博学者）按自己的资料完成，不碰麻脸巫婆的问答。
   const interventionWindow = game.view().windows[0]!
   assert.equal(interventionWindow.adjudication?.hook, 'intervention')
-  const roles = (game.view().grimoire as { players: { seat: number; roleId: string }[] }).players
-  assert.equal(roles.find(player => player.seat === 4)?.roleId, '3_65')
   const done = game.dispatch('moderator', { type: 'rule.adjudicate', windowId: interventionWindow.id,
     ruling: { mode: 'exception', reason: '介入无效果记录', sources: [interventionWindow.adjudication!.sources![0]!], tools: [] } },
     game.now() + 1, 'intervention-done')
   assert.equal(done.ok, true, JSON.stringify(done))
-  // 介入结束后，原麻脸巫婆的选角询问仍在，玩家可以作答，并按两段答案结算。
-  const resumed = game.view(1).windows[0]!
-  assert(resumed, '介入结束后应恢复原玩家的询问窗口')
-  assert(resumed.candidates.some(candidate => candidate.id === '3_71'), '恢复的是原技能的选角候选')
+  const resumed = game.view(1).windows.find(w => w.candidates.some(c => c.id === '3_71'))
+  assert(resumed, '介入结束后应恢复原选角窗口')
   game.choose(1, '3_71')
-  const settle = game.view().windows[0]!
-  assert.equal(settle.adjudication?.roleId, '3_52')
-  const answers = (game.view().grimoire as { answers: { answer: unknown }[] }).answers
-  assert.deepEqual(answers.map(item => item.answer), ['2', '3_71'], '两段答案都保留')
-  game.ruling('3_52', 'night', [{ op: 'role', target: 2, roleId: '3_71' }], '按两段答案结算')
-  assert.equal((game.view().grimoire as { answers: unknown[] }).answers.length, 0)
+  const grimoire = game.view().grimoire as { players: { seat: number; roleId: string }[] }
+  assert.equal(grimoire.players.find(player => player.seat === 2)?.roleId, '3_71')
+  assert.equal(game.effect('night-end'), true)
 })

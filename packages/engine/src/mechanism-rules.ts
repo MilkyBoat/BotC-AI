@@ -219,6 +219,33 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
         if (expired || lost) { state.effects.delete(id); changed = true }
       }
     }
+    // 哲学家所选角色造成的醉酒随角色持有者变化：原持有者换角后撤销，后来成为该角色的人补上（与初次授予同一判据）。
+    for (const [id, effect] of [...state.effects]) {
+      const match = /^3_63:(\d+):philosopher-drunken:(\d+)$/.exec(id)
+      if (!match || effect.status !== 'drunken') continue
+      const philosopher = Number(match[1])
+      const target = Number(match[2])
+      const chosen = state.variables.get(`3_63:${philosopher}:selected`)
+      if (typeof chosen !== 'string') continue
+      const stillHolds = state.roster.get(target) === chosen
+      if (!stillHolds) state.effects.delete(id)
+    }
+    const philosophers = new Set<number>()
+    for (const key of state.variables.keys()) {
+      const m = /^3_63:(\d+):selected$/.exec(key)
+      if (m) philosophers.add(Number(m[1]))
+    }
+    for (const philosopher of philosophers) {
+      // 哲学家已离场或换角色时不再施加醉酒；其它来源醉酒互不影响。
+      if (state.roster.get(philosopher) !== '3_63') continue
+      const chosen = state.variables.get(`3_63:${philosopher}:selected`)
+      if (typeof chosen !== 'string') continue
+      const holder = [...state.roster.keys()].find(seat => seat !== philosopher && state.roster.get(seat) === chosen)
+      if (holder === undefined) continue
+      const id = `3_63:${philosopher}:philosopher-drunken:${holder}`
+      if (!state.effects.has(id)) state.effects.set(id, { sourceSeat: philosopher, roleId: '3_63', target: holder,
+        status: 'drunken', expires: null, policy: 'source-active' })
+    }
   }
   function actsFirstNight(state: State, roleId: Value) {
     const definition = typeof roleId === 'string' ? state.definitions.get(roleId) : undefined
@@ -440,6 +467,9 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
       if (tool.op === 'holdWin' && !winRoles.has(context.roleId)) return { issue: 'win_permission', operation }
       if (tool.op === 'death' && context.hook !== 'beforeDeath' || tool.op === 'vote' && context.hook !== 'afterVote' ||
           tool.op === 'nomination' && context.hook !== 'nomination') return { issue: 'hook', operation }
+      // 洗脑师的疯狂只约束实际言行，不得顺带禁用或醉酒中毒目标能力。
+      if (context.roleId === '3_53' && tool.op === 'effect' &&
+          ['poisoned', 'drunken', 'disabled', 'suppressed'].includes(tool.status)) return { issue: 'hook', operation }
       if (tool.op === 'mark' || tool.op === 'effect') {
         if (owned.has(tool.id) && ruling.mode !== 'exception' && owned.get(tool.id) !== mine) return { issue: 'ownership', operation }
         owned.set(tool.id, mine)

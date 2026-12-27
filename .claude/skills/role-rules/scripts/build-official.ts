@@ -370,12 +370,11 @@ function applyPhilosopherAuto(library: RoleLibrary) {
           target: fn('get', '3_63:p'), status: 'drunken', expires: null, policy: 'source-active' },
       ]),
     ]),
-    when(fn('roleActsFirstNight', selected), [{ op: 'schedule', target: who, hook: 'firstNight' }]),
   ])
   for (const hook of ['firstNight', 'night'] as const) {
-    const tail = role.mechanism.steps[hook].at(-1)
-    if (tail?.op === 'if') tail.yes.push(grant)
+    role.mechanism.steps[hook].push(grant)
   }
+  role.mechanism.assumptions = ['候选包含规则池中其他镇民和外来者，无论是否在场。暂不使用或超时均保留选择机会。选定后由引擎挂载能力并对在场同角色施加 source-active 醉酒；不改变真实角色和阵营。']
   role.mechanism.adjudication.autoHooks = ['firstNight', 'night']
   role.mechanism.gaps = role.mechanism.gaps.filter(message =>
     !message.startsWith('缺少在保留哲学家身份') && !message.startsWith('缺少角色变化和能力生效状态变化'))
@@ -422,17 +421,25 @@ function applyVigormortisAuto(library: RoleLibrary) {
   role.mechanism.adjudication.hooks = role.mechanism.adjudication.hooks.filter(hook => hook !== 'night')
   const choose = role.mechanism.steps.night.find(step => step.op === 'choose')
   if (choose?.op === 'choose') {
-    choose.prompt = '亡骨魔，请选择今晚要杀死的玩家（可选任意玩家，包括自己；不行动可等待超时或跳过）'
+    choose.prompt = '亡骨魔，请选择今晚要杀死的玩家（可选任意玩家，包括自己；不行动可等待超时）'
   }
 }
 
-/** 麻脸巫婆的夜间结算必须先取得本人本次技能的选择；其它阶段保持原样。 */
-function applyChoiceRequirements(library: RoleLibrary) {
-  const requirements: Record<string, ('firstNight' | 'night')[]> = { '3_52': ['night'] }
-  for (const [id, hooks] of Object.entries(requirements)) {
-    const role = library.roles.find(item => item.mechanism.id === id)
-    if (role?.mechanism.adjudication) role.mechanism.adjudication.requiresChoice = hooks
+/** 麻脸巫婆、洗脑师、钟表匠改走自身确定性步骤；主持不再代选或代算。 */
+function applyDeterministicAuto(library: RoleLibrary) {
+  const pithag = library.roles.find(item => item.mechanism.id === '3_52')
+  if (pithag?.mechanism.adjudication) {
+    pithag.mechanism.adjudication.hooks = pithag.mechanism.adjudication.hooks.filter(hook => hook !== 'night')
+    pithag.mechanism.adjudication.autoHooks = ['night']
+    delete pithag.mechanism.adjudication.requiresChoice
   }
+  const cerenovus = library.roles.find(item => item.mechanism.id === '3_53')
+  if (cerenovus?.mechanism.adjudication) {
+    cerenovus.mechanism.adjudication.hooks = ['day', 'nomination']
+    cerenovus.mechanism.adjudication.autoHooks = ['firstNight', 'night']
+  }
+  const clockmaker = library.roles.find(item => item.mechanism.id === '3_72')
+  if (clockmaker?.mechanism.adjudication) clockmaker.mechanism.adjudication.autoHooks = ['firstNight']
 }
 
 export async function buildOfficialLibrary() {
@@ -498,7 +505,7 @@ export async function buildOfficialLibrary() {
   await addOfficialAdjudication(library)
   applyPhilosopherAuto(library)
   applyVigormortisAuto(library)
-  applyChoiceRequirements(library)
+  applyDeterministicAuto(library)
   await saveLibrary('./data/rule/roles.json', readRoleLibrary(library))
   const standard = library.roles.filter(role => role.definition.team !== 'traveler')
   const coverage = { libraryVersion: libraryVersion(library), roles: library.roles.length,
