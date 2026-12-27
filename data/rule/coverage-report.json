@@ -1,9 +1,9 @@
 {
-  "libraryVersion": "91cd433fd9a6c57d",
+  "libraryVersion": "8f5ae1e2f5a18088",
   "roles": 87,
   "nonTravelers": 72,
-  "automatic": 21,
-  "adjudicated": 51,
+  "automatic": 22,
+  "adjudicated": 50,
   "codexGeneratedEntries": 70,
   "currentSessionEntries": 27,
   "scripts": [
@@ -1496,8 +1496,8 @@
       "prefix": "3_",
       "total": 30,
       "nonTravelers": 25,
-      "automatic": 1,
-      "adjudicated": 24,
+      "automatic": 2,
+      "adjudicated": 23,
       "travelersDeferred": 5,
       "roles": [
         {
@@ -1578,13 +1578,10 @@
         {
           "id": "3_71",
           "name": "筑梦师",
-          "status": "adjudicated",
+          "status": "automatic",
           "scope": null,
           "gaps": [],
-          "adjudicationHooks": [
-            "firstNight",
-            "night"
-          ]
+          "adjudicationHooks": []
         },
         {
           "id": "3_70",
@@ -1680,8 +1677,6 @@
           "status": "adjudicated",
           "scope": null,
           "gaps": [
-            "缺少在保留哲学家身份的同时挂载任意角色能力的机制，无法执行所选能力及其独立状态、当晚首夜能力、对应夜序、白天行动和死亡触发。",
-            "缺少角色变化和能力生效状态变化的即时通知，以及按来源维护醉酒的机制。未施加无法可靠转移和撤销的醉酒，无法处理后来入场、同角色多人仅醉一人、哲学家死亡、离场、醉酒或中毒及恢复的互动。",
             "未实现失效时的模拟选择、集骨者恢复能力或咖啡师额外行动时重新选择能力。"
           ],
           "adjudicationHooks": [
@@ -1835,8 +1830,6 @@
             "缺少同一夜保留上次和本次疯狂至黎明的独立来源状态及夜间即时处决入口。"
           ],
           "adjudicationHooks": [
-            "firstNight",
-            "night",
             "day",
             "nomination"
           ]
@@ -1852,7 +1845,6 @@
             "规则池中尚有缺项的角色不能被assign，任意本桌角色变化因此并未全部支持。"
           ],
           "adjudicationHooks": [
-            "night",
             "beforeDeath"
           ]
         },
@@ -1874,8 +1866,6 @@
             "没有按亡骨魔及被杀爪牙独立维护的持续能力来源，未实现每名死爪牙一侧最近镇民中毒及角色变化后的动态撤销。"
           ],
           "adjudicationHooks": [
-            "setup",
-            "night",
             "afterDeath"
           ]
         },

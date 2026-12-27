@@ -277,9 +277,11 @@ test('官方麻脸巫婆夜间自动选人、选角并直接执行换角，不�
   assert.equal(seatChoice.actor, 1)
   assert.equal(seatChoice.adjudication, undefined)
   assert(seatChoice.candidates.every(c => /^[1-9][0-9]*$/.test(c.id)), '第一段只给席位号')
+  assert.match(seatChoice.prompt ?? '', /麻脸巫婆.*第 1 步.*玩家/, '第一段题干写明角色与步骤')
   game.choose(1, '2')
   const roleChoice = game.view(1).windows.find(w => w.candidates.some(c => c.id === '3_71'))!
   assert(roleChoice, '第二段候选是剧本角色 ID')
+  assert.match(roleChoice.prompt ?? '', /麻脸巫婆.*第 2 步.*角色/, '第二段题干写明角色与步骤，不与第一步混同')
   game.choose(1, '3_71')
   assert.deepEqual(game.effect('changed-role'), ['3_71', 'good'])
   const grimoire = game.view().grimoire as { players: { seat: number; roleId: string; alignment: string }[] }
@@ -464,11 +466,13 @@ test('麻脸巫婆的两段结构选择由本人自动窗口完成，选人、�
   const seatChoice = game.view(1).windows[0]!
   assert.equal(seatChoice.actor, 1)
   assert(seatChoice.candidates.every(c => /^[1-9][0-9]*$/.test(c.id)), '第一段只给席位号')
+  assert.match(seatChoice.prompt ?? '', /第 1 步/, '第一段题干有步骤标记')
   game.choose(1, '4')
   // 随后是同一技能的选角窗口（候选全部是角色 ID），不会被其它角色插队。
   const roleChoice = game.view(1).windows.find(w => w.candidates.some(c => c.id === '3_71'))!
   assert(roleChoice, '第二段候选是角色 ID')
   assert(roleChoice.candidates.every(c => c.id.includes('_')), '第二段只给角色 ID')
+  assert.match(roleChoice.prompt ?? '', /第 2 步/, '第二段题干有步骤标记，不与第一段混同')
   // 把 4 号（洗脑师）改成筑梦师；随后轮到女裁缝的主持裁定窗口。
   game.choose(1, '3_71')
   const grimoire = game.view().grimoire as { players: { seat: number; roleId: string }[] }
@@ -485,9 +489,11 @@ test('洗脑师首夜自动选人、选角后只私下告知目标，不打开�
     '洗脑师首夜改走自动窗口')
   const seatChoice = game.view(1).windows[0]!
   assert.equal(seatChoice.actor, 1)
+  assert.match(seatChoice.prompt ?? '', /洗脑师.*第 1 步.*玩家/, '第一段题干写明角色与步骤')
   game.choose(1, '2')
   const roleChoice = game.view(1).windows.find(w => w.candidates.some(c => c.id === '3_62'))!
   assert(roleChoice, '第二段候选是善良角色 ID')
+  assert.match(roleChoice.prompt ?? '', /洗脑师.*第 2 步.*角色/, '第二段题干写明角色与步骤，不会让模型误判为别人的操作')
   game.choose(1, '3_62')
   const g = game.effects(2).filter(event => event.kind === 'madness')
   assert.equal(g.length, 1, '被疯狂者收到私下通知')

@@ -425,6 +425,27 @@ function applyVigormortisAuto(library: RoleLibrary) {
   }
 }
 
+const pithagPrompts = [
+  '麻脸巫婆，这是第 1 步：请选择今晚要改变角色的玩家（可选任意玩家，包括死者）。',
+  '麻脸巫婆，这是第 2 步：请选择该玩家要变成的角色（该角色已在场时无事发生）。',
+]
+const cerenovusPrompts = [
+  '洗脑师，这是第 1 步：请选择今晚要施加疯狂的目标玩家。',
+  '洗脑师，这是第 2 步：请选择要让该玩家疯狂证明的善良角色。',
+]
+/** 自动步骤的每一步都写明角色和步骤序号，避免玩家把第二步当成别人的操作。 */
+function labelPrompts(role: { mechanism: { steps: Partial<Record<string, Step[]>> } } | undefined, prompts: string[]) {
+  if (!role) return
+  for (const hook of ['firstNight', 'night'] as const) {
+    const steps: Step[] = role.mechanism.steps[hook] ?? []
+    const chooses = steps.filter((step): step is Extract<Step, { op: 'choose' }> => step.op === 'choose')
+    chooses.forEach((step, index) => {
+      const prompt = prompts[index]
+      if (prompt) step.prompt = prompt
+    })
+  }
+}
+
 /** 麻脸巫婆、洗脑师、钟表匠改走自身确定性步骤；主持不再代选或代算。 */
 function applyDeterministicAuto(library: RoleLibrary) {
   const pithag = library.roles.find(item => item.mechanism.id === '3_52')
@@ -433,11 +454,13 @@ function applyDeterministicAuto(library: RoleLibrary) {
     pithag.mechanism.adjudication.autoHooks = ['night']
     delete pithag.mechanism.adjudication.requiresChoice
   }
+  labelPrompts(pithag, pithagPrompts)
   const cerenovus = library.roles.find(item => item.mechanism.id === '3_53')
   if (cerenovus?.mechanism.adjudication) {
     cerenovus.mechanism.adjudication.hooks = ['day', 'nomination']
     cerenovus.mechanism.adjudication.autoHooks = ['firstNight', 'night']
   }
+  labelPrompts(cerenovus, cerenovusPrompts)
   const clockmaker = library.roles.find(item => item.mechanism.id === '3_72')
   if (clockmaker?.mechanism.adjudication) clockmaker.mechanism.adjudication.autoHooks = ['firstNight']
 }
