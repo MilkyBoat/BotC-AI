@@ -455,6 +455,20 @@ function applyDeterministicAuto(library: RoleLibrary) {
     delete pithag.mechanism.adjudication.requiresChoice
   }
   labelPrompts(pithag, pithagPrompts)
+  // 麻脸巫婆的选角候选只用规则池里真正可分配的角色：有缺项且无裁定资料的角色不可选。
+  const night = pithag?.mechanism.steps.night
+  const roleChoose = night?.findIndex(step => step.op === 'choose' && step.save === '3_52:role') ?? -1
+  if (roleChoose > 0) {
+    const options: Step[] = [
+      set('3_52:options', []),
+      each(fn('roleIds'), '3_52:r', [
+        when(fn('assignable', fn('get', '3_52:r')), [append('3_52:options', fn('get', '3_52:r'))]),
+      ]),
+    ]
+    const choose = night![roleChoose] as Extract<Step, { op: 'choose' }>
+    choose.candidates = get('3_52:options')
+    night!.splice(roleChoose, 0, ...options)
+  }
   const cerenovus = library.roles.find(item => item.mechanism.id === '3_53')
   if (cerenovus?.mechanism.adjudication) {
     cerenovus.mechanism.adjudication.hooks = ['day', 'nomination']

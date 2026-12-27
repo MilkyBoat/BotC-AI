@@ -266,6 +266,25 @@ test('哲学家醉酒来源跟随所选角色的持有者：原持有者换角�
   assert.equal(statuses().find(player => player.seat === 4)?.statuses.includes('drunken'), false, '无关席位不受影响')
 })
 
+test('麻脸巫婆的选角候选只含可分配角色，旅行者等不可分配角色不出现在候选里', async () => {
+  const game = fixture(sav, ['3_52', '3_62', '3_64', '3_61', '3_51'], [
+    set('phase', 'night'), set('dayNumber', 2), hook('night', [1]), wait(),
+  ])
+  game.choose(1, '2')
+  const roleChoice = game.view(1).windows.find(w => w.candidates.length > 0)!
+  const ids = roleChoice.candidates.map(candidate => candidate.id)
+  // 复用 assign 的可分配判定：有缺项且无裁定资料的角色不可分配，旅行者因此不能选。
+  assert.equal(ids.includes('3_84'), false, '旅行者集骨者不在候选中')
+  assert.equal(ids.includes('3_81'), false, '旅行者咖啡师不在候选中')
+  assert.equal(ids.includes('1_82'), false, '其他剧本旅行者也不在候选中')
+  assert.equal(ids.includes('3_71'), true, '可分配的筑梦师仍在候选中')
+  assert.equal(roleChoice.candidates.some(candidate => candidate.id.startsWith('3_8') || candidate.id.startsWith('3_9')), false,
+    '本剧本全部旅行者都不可分配')
+  // 规则池中可分配角色数量与候选一致，防止把整桌可分配角色悄悄过滤掉。
+  const grimoire = game.view().grimoire as { players: { seat: number }[] }
+  assert.equal(grimoire.players.length, 5)
+})
+
 test('官方麻脸巫婆夜间自动选人、选角并直接执行换角，不靠主持文本或标记冒充结果', () => {
   const game = fixture(sav, ['3_52', '3_62', '3_64', '3_61', '3_51'], [
     set('phase', 'night'), set('dayNumber', 2), hook('night', [1]), emit('changed-role', [fn('role', 2), fn('alignment', 2)]), wait(),

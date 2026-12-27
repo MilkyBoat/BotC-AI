@@ -6,7 +6,7 @@ export const operations = [
   'get', 'actor', 'players', 'role', 'team', 'name', 'hasHook', 'now', 'roleActsFirstNight',
   'eq', 'not', 'and', 'or', 'gt', 'gte', 'lt', 'lte', 'add', 'sub', 'mul', 'mod', 'min',
   'includes', 'append', 'remove', 'unique', 'take', 'count', 'at', 'record', 'field',
-  'concat', 'indexOf', 'neighbors', 'distance', 'roleIds', 'roleTeam', 'roleName', 'alignment', 'active',
+  'concat', 'indexOf', 'neighbors', 'distance', 'roleIds', 'roleTeam', 'roleName', 'assignable', 'alignment', 'active',
 ] as const
 type Operation = typeof operations[number]
 export const hooks = [

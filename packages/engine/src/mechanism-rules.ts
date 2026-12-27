@@ -31,7 +31,7 @@ export function readMechanismRules(value: unknown): MechanismRules {
     const { fn, args } = expr
     const variadic = ['add', 'mul', 'min', 'and', 'or', 'concat']
     const zero = ['actor', 'players', 'roleIds', 'now']
-    const unary = ['get', 'role', 'team', 'name', 'roleTeam', 'roleName', 'alignment', 'active', 'not', 'unique', 'count', 'record', 'roleActsFirstNight']
+    const unary = ['get', 'role', 'team', 'name', 'roleTeam', 'roleName', 'assignable', 'alignment', 'active', 'not', 'unique', 'count', 'record', 'roleActsFirstNight']
     if ((!variadic.includes(fn) && args.length !== (zero.includes(fn) ? 0 : unary.includes(fn) ? 1 : 2)) ||
         (variadic.includes(fn) && !args.length)) throw new Error(`表达式 ${fn} 的参数数量无效`)
     for (const arg of args) checkExpression(arg)
@@ -247,6 +247,11 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
         status: 'drunken', expires: null, policy: 'source-active' })
     }
   }
+  /** 规则池中该角色能否被 assign：有缺项且无裁定资料的角色不可分配。 */
+  function assignableRole(roleId: string) {
+    const role = roles.get(roleId)
+    return Boolean(role && !(role.gaps.length && !role.adjudication))
+  }
   function actsFirstNight(state: State, roleId: Value) {
     const definition = typeof roleId === 'string' ? state.definitions.get(roleId) : undefined
     return Boolean(definition && definition.firstNight > 0 && !readRoleTiming(definition.ability).skipGlobalFirstNight)
@@ -272,6 +277,7 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
       case 'roleIds': return [...roles.keys()]
       case 'roleTeam': return state.definitions.get(String(a))?.team ?? null
       case 'roleName': return state.definitions.get(String(a))?.name ?? null
+      case 'assignable': return typeof a === 'string' && assignableRole(a)
       case 'alignment': return typeof a === 'number' ? state.alignments.get(a) ?? null : null
       case 'active': return typeof a === 'number' && (alive(state, a) || statuses(state, 'abilityAfterDeath').includes(a)) && capable(state, a)
       case 'neighbors': {
@@ -760,7 +766,7 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
           const player = number(evaluate(step.player))
           const role = String(evaluate(step.role))
           if (!state.roster.has(player) || !roles.has(role)) throw new Error('规则试图分配规则池外的角色或玩家')
-          if (roles.get(role)!.gaps.length && !roles.get(role)!.adjudication) throw new Error(`角色 ${role} 尚有未覆盖规则，不能分配`)
+          if (!assignableRole(role)) throw new Error(`角色 ${role} 尚有未覆盖规则，不能分配`)
           state.roster.set(player, role)
           state.variables.delete(`perceived:${player}`)
           identityChanged(state, player, events)

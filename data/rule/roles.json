@@ -43847,14 +43847,69 @@
               "prompt": "麻脸巫婆，这是第 1 步：请选择今晚要改变角色的玩家（可选任意玩家，包括死者）。"
             },
             {
+              "op": "set",
+              "key": "3_52:options",
+              "value": []
+            },
+            {
+              "op": "each",
+              "items": {
+                "fn": "roleIds",
+                "args": []
+              },
+              "save": "3_52:r",
+              "steps": [
+                {
+                  "op": "if",
+                  "test": {
+                    "fn": "assignable",
+                    "args": [
+                      {
+                        "fn": "get",
+                        "args": [
+                          "3_52:r"
+                        ]
+                      }
+                    ]
+                  },
+                  "yes": [
+                    {
+                      "op": "set",
+                      "key": "3_52:options",
+                      "value": {
+                        "fn": "append",
+                        "args": [
+                          {
+                            "fn": "get",
+                            "args": [
+                              "3_52:options"
+                            ]
+                          },
+                          {
+                            "fn": "get",
+                            "args": [
+                              "3_52:r"
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  ],
+                  "no": []
+                }
+              ]
+            },
+            {
               "op": "choose",
               "actor": {
                 "fn": "actor",
                 "args": []
               },
               "candidates": {
-                "fn": "roleIds",
-                "args": []
+                "fn": "get",
+                "args": [
+                  "3_52:options"
+                ]
               },
               "save": "3_52:role",
               "timeoutMs": 120000,
