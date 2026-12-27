@@ -553,6 +553,50 @@ test('涡流在日终有处决、醉酒/中毒或已死亡时都不判邪恶胜'
   }
 })
 
+test('博学者白昼由自身步骤出两条命题：涡流在场两条都假，无涡流一真一假，且只见两句不见真假标签', () => {
+  const nameOf = new Map(library.roles.map(role => [role.mechanism.id, String(role.definition.name)]))
+  const roleIdOfName = new Map([...nameOf].map(([id, name]) => [name, id]))
+  const submit = (game: ReturnType<typeof fixture>) => {
+    game.choose(1, '私下拜访')
+    // 两条命题由角色自身步骤给出：主持只从当前可判真假的候选里挑两条，不是拟稿。
+    for (let step = 0; step < 6; step++) {
+      const window = game.view().windows.find(item => item.candidates.some(candidate => candidate.id.includes('玩家') || candidate.id.includes('当前有')))
+      if (!window) break
+      assert.equal(window.adjudication, undefined, '候选来自角色自身步骤，不打开主持裁定窗口')
+      game.choose('moderator', window.candidates[0]!.id)
+      if (game.effect('savant', 1)) break
+    }
+    const grimoire = game.view().grimoire as { players: { seat: number; roleId: string; alignment: string }[] }
+    const statements = (game.effect('savant', 1) as { statements: string[] }).statements
+    assert.equal(statements.length, 2, '只发两条命题')
+    const isTrue = (text: string) => {
+      const seat = /^(\d+)号玩家属于善良阵营$/.exec(text)
+      if (seat) return grimoire.players.find(player => player.seat === Number(seat[1]))?.alignment === 'good'
+      const hasRole = /^当前有玩家的角色是(.+)$/.exec(text)
+      if (hasRole) {
+        const roleId = roleIdOfName.get(hasRole[1]!)
+        assert(roleId, `命题里的角色名必须能对应规则库角色：${hasRole[1]!}`)
+        return grimoire.players.some(player => player.roleId === roleId)
+      }
+      assert.fail(`不认识的命题：${text}`)
+    }
+    assert.equal(JSON.stringify(statements).includes('true') || JSON.stringify(statements).includes('真'), false, '不下发真假标签')
+    return statements.map(isTrue)
+  }
+  // 涡流清醒存活：两条都假。
+  const vortox = fixture(sav, ['3_65', '3_48', '3_64', '3_62', '3_51'], [hook('day', [1])])
+  const withVortox = submit(vortox)
+  assert.deepEqual(withVortox, [false, false], '涡流在场两条都为假')
+  assert.equal(vortox.effects(2).filter(event => event.kind === 'savant').length, 0, '其他席看不到内容')
+  assert.equal(vortox.effects('moderator').filter(event => event.kind === 'savant').length, 1, '只发一次')
+  assert.equal(vortox.view(2).windows.length, 0, '其他席没有窗口')
+  // 对照：没有涡流，一真一假。
+  const plain = fixture(sav, ['3_65', '3_62', '3_64', '3_61', '3_51'], [hook('day', [1])])
+  const withoutVortox = submit(plain)
+  assert.deepEqual(withoutVortox.slice().sort(), [false, true], '无涡流时一真一假')
+  assert.equal(plain.effects(2).filter(event => event.kind === 'savant').length, 0, '对照也只在本人可见')
+})
+
 test('涡流 setup 自动生效：首夜筑梦师的两候选都不是真角色；涡流失效时对照恢复真实', () => {
   const deal = ['3_71', '3_48', '3_64', '3_62', '3_51']
   const pick = (game: ReturnType<typeof fixture>) => {

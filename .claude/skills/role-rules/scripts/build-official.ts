@@ -250,9 +250,8 @@ const adjudicatedRoles: Record<string, { hooks: Hook[]; reminders: string[] }> =
     '只向本人发送数字；涡流有效时必须错误，即使本人醉酒中毒。',
   ] },
   '3_65': { hooks: ['day'], reminders: [
-    '由博学者每日主动私下询问，先取得是否使用；主持提供与本局有关、明确可判真的一条真信息和一条假信息，不公开或直白揭示恶魔。',
-    'mark 记录本日已提供、原文与真值，私有 message 给本人；醉酒中毒可两真或两假，涡流有效时两条必须都假。',
-    '不能用任意谜语冒充可判真假的信息，不能把未来才确定的事情当作当前事实。',
+    '每白昼由博学者本人选择是否私下拜访（也可放弃）；两条信息由角色自身步骤从当前盘面算好真值后生成，玩家只收到两条命题，不附真假标签。',
+    '清醒健康时一真一假；醉酒或中毒可为两真或两假；涡流有效时两条都为假。固定为可判真假的候选命题，不生成谜语或含糊表述。',
   ] },
   '3_64': { hooks: ['firstNight', 'night'], reminders: [
     '每局限一次，先取得是否使用及除本人外两名不同玩家，可选死者；以当时真实阵营判断相同与否并私下告知。',
@@ -508,6 +507,9 @@ function applyDeterministicAuto(library: RoleLibrary) {
     vortox.mechanism.adjudication.hooks = vortox.mechanism.adjudication.hooks.filter(hook => hook !== 'setup')
     vortox.mechanism.adjudication.autoHooks = ['setup', 'dayEnd']
   }
+  // 博学者的两条信息改由角色自身步骤生成：真值由当前盘面算好，涡流生效时两条都假，不再靠主持拟稿。
+  const savant = library.roles.find(item => item.mechanism.id === '3_65')
+  if (savant?.mechanism.adjudication) savant.mechanism.adjudication.autoHooks = ['day']
 }
 
 export async function buildOfficialLibrary() {
