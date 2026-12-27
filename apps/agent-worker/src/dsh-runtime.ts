@@ -47,6 +47,9 @@ const adjudicationFeedback: Record<AdjudicationRejection['issue'], string> = {
   ownership: '常规裁定只能修改或移除本角色持有的标记和效果。新建标记时使用未占用的 ID。',
   missing_mark: '要移除的标记或效果不存在，请核对当前魔典。',
   mode: '当前窗口要求有规则依据的例外裁定。',
+  already_asked: '本角色本阶段的玩家选择已经问过并作答，不能重复或替换询问。请用已取得的答案继续结算。',
+  win_permission: '只有规则赋予特殊胜负或暂停胜负的角色才能使用 win 或 holdWin。',
+  ability_required: '哲学家选择角色后必须在同一笔裁定里用 ability 挂载所选能力；该角色在场时还要对该玩家施加 drunken 效果。',
 }
 
 type ModelBinding = { model: string } & ({ adapter: LlmAdapter } | { baseUrl: string; maxTokens?: number })

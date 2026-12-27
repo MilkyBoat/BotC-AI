@@ -110,6 +110,8 @@ interface State {
   dirtyIdentity: Set<number>
   inquiry: RuleWindow | null
   answers: { seat: number; roleId: string; target: number; question: string; answer: Value }[]
+  /** 每个答案对应的阶段、天数与是否已被本阶段裁定消费；不进入对外快照。 */
+  answerMeta: { hook: string; day: number; consumed: boolean; candidates: string[] }[]
   abilities: Map<number, string>
   toolDepth: number
 }
@@ -131,6 +133,11 @@ function assertChoiceDuration(value: Value): asserts value is number {
 export function createMechanismModule(input: unknown, deal: readonly string[]): RuleModule<State> {
   const rules = readMechanismRules(structuredClone(input))
   const roles = new Map(rules.roles.map(role => [role.id, role]))
+  // 只有自身机制步骤里真正写有特殊胜负或暂停胜负的角色，才允许裁定提交 win / holdWin。
+  const winRoles = new Set(rules.roles.filter(role => {
+    const text = JSON.stringify(role.steps)
+    return text.includes('winBlocked') || text.includes('win-good') || text.includes('win-evil')
+  }).map(role => role.id))
   if (!deal.length || new Set(deal).size !== deal.length || deal.some(role => !roles.has(role))) {
     throw new Error('发给玩家的角色必须是规则池中不重复的角色')
   }
@@ -317,7 +324,11 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
         perceived: state.variables.get(`perceived:${seat}`) ?? roleId,
         statuses: ['poisoned', 'drunken', 'disabled', 'protected', 'suppressed', 'abilityAfterDeath', 'apparentDead']
           .filter(key => statuses(state, key).includes(seat)) })),
-      answers: state.answers,
+      answers: state.answers.filter((_, index) => {
+        const meta = state.answerMeta[index]
+        const hook = state.choice?.window.adjudication?.hook
+        return meta && !meta.consumed && hook !== undefined && meta.hook === hook && meta.day === Number(state.variables.get('dayNumber'))
+      }),
       marks: [...state.tokens].map(([id, token]) => ({ id, ...token })),
       effects: [...state.effects].map(([id, effect]) => ({ id, ...effect })),
       winHolds: [...state.winHolds].map(([seat, roleId]) => ({ seat, roleId })),
@@ -332,6 +343,19 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
     const sources = rulingSources(state, context.seat)
     if (ruling.sources.some(source => !sources.includes(source))) return { issue: 'source' }
     if (ruling.tools.some(tool => tool.op === 'ask') && ruling.tools.length !== 1) return { issue: 'ask_alone' }
+    const askTool = ruling.tools.find(tool => tool.op === 'ask')
+    if (askTool) {
+      // 同一角色、同一阶段、同一白天已经用同一问题取得过答案时不得重复询问。
+      const day = Number(state.variables.get('dayNumber'))
+      const asked = state.answers.some((answer, index) => {
+        const meta = state.answerMeta[index]
+        return meta && meta.hook === context.hook && meta.day === day && !meta.consumed &&
+          answer.seat === context.seat && answer.roleId === context.roleId && answer.answer !== null &&
+          answer.question === askTool.question && answer.target === askTool.target &&
+          JSON.stringify(meta.candidates) === JSON.stringify(askTool.candidates)
+      })
+      if (asked) return { issue: 'already_asked', operation: 1 }
+    }
     if (roles.get(context.roleId)?.adjudication?.playerFollowup?.[context.hook as Hook] &&
         ruling.tools.some(tool => tool.op === 'ask')) return { issue: 'hook' }
     const owned = new Map([...state.tokens, ...state.effects].map(([id, token]) => [id, token.sourceSeat]))
@@ -349,6 +373,7 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
         return { issue: 'audience', operation }
       }
       if (tool.op === 'win' && operation !== ruling.tools.length) return { issue: 'win_last', operation }
+      if ((tool.op === 'win' || tool.op === 'holdWin') && !winRoles.has(context.roleId)) return { issue: 'win_permission', operation }
       if (tool.op === 'death' && context.hook !== 'beforeDeath' || tool.op === 'vote' && context.hook !== 'afterVote' ||
           tool.op === 'nomination' && context.hook !== 'nomination') return { issue: 'hook', operation }
       if (tool.op === 'mark' || tool.op === 'effect') {
@@ -732,7 +757,7 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
           { steps: [{ op: 'hook', hook: 'setup', players: { fn: 'players', args: [] }, track: null }],
             at: 0, actor: null, publishIdentity: true },
         ], nextWindow: 0, choice: null, tokens: new Map(), effects: new Map(), winHolds: new Map(),
-        adjudications: new Set(), intervention: null, inquiry: null, pendingEvents: [], dirtyIdentity: new Set(), answers: [], abilities: new Map(), toolDepth: 0,
+        adjudications: new Set(), intervention: null, inquiry: null, pendingEvents: [], dirtyIdentity: new Set(), answers: [], answerMeta: [], abilities: new Map(), toolDepth: 0,
       }
       return advance(state, now, [])
     },
@@ -759,6 +784,12 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
       if (context.hook === 'intervention' && ruling.mode !== 'exception') return { issue: 'mode' }
       state.adjudications.add(window.id)
       state.choice = null
+      // 本阶段取得的玩家答案只供本阶段裁定使用；裁定提交后即消费，跨夜不再复用。
+      state.answerMeta.forEach((meta, index) => {
+        const answer = state.answers[index]!
+        if (!meta.consumed && meta.hook === context.hook && meta.day === Number(state.variables.get('dayNumber')) &&
+            answer.seat === context.seat && answer.roleId === context.roleId) meta.consumed = true
+      })
       const events: RuleTransition<State>['events'][number][] = [{ audience: ['moderator'],
         data: { type: 'rule.effect', kind: 'adjudication-applied', data: { windowId: window.id,
           sourceSeat: context.seat, roleId: context.roleId, hook: context.hook, ...ruling } } }]
@@ -766,6 +797,7 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
       if (ask) {
         state.inquiry = window
         state.answers.push({ seat: context.seat, roleId: context.roleId, target: ask.target, question: ask.question, answer: null })
+        state.answerMeta.push({ hook: context.hook, day: Number(state.variables.get('dayNumber')), consumed: false, candidates: [...ask.candidates] })
         const next: RuleWindow = { id: `mechanism-${++state.nextWindow}`, actor: ask.target, expiresAt: now + 120_000,
           prompt: ask.question, candidates: ask.candidates.map(id => ({ id, label: String(state.definitions.get(id)?.name ?? id) })) }
         state.choice = { window: next, save: '', candidates: new Map(ask.candidates.map(id => [id, id])) }

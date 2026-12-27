@@ -25,6 +25,10 @@ const mediated = (id: string, triggers: Hook[], steps: Partial<RoleMechanism['st
   ...automatic(id, steps), gaps: ['此能力需要说书人按资料裁定'],
   adjudication: { rules: '在当前触发时由说书人按规则处理，不执行本角色自动步骤。', hooks: triggers, reminders: ['核对来源、目标与期限'] },
 })
+/** 机制步骤本身声明了特殊胜负的角色，才允许裁定提交 win / holdWin。 */
+const mediatedWin = (id: string, triggers: Hook[]): RoleMechanism => ({
+  ...mediated(id, triggers, { checkWin: [set('winBlocked', true)] }),
+})
 const ordinary = () => [automatic('second'), automatic('target'), automatic('spare'), automatic('demon')]
 const poison = (id: string, target: number, policy: 'persistent' | 'source-active' = 'persistent'): Extract<GrimoireTool, { op: 'effect' }> => ({
   op: 'effect', id, target, status: 'poisoned', expires: null, policy,
@@ -218,7 +222,7 @@ test('主持死亡拦截和重定向保持死亡钩子的目标一致', async t 
 
 test('holdWin 同时暂停普通善恶胜利且不阻止后续 checkWin 裁定', async t => {
   for (const alive of [[1, 2, 3, 4], [1, 5]]) await t.test(alive.includes(5) ? '阻止普通邪胜' : '阻止普通善胜', () => {
-    const game = fixture([mediated('judge', ['setup', 'checkWin']), ...ordinary()], [
+    const game = fixture([mediatedWin('judge', ['setup', 'checkWin']), ...ordinary()], [
       set('alive', alive), { op: 'call', flow: 'check-win' }, emit('held', true), wait(),
       { op: 'call', flow: 'check-win' }, wait(),
     ])
@@ -391,7 +395,7 @@ test('source-active 多级中毒链按实际生效来源计算，与效果创建
 })
 
 test('暂停胜负的来源变为另一角色后自动释放，无需原角色再次裁定', () => {
-  const game = fixture([mediated('judge', ['setup']), mediated('second', ['day']), ...ordinary().slice(1)], [
+  const game = fixture([mediatedWin('judge', ['setup']), mediated('second', ['day']), ...ordinary().slice(1)], [
     set('alive', [1, 2, 3, 4]), hook('day', [2]), emit('must-not-continue', true), wait(),
   ])
   game.adjudicate([{ op: 'holdWin', hold: true }])
