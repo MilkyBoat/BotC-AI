@@ -44,16 +44,25 @@ interface DecisionContext {
 
 interface Proposal {
   tool: 'botc_chat' | 'botc_rule' | 'botc_choose'
-  args: JsonObject
+  args?: JsonObject
   event: DeveloperEvent
   decisionId: string
-  actionType: string
+  actionType?: string
   modelKey?: string
   dispatched: boolean
   submitted: boolean
   receipt?: DeveloperEvent
   accepted: boolean
   acceptedAt: number
+  order: number
+}
+
+interface ToolSlot {
+  tool: string
+  event: DeveloperEvent
+  proposal?: Proposal
+  dispatched: boolean
+  submitted: boolean
 }
 
 type ParsedChat =
@@ -137,6 +146,12 @@ function parsePromptText(text: string): JsonObject | undefined {
 function timestampOf(at: string): number {
   const value = Date.parse(at)
   return Number.isFinite(value) ? value : 0
+}
+
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`
+  if (isRecord(value)) return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(',')}}`
+  return JSON.stringify(value) ?? 'null'
 }
 
 function phaseLabel(value: string): string {
@@ -242,38 +257,41 @@ function isChatKind(value: unknown): value is ChatKind {
     value === 'chat.reply' || value === 'chat.leave'
 }
 
-function parseTableMessage(value: unknown): ChatFact | undefined {
+function parseTableMessage(value: unknown): (ChatFact & { explicitAt: boolean }) | undefined {
   if (!isRecord(value) || !isChatKind(value.kind)) return undefined
   const from = seatNumber(value.from)
-  const at = typeof value.at === 'number' && Number.isFinite(value.at) ? value.at : undefined
-  if (from === undefined || at === undefined) return undefined
+  if (from === undefined) return undefined
+  const explicitAt = typeof value.at === 'number' && Number.isFinite(value.at)
+  const at = explicitAt ? value.at as number : 0
+  const withAt = (fact: Omit<ChatFact, 'at'>) => ({ ...fact, at, explicitAt })
   if (value.kind === 'chat.public') {
     const text = textOf(value.text)
-    return text ? { kind: value.kind, from, at, text } : undefined
+    return text ? withAt({ kind: value.kind, from, text }) : undefined
   }
   const to = seatNumber(value.to)
   if (to === undefined) return undefined
   if (value.kind === 'chat.private') {
     const text = textOf(value.text)
-    return text ? { kind: value.kind, from, to, at, text } : undefined
+    return text ? withAt({ kind: value.kind, from, to, text }) : undefined
   }
   if (value.kind === 'chat.reply') {
-    return typeof value.accept === 'boolean' ? { kind: value.kind, from, to, at, accept: value.accept } : undefined
+    return typeof value.accept === 'boolean' ? withAt({ kind: value.kind, from, to, accept: value.accept }) : undefined
   }
-  return { kind: value.kind, from, to, at }
+  return withAt({ kind: value.kind, from, to })
 }
 
-function parseEvidenceChat(value: unknown): Omit<ChatFact, 'at'> | undefined {
+function parseEvidenceChat(value: unknown): (Omit<ChatFact, 'at'> & { ref?: string }) | undefined {
   if (!isRecord(value) || !isRecord(value.source) || value.source.kind !== 'player') return undefined
   const from = seatNumber(value.source.seat)
   const text = textOf(value.text)
   if (from === undefined || !text) return undefined
-  if (value.audience === 'public') return { kind: 'chat.public', from, text }
+  const ref = textOf(value.ref)
+  if (value.audience === 'public') return { kind: 'chat.public', from, text, ...(ref ? { ref } : {}) }
   if (!Array.isArray(value.audience)) return undefined
   const seats = value.audience.map(seatNumber).filter((seat): seat is number => seat !== undefined)
   if (seats.length !== 2 || !seats.includes(from)) return undefined
   const to = seats.find(seat => seat !== from)
-  return to === undefined ? undefined : { kind: 'chat.private', from, to, text }
+  return to === undefined ? undefined : { kind: 'chat.private', from, to, text, ...(ref ? { ref } : {}) }
 }
 
 function chatFingerprint(fact: { kind: ChatKind; from: number; to?: number; text?: string; accept?: boolean }): string {
@@ -343,7 +361,7 @@ function decisionContexts(view: DeveloperRoomView): DecisionContext[] {
         if (!input && !view) continue
         const prompt = event.content ? parsePromptText(event.content.text) : undefined
         if (!prompt) continue
-        const round = roundForPrompt(prompt)
+        const round = input ? roundForPrompt(prompt) : undefined
         snapshots.push({ event, prompt, ...(round ? { round } : {}) })
       }
       contexts.push({ actor: agent.actor, events, snapshots })
@@ -352,63 +370,75 @@ function decisionContexts(view: DeveloperRoomView): DecisionContext[] {
   return contexts
 }
 
+function actionToolFor(action: string): Proposal['tool'] | undefined {
+  if (action.startsWith('chat.')) return 'botc_chat'
+  if (action === 'rule.choose') return 'botc_choose'
+  if (action === 'rule.adjudicate') return 'botc_rule'
+  return undefined
+}
+
 function acceptedProposals(context: DecisionContext): Proposal[] {
   const proposals: Proposal[] = []
-  const byModel = new Map<string, Proposal[]>()
+  const slots: ToolSlot[] = []
+  const byModel = new Map<string, ToolSlot[]>()
+  const keyOf = (event: DeveloperEvent, tool: string) =>
+    `${String(event.details.modelRequest ?? '')}|${String(event.details.turn ?? '')}|${String(event.details.step ?? '')}|${tool}`
   for (const event of context.events) {
-    if (event.event === 'model_tool' && event.content?.kind === 'arguments') {
-      const tool = event.details.tool
-      if (tool !== 'botc_chat' && tool !== 'botc_rule' && tool !== 'botc_choose') continue
-      const args = parseObject(event.content.text)
-      if (!args) continue
-      const actionType = actionTypeFor(tool, args)
-      if (!actionType) continue
-      const key = modelKey(event.details)
-      const proposal: Proposal = {
-        tool, args, event, decisionId: event.decisionId, actionType, modelKey: key,
-        dispatched: false, submitted: false, accepted: false, acceptedAt: timestampOf(event.at),
+    if (event.event === 'model_tool') {
+      const tool = typeof event.details.tool === 'string' ? event.details.tool : 'unknown'
+      const slot: ToolSlot = { tool, event, dispatched: false, submitted: false }
+      slots.push(slot)
+      const key = keyOf(event, tool)
+      const queue = byModel.get(key) ?? []
+      queue.push(slot)
+      byModel.set(key, queue)
+      if (tool === 'botc_chat' || tool === 'botc_rule' || tool === 'botc_choose') {
+        const args = event.content?.kind === 'arguments' && !event.content.truncated ? parseObject(event.content.text) : undefined
+        const actionType = args ? actionTypeFor(tool, args) : undefined
+        const proposal: Proposal = {
+          tool, ...(args ? { args } : {}), ...(actionType ? { actionType } : {}), event,
+          decisionId: event.decisionId, modelKey: key, dispatched: false, submitted: false,
+          accepted: false, acceptedAt: timestampOf(event.at), order: slots.length,
+        }
+        slot.proposal = proposal
+        proposals.push(proposal)
       }
-      proposals.push(proposal)
-      const list = byModel.get(key) ?? []
-      list.push(proposal)
-      byModel.set(key, list)
     } else if (event.event === 'tool_dispatched') {
-      const tool = event.details.tool
-      if (tool !== 'botc_chat' && tool !== 'botc_rule' && tool !== 'botc_choose') continue
-      const key = modelKey(event.details, tool)
-      const proposal = byModel.get(key)?.find(item => !item.dispatched)
-      if (proposal) proposal.dispatched = true
+      const tool = typeof event.details.tool === 'string' ? event.details.tool : undefined
+      if (!tool) continue
+      const slot = byModel.get(keyOf(event, tool))?.find(item => !item.dispatched)
+      if (!slot) continue
+      slot.dispatched = true
+      if (slot.proposal) slot.proposal.dispatched = true
     } else if (event.event === 'engine_submit') {
       const action = typeof event.details.action === 'string' ? event.details.action : undefined
-      if (!action) continue
-      for (let index = proposals.length - 1; index >= 0; index--) {
-        const proposal = proposals[index]!
-        if (proposal.dispatched && !proposal.submitted && proposal.actionType === action) {
-          proposal.submitted = true
-          break
-        }
-      }
+      const tool = action ? actionToolFor(action) : undefined
+      if (!action || !tool) continue
+      const slot = slots.find(item => item.dispatched && !item.submitted && item.proposal?.tool === tool &&
+        (item.proposal.actionType === undefined || item.proposal.actionType === action))
+      if (!slot?.proposal) continue
+      slot.submitted = true
+      slot.proposal.submitted = true
     } else if (event.event === 'engine_receipt') {
-      for (let index = proposals.length - 1; index >= 0; index--) {
-        const proposal = proposals[index]!
-        if (proposal.submitted && !proposal.receipt) {
-          proposal.receipt = event
-          proposal.accepted = event.details.ok === true
-          proposal.acceptedAt = timestampOf(event.at)
-          break
-        }
-      }
+      const slot = slots.find(item => item.submitted && item.proposal && !item.proposal.receipt)
+      if (!slot?.proposal) continue
+      const proposal = slot.proposal
+      proposal.receipt = event
+      proposal.accepted = event.details.ok === true
+      proposal.acceptedAt = timestampOf(event.at)
     }
   }
   return proposals.filter(proposal => proposal.accepted)
 }
 
 function receiptStatus(proposal: Proposal): string {
-  return proposal.receipt?.details.replayed === true ? '服务端已受理（重复确认）' : '服务端已受理'
+  const replayed = proposal.receipt?.details.replayed === true
+  if (proposal.tool === 'botc_rule') return replayed ? '指令已受理（重复确认）' : '指令已受理'
+  return replayed ? '服务端已受理（重复确认）' : '服务端已受理'
 }
 
 function ruleItem(op: JsonObject, base: Omit<TimelineItem, 'id' | 'title' | 'category'>, view: DeveloperRoomView): Omit<TimelineItem, 'id'> | undefined {
-  const defaultCategory: TimelineCategory = 'skill'
+  const defaultCategory: TimelineCategory = 'ruling'
   const operation = textOf(op.op)
   if (!operation) return undefined
   const target = seatNumber(op.target)
@@ -419,92 +449,115 @@ function ruleItem(op: JsonObject, base: Omit<TimelineItem, 'id' | 'title' | 'cat
     case 'message': {
       const text = textOf(op.text)
       if (!text) return undefined
-      if (op.audience === 'public') return withItem('说书人公开发布规则信息', text, undefined, 'ruling')
+      if (op.audience === 'public') return withItem('说书人指令：公开发布规则信息', text, undefined, 'ruling')
       if (!Array.isArray(op.audience)) return undefined
       const seats = op.audience.map(seatNumber).filter((seat): seat is number => seat !== undefined)
       if (!seats.length) return undefined
-      return withItem(`说书人告知 ${seats.map(seatLabel).join('、')}`, text, undefined, 'ruling')
+      return withItem(`说书人指令：向 ${seats.map(seatLabel).join('、')} 发送规则告知`, text, undefined, 'ruling')
     }
     case 'ask': {
       const question = textOf(op.question)
       if (target === undefined || !question) return undefined
       const candidates = Array.isArray(op.candidates)
         ? op.candidates.filter((id): id is string => typeof id === 'string').map(id => candidateFallback(id, view)) : []
-      return withItem(`说书人询问 ${seatLabel(target)}`, question,
+      return withItem(`说书人指令：询问 ${seatLabel(target)}`, question,
         candidates.length ? `候选：${candidates.join('、')}` : undefined, 'ruling')
     }
     case 'mark': {
       if (target === undefined) return undefined
       const label = textOf(op.label) ?? '未命名标记'
       const value = op.value === null || op.value === undefined ? undefined : displayValue(op.value, view)
-      return withItem(`说书人裁定：${seatLabel(target)}获得标记「${label}」`, undefined,
+      return withItem(`说书人指令：提交标记「${label}」→ ${seatLabel(target)}`, undefined,
         value ? `值：${value}` : undefined)
     }
     case 'effect':
       return target === undefined ? undefined
-        : withItem(`说书人裁定：${seatLabel(target)}施加「${effectLabels[String(op.status)] ?? String(op.status)}」`)
+        : withItem(`说书人指令：提交效果操作 → ${seatLabel(target)}「${effectLabels[String(op.status)] ?? String(op.status)}」`)
     case 'remove': {
       const id = textOf(op.id)
-      return id ? withItem(`说书人裁定：移除标记或效果「${id}」`) : undefined
+      return id ? withItem(`说书人指令：提交移除操作 → 「${id}」`) : undefined
     }
     case 'ability':
       return target === undefined ? undefined
-        : withItem(op.roleId === null ? `说书人裁定：清除 ${seatLabel(target)} 的获得能力`
-          : `说书人裁定：${seatLabel(target)}获得能力「${namedRole(op.roleId, view)}」`)
+        : withItem(op.roleId === null ? `说书人指令：提交清除获得能力操作 → ${seatLabel(target)}`
+          : `说书人指令：提交设置获得能力操作 → ${seatLabel(target)}「${namedRole(op.roleId, view)}」`)
     case 'role':
       return target === undefined ? undefined
-        : withItem(`说书人裁定：${seatLabel(target)}的角色改为「${namedRole(op.roleId, view)}」`)
+        : withItem(`说书人指令：提交角色变更操作 → ${seatLabel(target)}「${namedRole(op.roleId, view)}」`)
     case 'perceived':
       return target === undefined ? undefined
-        : withItem(op.roleId === null ? `说书人裁定：清除 ${seatLabel(target)} 的感知角色`
-          : `说书人裁定：${seatLabel(target)}感知角色改为「${namedRole(op.roleId, view)}」`)
+        : withItem(op.roleId === null ? `说书人指令：提交清除感知角色操作 → ${seatLabel(target)}`
+          : `说书人指令：提交感知角色变更操作 → ${seatLabel(target)}「${namedRole(op.roleId, view)}」`)
     case 'alignment':
       return target === undefined ? undefined
-        : withItem(`说书人裁定：${seatLabel(target)}阵营改为「${op.alignment === 'evil' ? '邪恶' : '善良'}」`)
+        : withItem(`说书人指令：提交阵营变更操作 → ${seatLabel(target)}「${op.alignment === 'evil' ? '邪恶' : '善良'}」`)
     case 'wake':
       return target === undefined ? undefined
-        : withItem(`说书人裁定：${op.awake ? '唤醒' : '停止唤醒'} ${seatLabel(target)}`)
+        : withItem(`说书人指令：${op.awake ? '唤醒' : '停止唤醒'} ${seatLabel(target)}`)
     case 'kill':
       return target === undefined ? undefined
-        : withItem(`说书人裁定：${seatLabel(target)}死亡（${causeLabel(op.cause) ?? '规则'}）`)
+        : withItem(`说书人指令：提交击杀操作 → ${seatLabel(target)}（${causeLabel(op.cause) ?? '规则'}）`)
     case 'death':
       return target === undefined ? undefined
-        : withItem(`说书人裁定：${op.prevent ? '阻止' : '处理'} ${seatLabel(target)}死亡`)
+        : withItem(`说书人指令：提交${op.prevent ? '阻止' : '执行'}出局处理 → ${seatLabel(target)}`)
     case 'revive':
-      return target === undefined ? undefined : withItem(`说书人裁定：复活 ${seatLabel(target)}`)
+      return target === undefined ? undefined : withItem(`说书人指令：提交复活操作 → ${seatLabel(target)}`)
     case 'vote':
       return target === undefined ? undefined
-        : withItem(`说书人裁定：${seatLabel(target)}${op.counts ? '计入' : '不计入'}本次投票`)
+        : withItem(`说书人指令：${seatLabel(target)}${op.counts ? '计入' : '不计入'}本次投票`)
     case 'nomination':
-      return withItem(`说书人裁定：${op.cancel ? '取消' : '允许'}本次提名`)
+      return withItem(`说书人指令：${op.cancel ? '取消' : '允许'}本次提名`)
     case 'schedule':
       return target === undefined ? undefined
-        : withItem(`说书人裁定：为 ${seatLabel(target)} 安排${hookLabels[String(op.hook)] ?? '后续'}行动`)
+        : withItem(`说书人指令：为 ${seatLabel(target)} 安排${hookLabels[String(op.hook)] ?? '后续'}行动`)
     case 'holdWin':
-      return withItem(`说书人裁定：${op.hold ? '暂缓' : '恢复'}胜负结算`, undefined, undefined, 'ruling')
+      return withItem(`说书人指令：提交${op.hold ? '暂缓' : '恢复'}胜负结算`, undefined, undefined, 'ruling')
     case 'win':
-      return withItem(`说书人裁定：${op.winner === 'good' ? '善良' : op.winner === 'evil' ? '邪恶' : String(op.winner)}阵营获胜`,
+      return withItem(`说书人指令：提交胜负结算 → ${op.winner === 'good' ? '善良' : op.winner === 'evil' ? '邪恶' : String(op.winner)}阵营`,
         undefined, undefined, 'ruling')
     default:
-      return withItem(`说书人裁定：${operation}`)
+      return withItem(`说书人指令：${operation}`)
   }
 }
 
 function proposalItems(proposal: Proposal, context: DecisionContext, view: DeveloperRoomView): { items: TimelineItem[]; asked?: string } {
   const { actor } = context
-  const latest = context.snapshots.at(-1)
-  const round = [...context.snapshots].reverse().find(snapshot => snapshot.round)?.round
+  const latest = [...context.snapshots].reverse().find(snapshot => snapshot.event.event === 'session_input') ?? context.snapshots.at(-1)
+  const round = [...context.snapshots].reverse().find(snapshot => snapshot.event.event === 'session_input' && snapshot.round)?.round
   const prompt = latest?.prompt
   const status = receiptStatus(proposal)
   const at = proposal.acceptedAt || timestampOf(proposal.event.at)
   const timeKind: TimelineItem['timeKind'] = proposal.acceptedAt ? 'receipt' : 'event'
-  const baseId = `proposal:${String(actor)}:${proposal.decisionId}:${timestampOf(proposal.event.at)}:${String(proposal.event.details.modelRequest ?? '')}:${String(proposal.event.details.step ?? '')}:${String(proposal.event.details.turn ?? '')}:${JSON.stringify(proposal.args)}`
+  const baseId = `proposal:${String(actor)}:${proposal.decisionId}:${timestampOf(proposal.event.at)}:${String(proposal.event.details.modelRequest ?? '')}:${String(proposal.event.details.step ?? '')}:${String(proposal.event.details.turn ?? '')}:${proposal.order}:${proposal.args ? JSON.stringify(proposal.args) : 'unknown'}`
+  if (!proposal.args || !proposal.actionType) {
+    const moderator = actor === 'moderator'
+    const category: TimelineCategory = proposal.tool === 'botc_chat' ? 'chat' : moderator ? 'ruling' : 'skill'
+    const title = proposal.tool === 'botc_chat'
+      ? `${seatLabel(actor as number)}的动作（参数不可确认）`
+      : proposal.tool === 'botc_choose'
+        ? (moderator ? '说书人选择（参数不可确认）' : `${seatLabel(actor as number)}技能选择（参数不可确认）`)
+        : '说书人指令（参数不可确认）'
+    const source: TimelineSource = proposal.tool === 'botc_chat'
+      ? '玩家动作'
+      : proposal.tool === 'botc_choose' && !moderator ? '玩家选择' : '说书人裁定'
+    return {
+      items: [{
+        id: `${baseId}:unknown`, at, category, source, title,
+        text: '本次工具调用参数被截断或无法解析，页面不能确认其参数。',
+        note: proposal.tool === 'botc_rule'
+          ? '仅表示服务端受理该指令，不代表规则效果发生；实际结果以规则事件为准。'
+          : '仅表示服务端受理该动作，不代表技能效果或后续结算已完成。',
+        status, timeKind, ...(round ? { round } : {}),
+      }],
+    }
+  }
+  const argsNow = proposal.args
   if (proposal.tool === 'botc_chat') {
     if (typeof actor !== 'number') return { items: [] }
-    const choice = textOf(proposal.args.choice)
+    const choice = textOf(argsNow.choice)
     const parsed = choice ? parseChatChoice(choice) : undefined
     if (!parsed) return { items: [] }
-    const message = textOf(proposal.args.text)
+    const message = textOf(argsNow.text)
     const hasMessage = parsed.kind === 'chat.public' || parsed.kind === 'chat.private'
     if (hasMessage && !message) return { items: [] }
     const fact: ChatFact = {
@@ -514,7 +567,7 @@ function proposalItems(proposal: Proposal, context: DecisionContext, view: Devel
     return { items: [chatItem(`${baseId}:chat`, at, fact, agentSeatLabel(actor), { status, timeKind, ...(round ? { round } : {}) })] }
   }
   if (proposal.tool === 'botc_choose') {
-    const candidateId = textOf(proposal.args.candidateId)
+    const candidateId = textOf(argsNow.candidateId)
     if (!candidateId) return { items: [] }
     const selected = candidateLabel(prompt, candidateId, view)
     const question = textOf(prompt?.question)
@@ -531,13 +584,14 @@ function proposalItems(proposal: Proposal, context: DecisionContext, view: Devel
       }],
     }
   }
-  if (actor !== 'moderator' || !Array.isArray(proposal.args.tools)) return { items: [] }
+  if (actor !== 'moderator' || !Array.isArray(argsNow.tools)) return { items: [] }
   const items: TimelineItem[] = []
   const asked: string[] = []
-  for (const [index, rawTool] of proposal.args.tools.entries()) {
+  for (const [index, rawTool] of argsNow.tools.entries()) {
     if (!isRecord(rawTool)) continue
     const base = {
       at, source: '说书人裁定' as const, status, timeKind,
+      note: '仅表示服务端受理该指令，不代表规则效果已发生；真实死亡、胜负和告知以规则事件为准。',
       ...(round ? { round } : {}),
     }
     const item = ruleItem(rawTool, base, view)
@@ -640,7 +694,7 @@ function ruleEventText(kind: string, payload: unknown, view: DeveloperRoomView):
   return summarizeObject(payload, view)
 }
 
-function parseEvidenceRule(value: unknown): { kind: string; payload: unknown; note?: string } | undefined {
+function parseEvidenceRule(value: unknown): { kind: string; payload: unknown; note?: string; cursor?: number; ref?: string } | undefined {
   if (!isRecord(value) || !isRecord(value.source) || value.source.kind !== 'rule') return undefined
   const kind = textOf(value.source.event)
   const raw = textOf(value.text)
@@ -650,7 +704,12 @@ function parseEvidenceRule(value: unknown): { kind: string; payload: unknown; no
     try { payload = JSON.parse(raw) } catch { payload = raw }
   }
   const note = textOf(value.note) ?? (value.status === 'claim' ? '本席收到的说法，需结合其他证据判断' : undefined)
-  return { kind, payload, ...(note ? { note } : {}) }
+  const ref = textOf(value.ref)
+  const cursor = ref ? Number(/:rule:([0-9]+)$/.exec(ref)?.[1]) : undefined
+  return {
+    kind, payload, ...(note ? { note } : {}), ...(ref ? { ref } : {}),
+    ...(cursor !== undefined && Number.isSafeInteger(cursor) ? { cursor } : {}),
+  }
 }
 
 /**
@@ -663,120 +722,85 @@ export function buildTimeline(view: DeveloperRoomView | null | undefined): Timel
   if (!view) return []
   const contexts = decisionContexts(view)
   const items: TimelineItem[] = []
-  const acceptedChats = new Set<string>()
-  const askedQuestions = new Set<string>()
-  const rulingTexts = new Set<string>()
-  const promptMessages: { fact: ChatFact; at: number; actor: RuleViewer; round?: string }[] = []
-  const evidenceChats: { fact: Omit<ChatFact, 'at'>; at: number; actor: RuleViewer; index: number; round?: string }[] = []
-  const recentRuleEvents: { context: DecisionContext; kind: string; payload: unknown; round?: string; index: number; at: number }[] = []
-  const evidenceRuleEvents: { context: DecisionContext; kind: string; payload: unknown; note?: string; index: number; at: number; round?: string }[] = []
+  const promptMessages: { fact: ChatFact; at: number; actor: RuleViewer; explicitAt: boolean; snapshotAt: number }[] = []
+  const evidenceChats: { fact: Omit<ChatFact, 'at'> & { ref?: string }; at: number; actor: RuleViewer; index: number }[] = []
+  const recentRuleEvents: { context: DecisionContext; kind: string; payload: unknown; cursor?: number; index: number; at: number }[] = []
+  const evidenceRuleEvents: { context: DecisionContext; kind: string; payload: unknown; note?: string; cursor?: number; ref?: string; index: number; at: number }[] = []
 
   for (const context of contexts) {
-    const accepted = acceptedProposals(context)
-    for (const proposal of accepted) {
-      const result = proposalItems(proposal, context, view)
-      items.push(...result.items)
-      if (result.asked) {
-        for (const question of result.asked.split('\n')) askedQuestions.add(question)
-      }
-      if (proposal.tool === 'botc_rule') {
-        for (const item of result.items) {
-          if (item.text) rulingTexts.add(item.text)
-        }
-      }
-      if (proposal.tool === 'botc_chat' && typeof context.actor === 'number') {
-        const choice = textOf(proposal.args.choice)
-        const parsed = choice ? parseChatChoice(choice) : undefined
-        const message = textOf(proposal.args.text)
-        if (parsed && (parsed.kind !== 'chat.public' && parsed.kind !== 'chat.private' || message)) {
-          const hasMessage = parsed.kind === 'chat.public' || parsed.kind === 'chat.private'
-          const fact: ChatFact = {
-            ...parsed, from: context.actor, at: proposal.acceptedAt,
-            ...(hasMessage && message ? { text: message } : {}),
-          }
-          acceptedChats.add(`${fact.from}|${chatFingerprint(fact)}`)
-        }
-      }
-    }
+    for (const proposal of acceptedProposals(context)) items.push(...proposalItems(proposal, context, view).items)
     for (const snapshot of context.snapshots) {
       const { prompt } = snapshot
       const promptAt = timestampOf(snapshot.event.at)
       if (Array.isArray(prompt.messages)) {
         for (const raw of prompt.messages) {
-          const fact = parseTableMessage(raw)
-          if (fact) promptMessages.push({ fact, at: fact.at, actor: context.actor, ...(snapshot.round ? { round: snapshot.round } : {}) })
+          const parsed = parseTableMessage(raw)
+          if (!parsed) continue
+          const { explicitAt, ...fact } = parsed
+          promptMessages.push({
+            fact: explicitAt ? fact : { ...fact, at: promptAt },
+            at: explicitAt ? fact.at : promptAt, actor: context.actor, explicitAt, snapshotAt: promptAt,
+          })
         }
       }
       if (Array.isArray(prompt.evidence)) {
         for (const [index, raw] of prompt.evidence.entries()) {
           const chat = parseEvidenceChat(raw)
-          if (chat) evidenceChats.push({ fact: chat, at: promptAt, actor: context.actor, index, ...(snapshot.round ? { round: snapshot.round } : {}) })
+          if (chat) evidenceChats.push({ fact: chat, at: promptAt, actor: context.actor, index })
           const rule = parseEvidenceRule(raw)
-          if (rule) evidenceRuleEvents.push({ context, ...rule, index, at: promptAt, ...(snapshot.round ? { round: snapshot.round } : {}) })
+          if (rule) evidenceRuleEvents.push({ context, ...rule, index, at: promptAt })
         }
       }
       if (Array.isArray(prompt.recent)) {
-        let round = snapshot.round
         for (const [index, raw] of prompt.recent.entries()) {
           if (!isRecord(raw) || !isRecord(raw.data) || raw.data.type !== 'rule.effect') continue
           const kind = textOf(raw.data.kind)
-          if (!kind) continue
-          const payload = raw.data.data
-          if (kind === 'phase' && isRecord(payload)) {
-            round = roundLabel(payload.phase, payload.day) ?? round
-            continue
-          }
-          if (kind === 'day-start' || kind === 'night-start') {
-            const data = isRecord(payload) ? payload : undefined
-            round = roundLabel(kind === 'day-start' ? 'day' : 'night', data?.day) ?? round
-            continue
-          }
-          recentRuleEvents.push({ context, kind, payload, ...(round ? { round } : {}), index, at: promptAt })
+          if (!kind || skippedRuleKinds.has(kind)) continue
+          const cursor = typeof raw.cursor === 'number' && Number.isSafeInteger(raw.cursor) ? raw.cursor : undefined
+          recentRuleEvents.push({ context, kind, payload: raw.data.data, ...(cursor !== undefined ? { cursor } : {}), index, at: promptAt })
         }
       }
     }
   }
 
   const promptMessageKeys = new Set<string>()
-  const promptChatContentKeys = new Set<string>()
   for (const [index, entry] of promptMessages.entries()) {
-    const key = chatFingerprint(entry.fact)
-    const fullKey = `${key}|${entry.fact.at}`
-    if (promptMessageKeys.has(fullKey)) continue
-    promptMessageKeys.add(fullKey)
-    if (acceptedChats.has(`${entry.fact.from}|${key}`)) continue
-    promptChatContentKeys.add(key)
-    items.push(chatItem(`message:${entry.actor}:${entry.fact.at}:${index}`, entry.fact.at, entry.fact, seatLabel(entry.fact.from), {
-      ...(entry.round ? { round: entry.round } : {}),
-      timeKind: 'message',
+    const key = entry.explicitAt
+      ? `${chatFingerprint(entry.fact)}|${entry.fact.at}`
+      : `snapshot:${String(entry.actor)}:${entry.snapshotAt}:${index}`
+    if (promptMessageKeys.has(key)) continue
+    promptMessageKeys.add(key)
+    items.push(chatItem(`message:${entry.actor}:${entry.at}:${index}`, entry.at, entry.fact, seatLabel(entry.fact.from), {
+      status: '会话快照',
+      detail: entry.explicitAt
+        ? '来自会话的视图快照；时间取消息记录自带时间'
+        : '来自会话的视图快照；缺消息时间，按读取时间展示',
+      timeKind: entry.explicitAt ? 'message' : 'snapshot',
     }))
   }
 
   const evidenceChatKeys = new Set<string>()
   for (const [index, entry] of evidenceChats.entries()) {
-    const key = chatFingerprint(entry.fact)
-    if (promptChatContentKeys.has(key) || evidenceChatKeys.has(key)) continue
+    const ref = entry.fact.ref
+    const key = ref ? `ref:${String(entry.actor)}:${ref}` : `snapshot:${String(entry.actor)}:${entry.at}:${index}`
+    if (evidenceChatKeys.has(key)) continue
     evidenceChatKeys.add(key)
-    if (acceptedChats.has(`${entry.fact.from}|${key}`)) continue
     const fact: ChatFact = { ...entry.fact, at: entry.at }
     items.push(chatItem(`evidence:${entry.actor}:${entry.at}:${index}`, entry.at, fact, seatLabel(fact.from), {
-      status: '会话快照', detail: '来自会话中的证据快照，时间为读取时记录，不是实际发生时间', timeKind: 'snapshot',
-      ...(entry.round ? { round: entry.round } : {}),
+      status: '会话快照',
+      detail: `来自会话的视图快照${ref ? `（证据引用 ${ref}）` : '（无证据引用）'}；时间为读取时记录，不是实际发生时间`,
+      timeKind: 'snapshot',
     }))
   }
 
-  const seenRuleKeys = new Set<string>()
+  const seenRuleEvents = new Set<string>()
   for (const entry of recentRuleEvents) {
-    if (skippedRuleKinds.has(entry.kind)) continue
-    if (entry.kind === 'ability-question') {
-      const question = isRecord(entry.payload) ? textOf(entry.payload.text) : textOf(entry.payload)
-      if (question && askedQuestions.has(question)) continue
-    }
-    const payloadKey = typeof entry.payload === 'string' ? entry.payload : JSON.stringify(entry.payload)
-    if (entry.kind === 'adjudicated-message') { const messageText = isRecord(entry.payload) ? textOf(entry.payload.text) : textOf(entry.payload); if (messageText && rulingTexts.has(messageText)) continue }
-    const key = `${entry.kind}|${payloadKey}`
-    if (seenRuleKeys.has(key)) continue
-    seenRuleKeys.add(key)
+    const payloadKey = canonicalJson(entry.payload)
+    const key = entry.cursor !== undefined
+      ? `cursor:${String(entry.context.actor)}:${entry.cursor}:${entry.kind}:${payloadKey}`
+      : `snapshot:${String(entry.context.actor)}:${entry.at}:${entry.index}:${entry.kind}:${payloadKey}`
+    if (seenRuleEvents.has(key)) continue
+    seenRuleEvents.add(key)
     const visible = entry.context.actor === 'moderator' ? '说书人' : seatLabel(entry.context.actor)
     const source: TimelineSource = systemFactKinds.has(entry.kind) ? '系统事实' : '规则记录'
     items.push({
@@ -784,23 +808,20 @@ export function buildTimeline(view: DeveloperRoomView | null | undefined): Timel
       at: entry.at, category: systemFactKinds.has(entry.kind) ? 'system' : 'skill', source,
       title: `${ruleEventTitle(entry.kind)}${systemFactKinds.has(entry.kind) ? '' : '（本席获知）'}`,
       text: ruleEventText(entry.kind, entry.payload, view),
-      detail: `来自 ${visible} 的会话快照`,
-      ...(entry.round ? { round: entry.round } : {}),
+      detail: `来自 ${visible} 的视图快照${entry.cursor !== undefined ? `（规则游标 ${entry.cursor}）` : '（无规则游标）'}；轮次未确认`,
       status: '会话快照', timeKind: 'snapshot',
     })
   }
 
   for (const entry of evidenceRuleEvents) {
-    if (skippedRuleKinds.has(entry.kind)) continue
-    if (entry.kind === 'ability-question') {
-      const question = isRecord(entry.payload) ? textOf(entry.payload.text) : textOf(entry.payload)
-      if (question && askedQuestions.has(question)) continue
-    }
-    const payloadKey = typeof entry.payload === 'string' ? entry.payload : JSON.stringify(entry.payload)
-    if (entry.kind === 'adjudicated-message') { const messageText = isRecord(entry.payload) ? textOf(entry.payload.text) : textOf(entry.payload); if (messageText && rulingTexts.has(messageText)) continue }
-    const key = `${entry.kind}|${payloadKey}`
-    if (seenRuleKeys.has(key)) continue
-    seenRuleKeys.add(key)
+    const payloadKey = canonicalJson(entry.payload)
+    const key = entry.cursor !== undefined
+      ? `cursor:${String(entry.context.actor)}:${entry.cursor}:${entry.kind}:${payloadKey}`
+      : entry.ref
+        ? `ref:${String(entry.context.actor)}:${entry.ref}:${entry.kind}:${payloadKey}`
+        : `snapshot:${String(entry.context.actor)}:${entry.at}:${entry.index}:${entry.kind}:${payloadKey}`
+    if (seenRuleEvents.has(key)) continue
+    seenRuleEvents.add(key)
     const visible = entry.context.actor === 'moderator' ? '说书人' : seatLabel(entry.context.actor)
     const source: TimelineSource = systemFactKinds.has(entry.kind) ? '系统事实' : '规则记录'
     items.push({
@@ -808,38 +829,15 @@ export function buildTimeline(view: DeveloperRoomView | null | undefined): Timel
       at: entry.at, category: systemFactKinds.has(entry.kind) ? 'system' : 'skill', source,
       title: `${ruleEventTitle(entry.kind)}${systemFactKinds.has(entry.kind) ? '' : '（本席获知）'}`,
       text: ruleEventText(entry.kind, entry.payload, view),
-      detail: `来自 ${visible} 的证据快照`,
+      detail: `来自 ${visible} 的视图快照${entry.cursor !== undefined ? `（规则游标 ${entry.cursor}）` : entry.ref ? `（证据引用 ${entry.ref}）` : '（无规则游标）'}；轮次未确认`,
       ...(entry.note ? { note: entry.note } : {}),
-      ...(entry.round ? { round: entry.round } : {}),
       status: '会话快照', timeKind: 'snapshot',
     })
   }
 
   items.sort((a, b) => a.at - b.at)
-  // 仅用同一角色更早拿到的快照补齐轮次，不把别席或更晚猜测的轮次套到一条记录上。
-  const roundsByActor = new Map<string, { at: number; round: string }[]>()
-  for (const context of contexts) {
-    const key = String(context.actor)
-    const list = roundsByActor.get(key) ?? []
-    for (const snapshot of context.snapshots) {
-      if (snapshot.round) list.push({ at: timestampOf(snapshot.event.at), round: snapshot.round })
-    }
-    roundsByActor.set(key, list)
-  }
-  for (const list of roundsByActor.values()) list.sort((a, b) => a.at - b.at)
-  for (const item of items) {
-    if (item.round || !item.id.includes(':')) continue
-    // 只有同一说书人/席位自己的记录才使用其最近已知轮次。
-    const actor = item.id.startsWith('proposal:') ? item.id.split(':')[1]
-      : item.id.startsWith('recent:') || item.id.startsWith('evidence-rule:') ? item.id.split(':')[1]
-        : undefined
-    if (!actor) continue
-    const latest = roundsByActor.get(actor)?.findLast(entry => entry.at <= item.at)
-    if (latest) item.round = latest.round
-  }
   return items
 }
-
 
 /** 合并多个按角色读取的开发者视图；服务端每次只返回一个角色的事件。 */
 export function mergeDeveloperViews(views: readonly DeveloperRoomView[]): DeveloperRoomView | null {

@@ -67,6 +67,7 @@ test('已受理的私聊只显示一次，说书人和另一席的同一对话�
   assert.deepEqual(messagesShown.map(item => [item.title, item.text]), [
     ['1 号玩家公开发言', '公开声明：我是厨师'],
     ['2 号玩家 → 3 号玩家（私聊）', '我昨晚看到两个邪恶相邻'],
+    ['2 号玩家 → 3 号玩家（私聊）', '我昨晚看到两个邪恶相邻'],
     ['3 号玩家 → 2 号玩家（私聊）', '你确定吗？'],
   ])
   assert.match(messagesShown[0]!.source, /玩家自述/)
@@ -90,7 +91,7 @@ test('邀请、接受只来自已受理回执；拒绝和重复提交不会显�
   assert.doesNotMatch(JSON.stringify(chats), /拒绝/)
 })
 
-test('说书人的技能裁定和结算结果按目标、轮次和结果展示，并保留来源区分', () => {
+test('说书人的指令受理按目标和轮次展示，真实规则事件另行区分', () => {
   const room = view([
     {
       actor: 'moderator', discarded: 0, active: false, events: [
@@ -133,17 +134,19 @@ test('说书人的技能裁定和结算结果按目标、轮次和结果展示�
     },
   ])
   const timeline = buildTimeline(room)
-  const message = timeline.find(item => item.title === '说书人告知 2 号玩家')
+  const message = timeline.find(item => item.title === '说书人指令：向 2 号玩家 发送规则告知')
   assert.equal(message?.text, '你的伪装是小恶魔。')
   assert.equal(message?.source, '说书人裁定')
+  assert.match(message?.note ?? '', /仅表示服务端受理该指令/)
   assert.equal(message?.round, '第 1 天 · 夜晚 · 开局')
   assert.match(message?.status ?? '', /已受理/)
-  const mark = timeline.find(item => item.title.includes('获得标记'))
-  assert.equal(mark?.category, 'skill')
+  const mark = timeline.find(item => item.title.includes('提交标记'))
+  assert.equal(mark?.category, 'ruling')
   assert.match(mark?.title ?? '', /1 号玩家/)
   assert.match(mark?.detail ?? '', /值：是/)
-  const win = timeline.find(item => item.title.includes('善良阵营获胜'))
+  const win = timeline.find(item => item.title.includes('提交胜负结算'))
   assert.equal(win?.source, '说书人裁定')
+  assert.match(win?.title ?? '', /善良阵营/)
   assert.equal(win?.round, '第 1 天 · 白天 · 日终')
 })
 
@@ -225,11 +228,11 @@ test('正文相同但属于不同动作时保留两条，快照副本不会覆�
     ],
   }])
   const chats = buildTimeline(room).filter(item => item.category === 'chat' && item.text === sameText)
-  assert.equal(chats.length, 2)
-  assert.deepEqual(chats.map(item => item.id).sort(), [
-    chats[0]!.id, chats[1]!.id,
-  ])
-  assert.notEqual(chats[0]!.id, chats[1]!.id)
+  assert.equal(chats.length, 3)
+  assert.equal(chats.filter(item => item.status === '服务端已受理').length, 2)
+  assert.equal(chats.filter(item => item.timeKind === 'message').length, 1)
+  assert.equal(new Set(chats.map(item => item.id)).size, 3)
+  assert.equal(chats.filter(item => item.id.startsWith('proposal:')).length, 2)
 })
 
 test('旧消息快照显示消息时间或读取时间，不冒充本次动作的实际时间', () => {
@@ -272,4 +275,137 @@ test('已受理技能选择明确标注仅受理，不描述为已结算', () =>
   const choice = buildTimeline(room).find(item => item.source === '玩家选择')
   assert.equal(choice?.status, '服务端已受理')
   assert.match(choice?.note ?? '', /不代表技能效果或后续结算已完成/)
+})
+
+
+test('首个工具调用截断或无法解析时仍占队列，已受理回执不会错配给第二条', () => {
+  const room = view([{
+    actor: 'moderator', discarded: 0, active: false, events: [
+      event('moderator', 'session_input', '2026-12-27T11:00:00.000Z', {},
+        { kind: 'input', truncated: false, text: '处理裁定。\n' + JSON.stringify({ window: { id: 'w', hook: 'setup', seat: 2, roleId: 'role-imp' }, grimoire: { phase: 'night', day: 1 } }) }, 'd1'),
+      event('moderator', 'model_tool', '2026-12-27T11:00:01.000Z',
+        { modelRequest: 1, turn: 1, step: 1, tool: 'botc_rule' },
+        { kind: 'arguments', truncated: true, text: '{"tools":[{"op":"message","audience":[2' }, 'd1'),
+      event('moderator', 'model_tool', '2026-12-27T11:00:01.000Z',
+        { modelRequest: 1, turn: 1, step: 1, tool: 'botc_rule' },
+        { kind: 'arguments', truncated: false, text: JSON.stringify({ mode: 'normal', tools: [{ op: 'message', audience: [2], text: '第二条不应获奖' }] }) }, 'd1'),
+      event('moderator', 'tool_dispatched', '2026-12-27T11:00:02.000Z',
+        { modelRequest: 1, turn: 1, step: 1, tool: 'botc_rule', toolIndex: 1 }, undefined, 'd1'),
+      event('moderator', 'engine_submit', '2026-12-27T11:00:02.000Z', { action: 'rule.adjudicate' }, undefined, 'd1'),
+      event('moderator', 'engine_receipt', '2026-12-27T11:00:02.000Z', { ok: true, replayed: false }, undefined, 'd1'),
+    ],
+  }])
+  const items = buildTimeline(room)
+  const unknown = items.find(item => item.title === '说书人指令（参数不可确认）')
+  assert.ok(unknown)
+  assert.match(unknown?.text ?? '', /参数被截断或无法解析/)
+  assert.equal(items.filter(item => item.text?.includes('第二条不应获奖')).length, 0)
+  assert.equal(items.filter(item => item.status === '指令已受理').length, 1)
+})
+
+test('规则命令只叫指令已受理，真实规则事件才出现死亡和胜负；旧快照不套此刻轮次', () => {
+  const room = view([
+    {
+      actor: 'moderator', discarded: 0, active: false, events: [
+        event('moderator', 'session_input', '2026-12-27T11:01:00.000Z', {},
+          { kind: 'input', truncated: false, text: '提交。\n' + JSON.stringify({ window: { id: 'w', hook: 'dayEnd', seat: 2 }, grimoire: { phase: 'day', day: 1 } }) }, 'd1'),
+        event('moderator', 'model_tool', '2026-12-27T11:01:01.000Z', { modelRequest: 1, turn: 1, step: 1, tool: 'botc_rule' },
+          { kind: 'arguments', truncated: false, text: JSON.stringify({ mode: 'normal', tools: [{ op: 'kill', target: 2, cause: 'demon' }, { op: 'win', winner: 'good' }] }) }, 'd1'),
+        event('moderator', 'tool_dispatched', '2026-12-27T11:01:01.000Z', { modelRequest: 1, turn: 1, step: 1, tool: 'botc_rule' }, undefined, 'd1'),
+        event('moderator', 'engine_submit', '2026-12-27T11:01:01.000Z', { action: 'rule.adjudicate' }, undefined, 'd1'),
+        event('moderator', 'engine_receipt', '2026-12-27T11:01:01.000Z', { ok: true, replayed: false }, undefined, 'd1'),
+      ],
+    },
+    {
+      actor: 2, discarded: 0, active: false, events: [
+        event(2, 'session_input', '2026-12-27T11:02:00.000Z', {},
+          { kind: 'input', truncated: false, text: '本席快照。\n' + JSON.stringify({
+            recent: [
+              { cursor: 7, data: { type: 'rule.effect', kind: 'player-died', data: { player: 2, cause: 'night' } } },
+              { cursor: 8, data: { type: 'rule.effect', kind: 'game-over', data: { winner: 'good' } } },
+            ], grimoire: { phase: 'day', day: 3 },
+          }) }, 'seat-2'),
+      ],
+    },
+  ])
+  const items = buildTimeline(room)
+  const commands = items.filter(item => item.status === '指令已受理')
+  assert.equal(commands.length, 2)
+  assert.match(commands[0]!.title, /提交击杀操作/)
+  assert.doesNotMatch(commands[0]!.title, /死亡/)
+  assert.match(commands[1]!.title, /提交胜负结算/)
+  assert.equal(commands[0]!.round, '第 1 天 · 白天 · 日终')
+  const facts = items.filter(item => item.source === '系统事实')
+  assert.equal(facts.length, 2)
+  assert.ok(facts.some(item => item.title === '玩家死亡' && item.text === '2 号玩家死亡（夜晚）'))
+  assert.ok(facts.some(item => item.title === '对局结束' && item.text === '善良阵营获胜'))
+  assert.equal(facts.some(item => item.round !== undefined), false)
+})
+
+test('没有稳定消息时间、证据引用或规则游标的同文视图快照分别保留并标明', () => {
+  const same = '同一句旧话。'
+  const room = view([{
+    actor: 2, discarded: 0, active: false, events: [
+      event(2, 'session_input', '2026-12-27T11:03:00.000Z', {}, {
+        kind: 'input', truncated: false, text: '快照一。\n' + JSON.stringify({
+          messages: [{ kind: 'chat.private', from: 2, to: 3, text: same }],
+          evidence: [{ ref: 'ABC123:2:chat:1', source: { kind: 'player', seat: 2 }, audience: [2, 3], text: same, status: 'claim' }],
+          recent: [
+            { data: { type: 'rule.effect', kind: 'player-died', data: { player: 1, cause: 'night' } } },
+          ],
+        }),
+      }, 's1'),
+      event(2, 'session_input', '2026-12-27T11:04:00.000Z', {}, {
+        kind: 'input', truncated: false, text: '快照二。\n' + JSON.stringify({
+          messages: [{ kind: 'chat.private', from: 2, to: 3, text: same }],
+          evidence: [{ source: { kind: 'player', seat: 2 }, audience: [2, 3], text: same, status: 'claim' }],
+          recent: [
+            { data: { type: 'rule.effect', kind: 'player-died', data: { player: 1, cause: 'night' } } },
+          ],
+        }),
+      }, 's2'),
+      event(2, 'session_input', '2026-12-27T11:05:00.000Z', {}, {
+        kind: 'input', truncated: false, text: '快照三。\n' + JSON.stringify({
+          messages: [{ kind: 'chat.private', from: 2, to: 3, text: same }],
+          evidence: [{ source: { kind: 'player', seat: 2 }, audience: [2, 3], text: same, status: 'claim' }],
+          recent: [
+            { data: { type: 'rule.effect', kind: 'player-died', data: { player: 1, cause: 'night' } } },
+          ],
+        }),
+      }, 's3'),
+    ],
+  }])
+  const items = buildTimeline(room)
+  const messages = items.filter(item => item.category === 'chat' && item.text === same)
+  assert.equal(messages.length, 6)
+  assert.ok(messages.every(item => item.status === '会话快照'))
+  assert.equal(messages.filter(item => item.timeKind === 'snapshot').length, 6)
+  const deaths = items.filter(item => item.title === '玩家死亡')
+  assert.equal(deaths.length, 3)
+  assert.ok(deaths.every(item => item.status === '会话快照' && item.round === undefined))
+  // 同一位置有证据引用时保留，而无引用时不同时间点保留三份独立视图快照。
+  assert.equal(messages.filter(item => item.detail?.includes('无证据引用')).length, 2)
+  assert.equal(messages.filter(item => item.detail?.includes('（证据引用 ABC123:2:chat:1）')).length, 1)
+  assert.equal(messages.filter(item => item.detail?.includes('缺消息时间')).length, 3)
+})
+
+
+test('同票数等相同规则事件在不同游标时分别保留', () => {
+  const room = view([{
+    actor: 2, discarded: 0, active: false, events: [
+      event(2, 'session_input', '2026-12-27T11:06:00.000Z', {}, {
+        kind: 'input', truncated: false, text: '快照。\n' + JSON.stringify({
+          recent: [
+            { cursor: 4, data: { type: 'rule.effect', kind: 'ballot-result', data: { yesVotes: [1, 2], executed: false } } },
+            { cursor: 9, data: { type: 'rule.effect', kind: 'ballot-result', data: { yesVotes: [1, 2], executed: false } } },
+          ],
+        }),
+      }, 's1'),
+    ],
+  }])
+  const results = buildTimeline(room).filter(item => item.title === '投票结果')
+  assert.equal(results.length, 2)
+  assert.match(results[0]!.detail ?? '', /规则游标 4/)
+  assert.match(results[1]!.detail ?? '', /规则游标 9/)
+  assert.ok(results.every(item => item.round === undefined))
 })
