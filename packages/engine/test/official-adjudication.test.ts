@@ -644,6 +644,23 @@ test('涡流 setup 自动生效：首夜筑梦师的两候选都不是真角色�
   assert.equal(real.goodRole, '3_64', '涡流不在场时筑梦师得到真实角色')
 })
 
+test('涡流约束按当前盘面即时读取：assign 造出涡流即生效，失能后失效', () => {
+  // 原始阵容没有涡流；直接用现有 assign 换出涡流前后对照，并验证与阵营无关（1 号仍是善良阵营）。
+  const game = fixture(sav, ['3_62', '3_64', '3_61', '3_71', '3_51'], [
+    emit('vortox-before', get('vortox')),
+    { op: 'assign', player: 1, role: '3_48' },
+    emit('vortox-after-assign', get('vortox')),
+    { op: 'effect', id: 'vortox-drunken', target: 1, status: 'drunken', expires: null, policy: 'persistent' },
+    emit('vortox-after-drunk', get('vortox')),
+    wait(),
+  ])
+  assert.equal(game.effect('vortox-before'), false, '没有涡流席时不生效')
+  assert.equal(game.effect('vortox-after-assign'), true, '同夜造出涡流后立即生效，不看阵营')
+  assert.equal(game.effect('vortox-after-drunk'), false, '涡流醉酒失能后立即失效')
+  const grimoire = game.view().grimoire as { players: { seat: number; alignment: string }[] }
+  assert.equal(grimoire.players.find(player => player.seat === 1)?.alignment, 'good', '造出的涡流仍是善良阵营')
+})
+
 test('官方酒鬼感知身份不泄露真实角色，模拟猎手不能杀死恶魔', () => {
   const game = fixture(tb, ['1_8', '1_1', '1_19', '1_11', '1_22'], [hook('day', [1]),
     emit('drunk-real-role', fn('role', 1)), emit('demon-still-alive', get('alive')), wait()])

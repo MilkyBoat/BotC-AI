@@ -205,6 +205,10 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
   function alive(state: State, seat: number) {
     return list(state.variables.get('alive') ?? []).includes(seat)
   }
+  /** 涡流约束按当前盘面即时求得：真实角色仍是涡流且存活、清醒健康，不看阵营。 */
+  function vortoxActive(state: State) {
+    return [...state.roster].some(([seat, roleId]) => roleId === '3_48' && alive(state, seat) && capable(state, seat))
+  }
   function reconcile(state: State, boundary?: string) {
     const day = Number(state.variables.get('dayNumber'))
     for (const [id, token] of state.tokens) {
@@ -266,6 +270,7 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
     const [a = null, b = null] = args
     switch (expr.fn) {
       case 'get': return a === 'publicAlive' ? list(state.variables.get('alive') ?? []).filter(seat => !statuses(state, 'apparentDead').includes(seat))
+        : a === 'vortox' ? vortoxActive(state)
         : a === 'winHeld' ? state.winHolds.size > 0 : ['poisoned', 'drunken', 'disabled', 'protected', 'suppressed', 'abilityAfterDeath', 'apparentDead'].includes(String(a))
         ? statuses(state, String(a)) : state.variables.get(String(a)) ?? null
       case 'actor': return actor
