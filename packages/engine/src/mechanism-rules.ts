@@ -133,13 +133,17 @@ function assertChoiceDuration(value: Value): asserts value is number {
 export function createMechanismModule(input: unknown, deal: readonly string[]): RuleModule<State> {
   const rules = readMechanismRules(structuredClone(input))
   const roles = new Map(rules.roles.map(role => [role.id, role]))
-  // 只有自身机制步骤结构上确实写有特殊胜负或暂停胜负的角色，才允许裁定提交 win / holdWin。
-  const controlsWin = (steps: readonly Step[]): boolean => steps.some(step =>
+  // 胜负权限只看规则步骤的结构化声明：win 必须在当前阶段直接写有特殊胜负分支；
+  // holdWin 只要该角色任一阶段声明过暂停普通胜负（winBlocked）即可。
+  const declaresFlow = (steps: readonly Step[], flow: 'win-good' | 'win-evil'): boolean => steps.some(step =>
+    (step.op === 'call' && step.flow === flow) ||
+    (step.op === 'if' && (declaresFlow(step.yes, flow) || declaresFlow(step.no, flow))) ||
+    ((step.op === 'each' || step.op === 'loop') && declaresFlow(step.steps, flow)))
+  const declaresHold = (steps: readonly Step[]): boolean => steps.some(step =>
     (step.op === 'set' && step.key === 'winBlocked') ||
-    (step.op === 'call' && (step.flow === 'win-good' || step.flow === 'win-evil')) ||
-    (step.op === 'if' && (controlsWin(step.yes) || controlsWin(step.no))) ||
-    ((step.op === 'each' || step.op === 'loop') && controlsWin(step.steps)))
-  const winRoles = new Set(rules.roles.filter(role => Object.values(role.steps).some(controlsWin)).map(role => role.id))
+    (step.op === 'if' && (declaresHold(step.yes) || declaresHold(step.no))) ||
+    ((step.op === 'each' || step.op === 'loop') && declaresHold(step.steps)))
+  const winRoles = new Set(rules.roles.filter(role => Object.values(role.steps).some(declaresHold)).map(role => role.id))
   if (!deal.length || new Set(deal).size !== deal.length || deal.some(role => !roles.has(role))) {
     throw new Error('发给玩家的角色必须是规则池中不重复的角色')
   }
@@ -149,6 +153,9 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
     version: createHash('sha256').update(JSON.stringify(rules)).digest('hex').slice(0, 16),
   }
   const assigned = [...deal]
+  function roleSteps(roleId: string): Partial<Record<Hook, readonly Step[]>> {
+    return roles.get(roleId)?.steps ?? {}
+  }
 
   function statuses(state: State, key: string): Value[] {
     const enabled = (id: string, visiting: Set<string>): boolean => {
@@ -375,7 +382,13 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
         return { issue: 'audience', operation }
       }
       if (tool.op === 'win' && operation !== ruling.tools.length) return { issue: 'win_last', operation }
-      if ((tool.op === 'win' || tool.op === 'holdWin') && !winRoles.has(context.roleId)) return { issue: 'win_permission', operation }
+      if (tool.op === 'win') {
+        // win 只允许该角色在当前阶段的结构化步骤里确实声明过对应胜负分支时提交。
+        const declared = roleSteps(context.roleId)[context.hook as Hook]
+        const flow = tool.winner === 'good' ? 'win-good' : 'win-evil'
+        if (!declared || !declaresFlow(declared, flow)) return { issue: 'win_permission', operation }
+      }
+      if (tool.op === 'holdWin' && !winRoles.has(context.roleId)) return { issue: 'win_permission', operation }
       if (tool.op === 'death' && context.hook !== 'beforeDeath' || tool.op === 'vote' && context.hook !== 'afterVote' ||
           tool.op === 'nomination' && context.hook !== 'nomination') return { issue: 'hook', operation }
       if (tool.op === 'mark' || tool.op === 'effect') {

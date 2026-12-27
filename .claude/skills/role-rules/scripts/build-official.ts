@@ -322,8 +322,8 @@ const adjudicatedRoles: Record<string, { hooks: Hook[]; reminders: string[] }> =
     '创造恶魔时 mark 记录当夜裁定权，从首个恶魔行动前至最后恶魔行动后可增加或阻止恶魔死亡，用 kill ability 或 death 拦截；非恶魔造成的死亡不能拦截。',
     '创造恶魔后裁定权不因麻脸巫婆随后死亡或失能取消，死亡仍逐个经过钩子与胜负；不得用固定额外杀人代替主持判断。',
   ] },
-  '3_50': { hooks: ['night', 'afterDeath'], reminders: [
-    '配置 -1 外来者已由开局抽签处理（无外来者可减时不补镇民），本角色没有 setup 裁定窗口，发牌后不得再调整角色或阵营。除首夜外先取得亡骨魔目标并 kill，原因 demon。',
+  '3_50': { hooks: ['afterDeath'], reminders: [
+    '配置 -1 外来者已由开局抽签处理（无外来者可减时不补镇民），本角色没有 setup 裁定窗口，发牌后不得再调整角色或阵营。每晚击杀目标由亡骨魔本人自动窗口选择，随后由引擎按同一目标执行 kill，原因 demon；未作答或超时则不产生死亡。',
     '真正杀死爪牙时建立该死爪牙的 abilityAfterDeath effect，并使该爪牙一侧最近的镇民中毒，可选死镇民，跳过非镇民；逐个独立记录来源。',
     '死爪牙保留原能力和正式夜序，schedule 重入队；爪牙自己醉酒中毒暂停能力，变非爪牙撤销其保留及对应毒。',
     '亡骨魔死亡、换角色或失能时暂停或撤销相应毒与保留能力，恢复后复核；不能只对最后一个死爪牙生效。',
@@ -414,6 +414,14 @@ async function addOfficialAdjudication(library: RoleLibrary) {
   }
 }
 
+/** 亡骨魔每夜目标改由本人自动窗口选择，引擎按同一目标结算；仅 afterDeath 仍走主持。 */
+function applyVigormortisAuto(library: RoleLibrary) {
+  const role = library.roles.find(item => item.mechanism.id === '3_50')
+  if (!role?.mechanism.adjudication) return
+  role.mechanism.adjudication.autoHooks = ['night']
+  role.mechanism.adjudication.hooks = role.mechanism.adjudication.hooks.filter(hook => hook !== 'night')
+}
+
 export async function buildOfficialLibrary() {
   const game = readBaseMechanisms(JSON.parse(await readFile('./data/rule/game-mechanisms.json', 'utf8')))
   let library: RoleLibrary | null = null
@@ -476,6 +484,7 @@ export async function buildOfficialLibrary() {
   }
   await addOfficialAdjudication(library)
   applyPhilosopherAuto(library)
+  applyVigormortisAuto(library)
   await saveLibrary('./data/rule/roles.json', readRoleLibrary(library))
   const standard = library.roles.filter(role => role.definition.team !== 'traveler')
   const coverage = { libraryVersion: libraryVersion(library), roles: library.roles.length,

@@ -278,6 +278,25 @@ test('官方涡流无处决白天邪胜，死亡时撤销信息约束而不错�
   assert.deepEqual((dead.view().grimoire as { marks: unknown[] }).marks, [])
 })
 
+test('涡流在未声明胜负的夜间窗口提交 win 均被拒绝，日终正例保留', () => {
+  const deal = ['3_48', '3_62', '3_64', '3_61', '3_71']
+  const game = fixture(sav, deal, [hook('night', [1]), wait()])
+  game.ruling('3_48', 'setup', [mark('vortox-information', 1, '镇民信息必须错误', true)], '涡流清醒健康在场，记录全桌镇民信息约束。')
+  // 跳过自动填充到夜间窗口的其它角色裁定之前，直接确认当前是涡流的夜间窗口。
+  const current = game.view().windows[0]!
+  assert.equal(current.adjudication?.roleId, '3_48')
+  assert.equal(current.adjudication?.hook, 'night')
+  for (const winner of ['good', 'evil'] as const) {
+    const receipt = game.match.dispatch('moderator', { requestId: `vortox-night-${winner}`, epoch: 0,
+      action: { type: 'rule.adjudicate', windowId: current.id, ruling: { mode: 'normal', reason: '夜间强行判胜',
+        sources: [current.adjudication!.sources![0]!], tools: [{ op: 'win', winner }] } } }, 5)
+    assert.deepEqual(receipt, { ok: false, requestId: `vortox-night-${winner}`, code: 'NOT_ALLOWED',
+      adjudication: { issue: 'win_permission', operation: 1 } })
+  }
+  // 日终的合法 evil 胜利仍可提交。
+  game.ruling('3_48', 'night', [], '夜里不判胜，交由日终按无处决规则结算。')
+})
+
 test('官方酒鬼感知身份不泄露真实角色，模拟猎手不能杀死恶魔', () => {
   const game = fixture(tb, ['1_8', '1_1', '1_19', '1_11', '1_22'], [hook('day', [1]),
     emit('drunk-real-role', fn('role', 1)), emit('demon-still-alive', get('alive')), wait()])
@@ -310,4 +329,56 @@ test('官方守鸦人夜死后仍可在正式夜序选择并私下获知角色',
   assert.deepEqual(game.effect('raven-survivors'), [1, 3, 4, 5])
   assert.equal(game.effects(2).filter(event => event.kind === 'adjudicated-message').length, 1)
   assert(!game.effects(3).some(event => event.kind === 'ability-answer' || event.kind === 'adjudicated-message'))
+})
+
+test('亡骨魔夜间按本人自动窗口的同一目标击杀：选 3 只死 3，未选 2 不动', () => {
+  const deal = ['3_50', '3_67', '3_68', '3_65', '3_52']
+  const game = fixture(sav, deal, [set('dayNumber', 2), set('phase', 'night'), hook('night', [1]),
+    emit('night-end', true), wait()])
+  // 麻脸巫婆的夜间窗口先走完（本测试仅看亡骨魔的选目标与死亡）。
+  let guard = 0
+  while (!game.view(1).windows.some(w => w.actor === 1 && w.candidates.length > 1)) {
+    const moderator = game.view('moderator').windows[0]
+    if (moderator?.adjudication) {
+      assert.equal(moderator.adjudication.roleId === '3_50' && moderator.adjudication.hook === 'night', false,
+        '亡骨魔夜间不再由主持裁定击杀')
+      game.ruling(moderator.adjudication.roleId, moderator.adjudication.hook, [], '无操作')
+    } else game.choose('moderator', '3')
+    assert(++guard < 20)
+  }
+  const choice = game.view(1).windows.find(w => w.actor === 1 && w.candidates.length > 1)!
+  assert.equal(choice.candidates.some(candidate => candidate.id === '3'), true)
+  game.choose(1, '3')
+  // 目标死亡后的亡骨魔 afterDeath 裁定由主持处理，随后脚本继续。
+  let guard2 = 0
+  while (!game.effect('night-end') && guard2++ < 20) {
+    const window = game.view('moderator').windows[0]
+    if (!window) break
+    if (window.adjudication) {
+      assert.equal(window.adjudication.roleId === '3_50' && window.adjudication.hook === 'night', false)
+      game.ruling(window.adjudication.roleId, window.adjudication.hook, [], '无操作')
+    } else game.choose('moderator', window.candidates[0]!.id)
+  }
+  const died = game.effects().filter(event => event.kind === 'player-died')
+    .map(event => (event.data as { player: number }).player)
+  assert.deepEqual(died, [3], '只有本人选择的 3 号死亡，2 号不死亡')
+})
+
+test('亡骨魔夜间无人作答时超时不产生死亡', () => {
+  const deal = ['3_50', '3_67', '3_68', '3_65', '3_52']
+  const game = fixture(sav, deal, [set('dayNumber', 2), set('phase', 'night'), hook('night', [1]), emit('night-end', true)])
+  let guard = 0
+  while (!game.view(1).windows.some(w => w.actor === 1 && w.candidates.length > 1)) {
+    const moderator = game.view('moderator').windows[0]
+    if (moderator?.adjudication) game.ruling(moderator.adjudication.roleId, moderator.adjudication.hook, [], '无操作')
+    else game.choose('moderator', '3')
+    assert(++guard < 20)
+  }
+  const choice = game.view(1).windows.find(w => w.actor === 1 && w.candidates.length > 1)!
+  // 不提交任何选择；时间越过窗口期限后系统推进。
+  const tick = game.match.dispatch('system', { requestId: 'expire', epoch: 0, action: { type: 'tick' } }, choice.expiresAt)
+  assert.equal(tick.ok, true)
+  const killed = game.match.view('moderator', choice.expiresAt).events
+    .filter(event => event.data.type === 'rule.effect' && event.data.kind === 'player-died')
+  assert.equal(killed.length, 0, '未作答不产生死亡')
 })
