@@ -420,6 +420,54 @@ async function addOfficialAdjudication(library: RoleLibrary) {
   }
 }
 
+/** 首夜由本人选座；旧恶魔换角后以新身份成为自己中毒的来源。 */
+export function applySnakeCharmerFirstNight(library: RoleLibrary) {
+  const snake = library.roles.find(item => item.mechanism.id === '3_70')?.mechanism
+  const philosopher = library.roles.find(item => item.mechanism.id === '3_63')?.mechanism
+  if (!snake?.adjudication || !philosopher?.adjudication) throw new Error('缺少舞蛇人或哲学家规则')
+  const pending = '3_70:first-night:self-poison'
+  const target = get('3_70:target')
+  const acted = fn('concat', 'snake-charmer:first-night:', actor)
+  const selfPoison = when(fn('eq', get(pending), actor), [
+    { op: 'effect', id: fn('concat', '3_70:self-poison:', actor), target: actor,
+      status: 'poisoned', expires: null, policy: 'source-alive' },
+    set(pending, null),
+  ])
+  // 交换后的身份初始化仅在带本次自毒标记时生效；正常发牌不施加中毒。
+  for (const role of [snake, philosopher]) {
+    role.steps.setup.push(selfPoison)
+    role.adjudication!.autoHooks = [...new Set<Hook>([...(role.adjudication!.autoHooks ?? []), 'setup'])]
+  }
+  snake.adjudication.autoHooks = ['setup', 'firstNight']
+  snake.adjudication.hooks = snake.adjudication.hooks.filter(hook => hook !== 'firstNight')
+  snake.steps.firstNight = [when(fn('not', fn('eq', fn('get', acted), get('dayNumber'))), [
+    { op: 'set', key: acted, value: get('dayNumber') },
+    { op: 'choose', actor, candidates: get('publicAlive'), save: '3_70:target', timeoutMs: 120000,
+      prompt: '舞蛇人，请选择一名存活玩家（可以选自己）。' },
+    when(fn('and', fn('active', actor), fn('includes', get('alive'), actor),
+      fn('includes', get('publicAlive'), target), fn('eq', fn('team', target), 'demon')), [
+      set('3_70:oldRole', fn('role', actor)),
+      set('3_70:oldAlignment', fn('alignment', actor)),
+      set('3_70:demonAlignment', fn('alignment', target)),
+      { op: 'assign', player: actor, role: fn('role', target) },
+      { op: 'assign', player: target, role: get('3_70:oldRole') },
+      { op: 'setAlignment', player: actor, alignment: get('3_70:demonAlignment') },
+      { op: 'setAlignment', player: target, alignment: get('3_70:oldAlignment') },
+      set(pending, target),
+      { op: 'hook', hook: 'setup', players: [target], track: null },
+    ]),
+  ])]
+  snake.assumptions = [
+    '首夜由引擎向本人提供公开存活座位候选（含自己），同一席同夜只选一次。超时、失能或未选中真实存活恶魔均不交换。',
+    '交换双方原有角色与阵营。旧恶魔以换角后的身份成为自毒来源，独立于其它毒，死亡或离场即撤销；身份通知不披露中毒。',
+  ]
+  snake.gaps = [
+    '后续夜晚仍走主持裁定；留存自动夜晚步骤使用共享中毒名单，未用于本次首夜结算。',
+    '未覆盖混合剧本中新恶魔的首夜夜序重排、原恶魔特有持续效果转移或其它角色相克。',
+  ]
+  snake.adjudication.reminders.splice(3, 0, '首夜由引擎提供本人座位选择并结算；以下主持提示仅供后续夜晚。')
+}
+
 /** 亡骨魔每夜目标改由本人自动窗口选择，引擎按同一目标结算；仅 afterDeath 仍走主持。 */
 function applyVigormortisAuto(library: RoleLibrary) {
   const role = library.roles.find(item => item.mechanism.id === '3_50')
@@ -582,6 +630,7 @@ export async function buildOfficialLibrary() {
   }
   await addOfficialAdjudication(library)
   applyPhilosopherAuto(library)
+  applySnakeCharmerFirstNight(library)
   applyVigormortisAuto(library)
   applyDeterministicAuto(library)
   await saveLibrary('./data/rule/roles.json', readRoleLibrary(library))

@@ -999,3 +999,100 @@ test('自动选角窗口被介入打断后，原窗口与后续选角仍在', ()
   assert.equal(grimoire.players.find(player => player.seat === 2)?.roleId, '3_71')
   assert.equal(game.effect('night-end'), true)
 })
+
+test('舞蛇人首夜只向本人给纯座号候选，同一夜最多一次，未选中恶魔不交换', () => {
+  const game = fixture(sav, ['3_70', '3_64', '3_62', '3_71', '3_48'], [
+    set('dayNumber', 1), set('phase', 'night'), hook('firstNight', [1]), hook('firstNight', [1]), wait(),
+  ])
+  const roleNames = new Set(library.roles.map(role => String(role.definition.name)))
+  const window = game.view(1).windows[0]!
+  assert.equal(window.actor, 1)
+  assert.deepEqual(window.candidates.map(candidate => candidate.id), ['1', '2', '3', '4', '5'],
+    '候选只有座位号')
+  for (const candidate of window.candidates) {
+    assert.match(candidate.label, /^[1-9][0-9]* 号位$/, '标签只写座位号')
+    assert.equal(roleNames.has(candidate.label), false, '候选标签不能出现角色名')
+    assert.equal(candidate.id.includes('_'), false, '候选 ID 不能是角色 ID')
+  }
+  assert.equal(game.view().windows.some(current => current.adjudication), false, '首夜不再留给主持自由拟候选')
+  // 选自己不是恶魔：不交换、不中毒；同一首夜钩子重复进入也不会再开第二个窗口。
+  game.choose(1, '1')
+  const grimoire = game.view().grimoire as { players: { seat: number; roleId: string; alignment: string; statuses: string[] }[] }
+  assert.equal(grimoire.players.find(player => player.seat === 1)?.roleId, '3_70')
+  assert.equal(grimoire.players.find(player => player.seat === 1)?.alignment, 'good')
+  assert.equal(grimoire.players.find(player => player.seat === 5)?.roleId, '3_48')
+  assert.equal(grimoire.players.some(player => player.statuses.includes('poisoned')), false, '未命中恶魔不施加中毒')
+  assert.equal(game.view(1).windows.filter(current => current.actor === 1).length, 0, '同一夜不再开第二次舞蛇人窗口')
+  // 对照一：选到非恶魔的善良玩家同样不交换、不中毒。
+  const goodTarget = fixture(sav, ['3_70', '3_64', '3_62', '3_71', '3_48'], [
+    set('dayNumber', 1), set('phase', 'night'), hook('firstNight', [1]), wait(),
+  ])
+  goodTarget.choose(1, '2')
+  const afterGood = goodTarget.view().grimoire as { players: { seat: number; roleId: string; alignment: string; statuses: string[] }[]; effects: unknown[] }
+  assert.equal(afterGood.players.find(player => player.seat === 1)?.roleId, '3_70')
+  assert.equal(afterGood.players.find(player => player.seat === 2)?.roleId, '3_64')
+  assert.equal(afterGood.players.some(player => player.statuses.includes('poisoned')), false)
+  assert.equal(afterGood.effects.length, 0)
+  // 对照二：舞蛇人醉酒/中毒时仍可选择，但能力失效，不交换、不中毒。
+  for (const status of ['drunken', 'poisoned'] as const) {
+    const disabled = fixture(sav, ['3_70', '3_64', '3_62', '3_71', '3_48'], [
+      set('dayNumber', 1), set('phase', 'night'),
+      { op: 'effect', id: `snake-${status}`, target: 1, status, expires: null, policy: 'persistent' },
+      hook('firstNight', [1]), wait(),
+    ])
+    assert.equal(disabled.view(1).windows[0]?.actor, 1, `${status} 时舞蛇人仍得到本人窗口`)
+    disabled.choose(1, '5')
+    const afterDisabled = disabled.view().grimoire as { players: { seat: number; roleId: string; alignment: string; statuses: string[] }[]; effects: { target: number }[] }
+    assert.equal(afterDisabled.players.find(player => player.seat === 1)?.roleId, '3_70', `${status} 时不交换`)
+    assert.equal(afterDisabled.players.find(player => player.seat === 5)?.roleId, '3_48')
+    assert.equal(afterDisabled.players.find(player => player.seat === 5)?.alignment, 'evil')
+    assert.equal(afterDisabled.effects.some(effect => effect.target === 5), false, `${status} 时不施加自毒`)
+  }
+  // 对照三：超时不出选择，按未选中处理，不交换、不中毒。
+  const silent = fixture(sav, ['3_70', '3_64', '3_62', '3_71', '3_48'], [
+    set('dayNumber', 1), set('phase', 'night'), hook('firstNight', [1]), wait(),
+  ])
+  const snakeWindow = silent.view(1).windows[0]!
+  const tick = silent.match.dispatch('system', { requestId: 'snake-timeout', epoch: 0, action: { type: 'tick' } }, snakeWindow.expiresAt)
+  assert.equal(tick.ok, true)
+  const afterTimeout = silent.match.view('moderator', snakeWindow.expiresAt).grimoire as { players: { seat: number; roleId: string; alignment: string; statuses: string[] }[]; effects: unknown[] }
+  assert.equal(afterTimeout.players.find(player => player.seat === 1)?.roleId, '3_70')
+  assert.equal(afterTimeout.players.find(player => player.seat === 5)?.roleId, '3_48')
+  assert.equal(afterTimeout.players.find(player => player.seat === 5)?.alignment, 'evil')
+  assert.equal(afterTimeout.players.some(player => player.statuses.includes('poisoned')), false)
+  assert.equal(afterTimeout.effects.length, 0)
+})
+
+test('舞蛇人首夜选中真实恶魔后交换角色与阵营，旧恶魔以新身份真实中毒', () => {
+  const game = fixture(sav, ['3_70', '3_64', '3_62', '3_71', '3_48'], [
+    set('dayNumber', 1), set('phase', 'night'), hook('firstNight', [1]),
+    emit('old-demon-active', fn('active', 5)), wait(),
+  ])
+  game.choose(1, '5')
+  const grimoire = game.view().grimoire as {
+    players: { seat: number; roleId: string; alignment: string; statuses: string[] }[]
+    effects: { id: string; sourceSeat: number; roleId: string; target: number; status: string; policy: string }[]
+  }
+  const oldSnake = grimoire.players.find(player => player.seat === 1)!
+  const oldDemon = grimoire.players.find(player => player.seat === 5)!
+  assert.equal(oldSnake.roleId, '3_48', '原舞蛇人变成恶魔角色')
+  assert.equal(oldSnake.alignment, 'evil', '原舞蛇人转为邪恶阵营')
+  assert.equal(oldDemon.roleId, '3_70', '旧恶魔变成舞蛇人角色')
+  assert.equal(oldDemon.alignment, 'good', '旧恶魔转为善良阵营')
+  assert.equal(oldDemon.statuses.includes('poisoned'), true, '旧恶魔中毒')
+  const poison = grimoire.effects.find(effect => effect.target === 5 && effect.status === 'poisoned')!
+  assert(poison, '中毒写入独立来源的效果')
+  assert.equal(poison.id, '3_70:self-poison:5')
+  assert.equal(poison.sourceSeat, 5)
+  assert.equal(poison.roleId, '3_70')
+  assert.equal(poison.policy, 'source-alive', '中毒随该角色死亡或离场撤销')
+  // 中毒真实生效：旧恶魔当前能力不处于可用状态，不只是文本提示。
+  assert.equal(game.effect('old-demon-active'), false, '旧恶魔已因中毒失能')
+  // 双方各自收到新身份，旧恶魔的感知阵营为善良。
+  const lastIdentity = (seat: number) => game.effects(seat).filter(event => event.kind === 'identity').at(-1)?.data as
+    { roleId: string; alignment: string } | undefined
+  assert.equal(lastIdentity(1)?.roleId, '3_48')
+  assert.equal(lastIdentity(1)?.alignment, 'evil')
+  assert.equal(lastIdentity(5)?.roleId, '3_70')
+  assert.equal(lastIdentity(5)?.alignment, 'good')
+})
