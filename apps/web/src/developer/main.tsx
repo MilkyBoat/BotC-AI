@@ -1,0 +1,181 @@
+import { useEffect, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import type { DeveloperEvent, DeveloperRoomView } from '../../../../packages/contracts/src/developer.ts'
+import type { Json, RuleViewer } from '../../../../packages/contracts/src/rules.ts'
+import './styles.css'
+
+const labels: Record<string, string> = {
+  decision_started: '行动窗口开启', session_input: '会话输入', model_started: '发起模型请求',
+  model_usage: '模型用量', model_finish: '模型结束生成', model_ended: '模型请求结束',
+  model_text: '模型回复', model_tool: '模型请求调用工具', tool_dispatched: '执行工具',
+  tool_result: '工具返回', engine_submit: '提交引擎', engine_receipt: '引擎回执',
+  command_validation: '命令校验', decision_ended: '行动窗口会话结束', decision_error: '会话故障',
+  agent_error: '运行故障', submission_error: '提交故障', submission_skipped: '跳过重复提交',
+}
+const workerLabel = { waiting: '等待开局', running: '运行中', stopped: '已停止', failed: '运行故障' }
+const filters = {
+  全部: () => true,
+  会话: (event: string) => event.startsWith('model_') || event.startsWith('session_') || event.startsWith('decision_'),
+  工具: (event: string) => event.startsWith('tool_') || event === 'model_tool',
+  回执: (event: string) => event.startsWith('engine_') || event.startsWith('submission_') || event === 'command_validation',
+}
+const timeFormat = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit', fractionalSecondDigits: 3, hour12: false })
+const actorLabel = (actor: RuleViewer) => actor === 'moderator' ? '说书人' : `${actor} 号 AI 玩家`
+const time = (value: number | string) => timeFormat.format(new Date(value))
+
+function observationSummary(event: DeveloperEvent) {
+  const { details } = event
+  if (event.event === 'engine_receipt') {
+    return details.ok ? details.replayed ? '重复请求已确认' : '已接受' : `已拒绝${details.issue ? ` · ${String(details.issue)}` : ` · ${String(details.code)}`}`
+  }
+  if (event.event === 'tool_result') return [details.tool, details.toolError ? '失败' : '完成', details.code].filter(Boolean).join(' · ')
+  if (event.event === 'model_ended') return [details.finish, `${String(details.elapsedMs)} ms`].join(' · ')
+  if (event.event === 'model_usage') return `输入 ${String(details.inputTokens)} · 输出 ${String(details.outputTokens)} token`
+  return [details.tool, details.action, details.hook, details.code].filter(Boolean).join(' · ')
+}
+
+function Observation({ event }: { event: DeveloperEvent }) {
+  const failed = event.details.ok === false || event.details.toolError === true || event.event.endsWith('_error')
+  return <details className={`observation${failed ? ' rejected' : ''}`}>
+    <summary>
+      <time dateTime={event.at}>{time(event.at)}</time>
+      <strong>{labels[event.event] ?? event.event}</strong>
+      <span>{observationSummary(event)}</span>
+    </summary>
+    <pre>{JSON.stringify(event.details, null, 2)}</pre>
+    {event.content && <><pre className="observation-content">{event.content.text}</pre>
+      {event.content.truncated && <p className="note">仅显示前 12,000 个字符。</p>}</>}
+  </details>
+}
+
+function isJsonObject(value: Json): value is Readonly<Record<string, Json>> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function Grimoire({ value }: { value: Json }) {
+  const state = isJsonObject(value) ? value : null
+  const players: readonly Json[] = state && Array.isArray(state.players) ? state.players : []
+  return <section className="panel grimoire" aria-labelledby="grimoire-title">
+    <header className="panel-heading"><h2 id="grimoire-title">真实魔典</h2>
+      {state && <span>{state.phase === 'day' ? '白天' : state.phase === 'night' ? '夜晚' : String(state.phase ?? '开局')}
+        {typeof state.day === 'number' ? ` · 第 ${state.day} 天` : ''}</span>}
+    </header>
+    {value === null ? <p className="empty">开局后显示规则引擎的魔典。</p> : <>
+      {players.length > 0 && <table>
+        <thead><tr><th>席位</th><th>真实角色</th><th>阵营</th><th>存活</th></tr></thead>
+        <tbody>{players.filter(isJsonObject).map(player => <tr key={String(player.seat)}>
+          <td>{String(player.seat)}</td><td>{String(player.roleId)}</td>
+          <td>{player.alignment === 'good' ? '善良' : player.alignment === 'evil' ? '邪恶' : '未知'}</td>
+          <td>{player.alive ? '存活' : '死亡'}</td>
+        </tr>)}</tbody>
+      </table>}
+      <details className="grimoire-data"><summary>完整魔典数据</summary><pre>{JSON.stringify(value, null, 2)}</pre></details>
+    </>}
+  </section>
+}
+
+function DeveloperWindow() {
+  const [room, setRoom] = useState('')
+  const [credential, setCredential] = useState('')
+  const [connection, setConnection] = useState<{ room: string; token: string } | null>(null)
+  const [view, setView] = useState<DeveloperRoomView | null>(null)
+  const [actor, setActor] = useState<RuleViewer>('moderator')
+  const [decision, setDecision] = useState('')
+  const [filter, setFilter] = useState<keyof typeof filters>('全部')
+  const [issue, setIssue] = useState('')
+
+  useEffect(() => {
+    if (!connection) return
+    const controller = new AbortController()
+    let timer: number | undefined
+    const { room, token } = connection
+    async function refresh() {
+      try {
+        const response = await fetch(`/api/developer/rooms/${room}?actor=${actor}`, {
+          headers: { Authorization: `Bearer ${token}` }, credentials: 'omit', cache: 'no-store',
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]),
+        })
+        if (controller.signal.aborted) return
+        if ([401, 403, 404].includes(response.status)) {
+          const body = await response.json() as { message: string }
+          if (!controller.signal.aborted) {
+            setView(null)
+            setConnection(null)
+            setIssue(body.message)
+          }
+          return
+        }
+        if (!response.ok) throw new Error()
+        const next = await response.json() as DeveloperRoomView
+        if (!controller.signal.aborted) {
+          setView(next)
+          setIssue('')
+        }
+      } catch {
+        if (!controller.signal.aborted) setIssue('连接暂时中断，正在重连。')
+      }
+      if (!controller.signal.aborted) timer = window.setTimeout(() => void refresh(), 750)
+    }
+    void refresh()
+    return () => { controller.abort(); window.clearTimeout(timer) }
+  }, [connection, actor])
+
+  const agent = view?.agents.find(item => item.actor === actor)
+  const sessions = new Map<string, DeveloperEvent>()
+  for (const event of agent?.events ?? []) if (!sessions.has(event.decisionId)) sessions.set(event.decisionId, event)
+  const current = sessions.has(decision) ? decision : [...sessions.keys()].at(-1)
+  const timeline = agent?.events.filter(event => event.decisionId === current && filters[filter](event.event)) ?? []
+
+  return <div className="developer">
+    <header className="topbar">
+      <div><h1>开发者窗口</h1>{view && <span className="room-label">{view.title} · {view.roomId}</span>}</div>
+      {connection && <div className="connection"><span role="status">{issue || (view ? `已更新 ${time(view.capturedAt)}` : '连接中')}</span>
+        <button onClick={() => { setConnection(null); setView(null); setIssue('') }}>断开</button></div>}
+    </header>
+    {!connection && <main className="access">
+      <form className="panel" onSubmit={event => {
+        event.preventDefault()
+        const id = room.trim().toUpperCase()
+        if (!/^[0-9A-F]{6}$/.test(id)) { setIssue('请输入六位房间号。'); return }
+        setIssue(''); setActor('moderator'); setDecision('')
+        setConnection({ room: id, token: credential.trim() }); setCredential('')
+      }}>
+        <h2>观察本机对局</h2>
+        <label htmlFor="developer-room">房间号</label>
+        <input id="developer-room" value={room} onChange={event => setRoom(event.target.value)} autoComplete="off" required />
+        <label htmlFor="developer-token">开发者凭据</label>
+        <input id="developer-token" type="password" value={credential} onChange={event => setCredential(event.target.value)} autoComplete="off" required />
+        <button className="primary" type="submit">连接</button>
+        {issue && <p role="alert" className="error">{issue}</p>}
+      </form>
+    </main>}
+    {view && <main className="workspace">
+      <aside className="panel agents" aria-label="说书人与 AI 玩家">
+        <header className="panel-heading"><h2>说书人与 AI</h2><span>{workerLabel[view.worker]}</span></header>
+        {view.agents.length === 0 && <p className="empty">开局后显示会话。</p>}
+        {view.agents.map(item => <button key={item.actor} aria-pressed={actor === item.actor} onClick={() => { setActor(item.actor); setDecision('') }}>
+          {actorLabel(item.actor)}<span>{view.worker !== 'running' ? workerLabel[view.worker] : item.active ? '行动中' : '等待行动'}</span>
+        </button>)}
+      </aside>
+      <section className="panel session" aria-labelledby="session-title">
+        <header className="panel-heading"><h2 id="session-title">{actorLabel(actor)}的会话</h2>
+          <select aria-label="行动窗口" value={sessions.has(decision) ? decision : ''} onChange={event => setDecision(event.target.value)}>
+            <option value="">跟随最新窗口</option>
+            {[...sessions.values()].reverse().map(event => <option key={event.decisionId} value={event.decisionId}>
+              {event.windowId} · {time(event.at)}
+            </option>)}
+          </select>
+        </header>
+        <nav className="filters" aria-label="会话记录筛选">
+          {(Object.keys(filters) as (keyof typeof filters)[]).map(label => <button key={label} aria-pressed={filter === label} onClick={() => setFilter(label)}>{label}</button>)}
+        </nav>
+        {timeline.length === 0 && <p className="empty">{sessions.size ? '这个窗口暂无此类记录。' : '暂未收到该角色的会话记录。'}</p>}
+        {timeline.map((event, index) => <Observation key={`${event.decisionId}-${event.at}-${event.event}-${index}`} event={event} />)}
+        {!!agent?.discarded && <p className="note archive-note">保留最近 180 条记录，较早的 {agent.discarded} 条已清理。</p>}
+      </section>
+      <Grimoire value={view.grimoire} />
+    </main>}
+  </div>
+}
+
+createRoot(document.getElementById('root')!).render(<DeveloperWindow />)

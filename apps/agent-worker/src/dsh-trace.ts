@@ -1,5 +1,6 @@
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Context } from '@deepseek-ai/cordis'
+import type { DeveloperContent } from '../../../packages/contracts/src/developer.ts'
 import type { RuleViewer } from '../../../packages/contracts/src/rules.ts'
 
 export type DshTrace = Record<string, unknown> & {
@@ -12,7 +13,12 @@ export type DshTrace = Record<string, unknown> & {
 }
 
 type TraceDetails = Record<string, unknown>
-export type TraceEmitter = (event: string, details?: TraceDetails) => void
+export type TraceEmitter = (event: string, details?: TraceDetails, content?: DeveloperContent) => void
+
+export function developerContent(kind: DeveloperContent['kind'], text: string): DeveloperContent {
+  const limit = 12_000
+  return { kind, text: text.slice(0, limit), truncated: text.length > limit }
+}
 
 const knownTools = new Set(['botc_view', 'botc_evidence', 'botc_choose', 'botc_rule', 'botc_chat'])
 const argumentFields = new Set(['candidateId', 'choice', 'text', 'ref', 'mode', 'reason', 'tools'])
@@ -73,7 +79,7 @@ interface Attempt {
   finish?: string
 }
 
-export function observeDshDecision(scope: Context, expectedAgent: Agent, emit: TraceEmitter) {
+export function observeDshDecision(scope: Context, expectedAgent: Agent, emit: TraceEmitter, captureContent = false) {
   const attempts = new Map<string, Attempt>()
   const latestByStep = new Map<string, string>()
   const calls = new Map<string, { name: string; index: number }>()
@@ -101,7 +107,11 @@ export function observeDshDecision(scope: Context, expectedAgent: Agent, emit: T
     const { chunk } = frame
     if (chunk.type === 'block-end' && chunk.block.type === 'tool-call') {
       attempt.toolCalls += 1
-      emit('model_tool', { modelRequest, turn, step, tool: toolName(chunk.block.name), ...argumentShape(chunk.block.arguments) })
+      const tool = toolName(chunk.block.name)
+      emit('model_tool', { modelRequest, turn, step, tool, ...argumentShape(chunk.block.arguments) },
+        captureContent && tool !== 'unknown' ? developerContent('arguments', chunk.block.arguments) : undefined)
+    } else if (captureContent && chunk.type === 'block-end' && chunk.block.type === 'text') {
+      emit('model_text', { modelRequest, turn, step }, developerContent('assistant', chunk.block.text))
     } else if (chunk.type === 'usage') {
       const { inputTokens, outputTokens, totalTokens, cacheReadTokens, cacheWriteTokens } = chunk.usage
       emit('model_usage', { modelRequest, turn, step, inputTokens, outputTokens, totalTokens, cacheReadTokens, cacheWriteTokens })
@@ -130,10 +140,12 @@ export function observeDshDecision(scope: Context, expectedAgent: Agent, emit: T
     } else if (event.type === 'tool/result') {
       const { turn, step, message, error } = event.data
       const call = calls.get(message.toolCallId)
+      const text = captureContent && call && call.name !== 'unknown' && !message.isError
+        ? message.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n') : ''
       emit('tool_result', {
         modelRequest: latestByStep.get(turn + ':' + step), turn, step, tool: call?.name, toolIndex: call?.index,
         toolError: Boolean(message.isError), code: errorCode(error?.code),
-      })
+      }, text ? developerContent('result', text) : undefined)
     }
   })
 }

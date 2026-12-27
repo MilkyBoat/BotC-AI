@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { Receipt } from '../../../packages/contracts/src/index.ts'
+import type { DeveloperEvent } from '../../../packages/contracts/src/developer.ts'
 import type { RoomAgentPort } from '../../../packages/agent-runtime/src/room-agent-port.ts'
 import { createDshRoomRuntime } from '../src/dsh-runtime.ts'
 import { DshSyntheticAdapter } from '../src/dsh-stub.ts'
@@ -32,16 +33,18 @@ function port(): RoomAgentPort {
 
 test('脱敏诊断区分模型发出工具、框架拒绝参数和引擎拒绝提交', { timeout: 5000 }, async () => {
   const trace: DshTrace[] = []
+  const privateEvents: DeveloperEvent[] = []
   const runtime = await createDshRoomRuntime({
     model: 'fixture',
     adapter: new DshSyntheticAdapter(() => [
       { name: 'HIDDEN_WRONG_TOOL', args: { HIDDEN_FIELD: 'HIDDEN_CONTENT' } },
+      { name: 'botc_view', args: {} },
       { name: 'botc_rule', args: { mode: 'normal', reason: 'HIDDEN_REASON', tools: [{op: 'wake', target: 'HIDDEN_TARGET'}] } },
       { name: 'botc_rule', args: { mode: 'normal', reason: 'HIDDEN_REASON', tools: [] } },
     ]),
   })
   try {
-    const actor = runtime.bind({ port: port(), onTrace: event => trace.push(event) })
+    const actor = runtime.bind({ port: port(), onTrace: event => trace.push(event), onDeveloperEvent: event => privateEvents.push(event) })
     await actor.poll()
     await actor.whenIdle()
     const names = trace.map(event => event.event)
@@ -57,6 +60,10 @@ test('脱敏诊断区分模型发出工具、框架拒绝参数和引擎拒绝�
     assert.equal(new Set(trace.map(event => event.decisionId)).size, 1)
     assert.ok(trace.every(event => event.windowId === 'test-window' && event.actor === 'moderator'))
     assert.doesNotMatch(JSON.stringify(trace), /HIDDEN_/)
+    assert.match(privateEvents.find(event => event.event === 'session_input')?.content?.text ?? '', /HIDDEN_GRIMOIRE/)
+    assert.match(privateEvents.find(event => event.event === 'tool_result' && event.details.tool === 'botc_view')?.content?.text ?? '', /HIDDEN_GRIMOIRE/)
+    assert.match(privateEvents.find(event => event.event === 'model_tool' && event.details.tool === 'botc_rule')?.content?.text ?? '', /HIDDEN_REASON/)
+    assert.doesNotMatch(JSON.stringify(privateEvents), /HIDDEN_WRONG_TOOL|HIDDEN_CONTENT/)
   } finally {
     await runtime.close()
   }

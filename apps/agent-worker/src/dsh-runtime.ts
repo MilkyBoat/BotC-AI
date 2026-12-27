@@ -16,13 +16,14 @@ import { createSeatEvidence } from '../../../packages/agent-memory/src/seat-evid
 import { playerDecisionGuidance } from '../../../packages/agent-player/src/decision-policy.ts'
 import type { AgentRoomSnapshot, RoomAgentPort } from '../../../packages/agent-runtime/src/room-agent-port.ts'
 import type { AdjudicationRejection, Receipt } from '../../../packages/contracts/src/index.ts'
+import type { DeveloperContent, DeveloperEvent } from '../../../packages/contracts/src/developer.ts'
 import { parseRuleCommand } from '../../../packages/contracts/src/rules.ts'
 import type { RuleWindow } from '../../../packages/contracts/src/rules.ts'
 import { parseAgentConversationCommand } from '../../../packages/contracts/src/table.ts'
 import type { AgentConversationAction, AgentConversationOpportunity } from '../../../packages/contracts/src/table.ts'
 import { readDshOutputBudget } from './dsh-model-budget.ts'
 import { adjudicationToolParameters } from './dsh-rule-tool.ts'
-import { observeDshDecision } from './dsh-trace.ts'
+import { developerContent, observeDshDecision } from './dsh-trace.ts'
 import type { DshTrace, TraceEmitter } from './dsh-trace.ts'
 
 const playerTool = 'botc_choose'
@@ -141,6 +142,7 @@ interface ActorOptions {
   now?: () => number
   onResult?: (event: DecisionEvent) => void
   onTrace?: (event: DshTrace) => void
+  onDeveloperEvent?: (event: DeveloperEvent) => void
 }
 
 /** 每个角色独占当前窗口的会话。重取局面时只向该角色的端口请求。 */
@@ -159,16 +161,24 @@ export class DshRoomActor {
     this.#now = options.now ?? Date.now
   }
 
-  #trace(decision: Decision, event: string, details: Record<string, unknown> = {}): void {
-    const { port, onTrace } = this.#options
-    if (!onTrace) return
+  #trace(decision: Decision, event: string, details: Record<string, unknown> = {}, content?: DeveloperContent): void {
+    const { port, onTrace, onDeveloperEvent } = this.#options
+    if (!onTrace && !onDeveloperEvent) return
+    const reference = {
+      event, at: new Date().toISOString(), actor: port.viewer, windowId: decision.opportunity.window.id,
+      decisionId: decision.requestId,
+    }
     try {
-      onTrace({
-        ...details, event, at: new Date().toISOString(), actor: port.viewer, windowId: decision.opportunity.window.id,
-        decisionId: decision.requestId, ...(port.roomId ? { roomId: port.roomId } : {}),
-      })
+      onDeveloperEvent?.({ ...reference, details, ...(content ? { content } : {}) })
     } catch {
-      // 诊断输出失败时，继续走同一决定和提交路径。
+      // 观察通道关闭后，Worker 继续处理对局。
+    }
+    try {
+      if (event !== 'model_text' && event !== 'session_input') {
+        onTrace?.({ ...details, ...reference, ...(port.roomId ? { roomId: port.roomId } : {}) })
+      }
+    } catch {
+      // 普通诊断输出独立于行动提交。
     }
   }
 
@@ -327,12 +337,13 @@ export class DshRoomActor {
     const { opportunity, controller } = decision
     const { window } = opportunity
     const { roomId, viewer } = this.#options.port
-    const emit: TraceEmitter = (event, details) => this.#trace(decision, event, details)
+    const captureContent = Boolean(this.#options.onDeveloperEvent)
+    const emit: TraceEmitter = (event, details, content) => this.#trace(decision, event, details, content)
     const handle = await this.#ctx.agents.create({
       sessionId: randomUUID() as CreateAgentOptions['sessionId'],
       agentOptions: { provider, model: this.#options.model },
       setup: (scope, agent) => {
-        if (this.#options.onTrace) observeDshDecision(scope, agent, emit)
+        if (this.#options.onTrace || captureContent) observeDshDecision(scope, agent, emit, captureContent)
         scope.tools.register(defineTool({
           name: viewTool,
           description: '刷新当前会话有权查看的本窗口资料',
@@ -408,8 +419,12 @@ export class DshRoomActor {
     try {
       if (controller.signal.aborted || this.#now() >= window.expiresAt) return
       controller.signal.addEventListener('abort', cancel, { once: true })
+      const input = prompt(snapshot, opportunity, roomId)
+      if (captureContent) {
+        emit('session_input', { sessionId: handle.agent.session.id, model: this.#options.model }, developerContent('input', input))
+      }
       handle.agent.followup(createUserMessage({
-        content: [{ type: 'text', text: prompt(snapshot, opportunity, roomId) }], source: { kind: 'user' },
+        content: [{ type: 'text', text: input }], source: { kind: 'user' },
       }))
       await handle.agent.whenIdle()
     } finally {

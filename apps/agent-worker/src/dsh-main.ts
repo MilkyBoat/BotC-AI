@@ -1,6 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
 import type { RuleViewer } from '../../../packages/contracts/src/rules.ts'
+import type { DeveloperEvent } from '../../../packages/contracts/src/developer.ts'
 import { loadRoomAgentPort } from '../../../packages/agent-runtime/src/room-agent-port.ts'
 import { createDshRoomRuntime } from './dsh-runtime.ts'
 import { readDshOutputBudget } from './dsh-model-budget.ts'
@@ -50,6 +51,9 @@ async function main(): Promise<void> {
       : { model: model!, baseUrl: baseUrl!, maxTokens: readDshOutputBudget(process.env.BOTC_MODEL_MAX_TOKENS) })
     const actors = ports.map(port => runtime!.bind({
       port,
+      ...(process.channel ? { onDeveloperEvent(event: DeveloperEvent) {
+        if (process.connected) process.send?.({ type: 'botc-developer', event }, undefined, undefined, () => {})
+      } } : {}),
       ...(trace ? { onTrace: event => console.log(JSON.stringify(event)) }
         : { onResult: result => console.log('BotC 窗口结果', port.viewer, result) }),
     }))

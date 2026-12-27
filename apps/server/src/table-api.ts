@@ -7,6 +7,8 @@ import type { RuleCommand, RuleView } from '../../../packages/contracts/src/rule
 import type { TableView } from '../../../packages/contracts/src/table.ts'
 import { TableRoom } from '../../../packages/room/src/table.ts'
 import type { TableProfile } from '../../../packages/room/src/table.ts'
+import type { DeveloperRoomView } from '../../../packages/contracts/src/developer.ts'
+import type { DeveloperRooms } from './developer-room.ts'
 
 interface AiSeat {
   wake(): void
@@ -27,6 +29,7 @@ interface ApiOptions {
   adjudicatorToken?: string | undefined
   playerAgentToken?: string | undefined
   publicHostToken?: string | undefined
+  developer?: { token: string; rooms: DeveloperRooms }
   now?(): number
   schedule?(run: () => void, delay: number): () => void
   attachAi?(seat: AiSeatInput): AiSeat
@@ -118,18 +121,22 @@ function invalidate(requestId: string): Receipt {
 }
 
 export function createTableApi({
-  profile, adjudicatorToken, playerAgentToken, publicHostToken,
+  profile, adjudicatorToken, playerAgentToken, publicHostToken, developer,
   now = Date.now, schedule = defaultSchedule, attachAi, onRoomStarted,
 }: ApiOptions) {
   if (playerAgentToken && playerAgentToken === adjudicatorToken) throw new Error('玩家和裁定凭据必须不同')
   if (publicHostToken && (publicHostToken === playerAgentToken || publicHostToken === adjudicatorToken)) {
     throw new Error('公开主持凭据必须独立')
   }
+  if (developer && (!developer.token || [playerAgentToken, adjudicatorToken, publicHostToken].includes(developer.token))) {
+    throw new Error('开发者凭据必须独立')
+  }
   const rooms = new Map<string, RoomEntry>()
   const websocket = new WebSocketServer({ noServer: true, maxPayload: 1024 })
   const adjudicatorAuthorization = adjudicatorToken ? Buffer.from(`Bearer ${adjudicatorToken}`) : null
   const playerAgentAuthorization = playerAgentToken ? Buffer.from(`Bearer ${playerAgentToken}`) : null
   const publicHostAuthorization = publicHostToken ? Buffer.from(`Bearer ${publicHostToken}`) : null
+  const developerAuthorization = developer ? Buffer.from(`Bearer ${developer.token}`) : null
   let closing = false
 
   function flush(entry: RoomEntry) {
@@ -260,6 +267,25 @@ export function createTableApi({
   async function handle(request: IncomingMessage, response: ServerResponse) {
     if (!sameOrigin(request)) throw new RequestFailure(403, 'CROSS_ORIGIN', '请从房间页面提交')
     const path = pathOf(request)
+    const developerRoute = /^\/api\/developer\/rooms\/([0-9A-F]{6})$/.exec(path)
+    if (developerRoute) {
+      requireLocalAgent(request, developerAuthorization, new RequestFailure(401, 'DEVELOPER_REQUIRED', '需要独立的开发者凭据'))
+      if (request.method !== 'GET') throw new RequestFailure(405, 'METHOD_NOT_ALLOWED', '开发者窗口只允许读取')
+      const roomId = developerRoute[1]!
+      const entry = rooms.get(roomId)
+      if (!entry) throw new RequestFailure(404, 'ROOM_NOT_FOUND', '未找到房间，请检查房号')
+      const observation = developer?.rooms.get(roomId)
+      const actor = new URL(request.url ?? '/', 'http://localhost').searchParams.get('actor') ?? 'moderator'
+      send(response, 200, {
+        roomId, title: profile.title, capturedAt: now(), worker: observation?.worker ?? 'waiting',
+        agents: observation?.agents.map(agent => ({
+          ...agent, events: String(agent.actor) === actor ? agent.events : [],
+          active: agent.events.findLast(event => event.event === 'decision_started' || event.event === 'decision_ended')?.event === 'decision_started',
+        })) ?? [],
+        grimoire: entry.room.developerGrimoire(),
+      } satisfies DeveloperRoomView)
+      return
+    }
     const publicHostRoute = /^\/internal\/rooms\/([0-9A-F]{6})\/public-host\/view$/.exec(path)
     if (publicHostRoute) {
       requireLocalAgent(request, publicHostAuthorization,

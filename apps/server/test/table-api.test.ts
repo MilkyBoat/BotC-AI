@@ -4,10 +4,12 @@ import { setTimeout as delay } from 'node:timers/promises'
 import test from 'node:test'
 import { WebSocket } from 'ws'
 import type { Receipt } from '../../../packages/contracts/src/index.ts'
+import type { DeveloperRoomView } from '../../../packages/contracts/src/developer.ts'
 import type { RuleView } from '../../../packages/contracts/src/rules.ts'
 import type { PublicHostView, TableAction, TableView } from '../../../packages/contracts/src/table.ts'
 import { createSimulatedPlayer } from '../../agent-worker/src/simulated-player.ts'
 import { createTableApi } from '../src/table-api.ts'
+import { createDeveloperRooms } from '../src/developer-room.ts'
 import { createFixtureProfile } from './fixture.ts'
 
 const json = { 'Content-Type': 'application/json' }
@@ -68,6 +70,45 @@ function hasPhase(view: TableView | undefined, phase: string) {
 }
 
 const chooseOpening = { type: 'rule.choose', windowId: 'opening-1', candidateId: 'confirm' } as const
+
+test('只读开发者接口独立授权，按房间和席位读取记录，裁定结束后仍能看魔典', async t => {
+  const rooms = createDeveloperRooms()
+  const token = 'developer-only-fixture'
+  const adjudicatorToken = 'fixture-moderator'
+  const playerAgentToken = 'fixture-ai-player'
+  const api = await startApi({ profile: createFixtureProfile(true), developer: { token, rooms }, adjudicatorToken,
+    playerAgentToken, onRoomStarted: (room, seats) => rooms.start(room, seats) })
+  t.after(api.close)
+  const { roomId, cookie } = await api.member('/api/rooms', '开发者入口测试')
+  const url = `${api.base}/api/developer/rooms/${roomId}`
+  const headers = { Authorization: `Bearer ${token}` }
+  for (const other of [{ Cookie: cookie }, { Authorization: `Bearer ${adjudicatorToken}` }, { Authorization: `Bearer ${playerAgentToken}` }]) {
+    assert.equal((await fetch(url, { headers: other })).status, 401)
+  }
+  assert.equal((await fetch(url, { headers: { ...headers, Origin: 'https://unrelated.invalid' } })).status, 403)
+  assert.equal((await fetch(url, { method: 'POST', headers })).status, 405)
+  assert.equal((await (await fetch(url, { headers })).json() as DeveloperRoomView).grimoire, null)
+  assert((await api.command(roomId, cookie, 'ready', { type: 'room.ready', ready: true })).ok)
+  assert((await api.command(roomId, cookie, 'start', { type: 'room.start' })).ok)
+  const judge = `${api.base}/internal/rooms/${roomId}/adjudicator`
+  const adjudicated = await fetch(`${judge}/commands`, { method: 'POST', headers: { ...json, Authorization: `Bearer ${adjudicatorToken}` },
+    body: JSON.stringify({ requestId: 'ruling', epoch: 0, action: { type: 'rule.adjudicate', windowId: 'setup',
+      ruling: { mode: 'normal', reason: '完成测试', sources: ['_1'], tools: [] } } }) })
+  assert((await adjudicated.json() as Receipt).ok)
+  rooms.record(roomId, { type: 'botc-developer', event: { actor: 2, event: 'session_input', decisionId: 'test', windowId: 'test',
+    at: new Date().toISOString(), details: {}, content: { kind: 'input', text: '仅开发者可见的会话', truncated: false } } })
+  const response = await fetch(`${url}?actor=2`, { headers })
+  assert.equal(response.headers.get('cache-control'), 'no-store')
+  const selected = await response.json() as DeveloperRoomView
+  assert.deepEqual(selected.grimoire, { memo: '裁定专属测试材料' })
+  assert.deepEqual(selected.agents.map(agent => agent.actor), ['moderator', 2, 3])
+  assert.match(JSON.stringify(selected.agents), /仅开发者可见的会话/)
+  const defaultView = await (await fetch(url, { headers })).text()
+  assert.doesNotMatch(defaultView, /仅开发者可见的会话/)
+  assert.doesNotMatch(JSON.stringify(await api.view(roomId, cookie)), /grimoire|仅开发者可见的会话|裁定专属测试材料/)
+  const { roomId: another } = await api.member('/api/rooms', '独立房间')
+  assert.doesNotMatch(await (await fetch(`${api.base}/api/developer/rooms/${another}?actor=2`, { headers })).text(), /仅开发者可见的会话/)
+})
 
 test('两席各自收取房间投影，第三席替身行动，私聊与重连保留正确历史', async t => {
   let viewAi: (() => TableView | null) | undefined

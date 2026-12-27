@@ -11,7 +11,7 @@ import { projectEvents } from '../../visibility/src/events.ts'
 export interface TableProfile {
   title: string
   seats: readonly number[]
-  start(now: number): Pick<RuleMatch<never>, 'dispatch' | 'view' | 'publicView' | 'nextDeadline'> | null
+  start(now: number): Pick<RuleMatch<never>, 'dispatch' | 'view' | 'publicView' | 'nextDeadline' | 'grimoireSnapshot'> | null
 }
 
 type ChatState = { invitedBy: number } | { active: true }
@@ -165,6 +165,10 @@ export class TableRoom {
     const view = this.#match?.view('moderator', now) ?? null
     if (view && !view.windows.some(window => window.adjudication)) delete view.grimoire
     return view
+  }
+
+  developerGrimoire() {
+    return this.#match?.grimoireSnapshot() ?? null
   }
 
   adjudicatorCommand(input: unknown, now: number): Receipt {

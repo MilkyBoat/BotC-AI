@@ -1,0 +1,68 @@
+:root {
+  color-scheme: dark;
+  font-family: Inter, system-ui, sans-serif;
+  color: #e8eef0;
+  background: #12191c;
+  --panel: #1a2428;
+  --edge: #344348;
+  --muted: #a7b8bc;
+  --accent: #a8e7cd;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; }
+h1, h2, p { margin: 0; }
+h1 { font-size: 1.24rem; }
+h2 { font-size: 1rem; }
+button, input, select { font: inherit; color: inherit; }
+button, select, input { border: 1px solid var(--edge); border-radius: 6px; background: #111a1e; padding: .58rem .75rem; }
+button, summary, select { cursor: pointer; }
+button:hover, button[aria-pressed='true'] { border-color: #629f8a; color: var(--accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; font: .78rem/1.55 ui-monospace, monospace; }
+.topbar { min-height: 67px; display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .9rem 1.6rem; border-bottom: 1px solid var(--edge); }
+.topbar > div { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; }
+.room-label, .connection span, .panel-heading span, .empty, .note { color: var(--muted); font-size: .82rem; }
+.workspace { display: grid; grid-template-columns: minmax(170px, .68fr) minmax(330px, 2fr) minmax(290px, 1.14fr); align-items: start; gap: 1rem; padding: 1rem 1.6rem; }
+.panel { min-width: 0; border: 1px solid var(--edge); border-radius: 9px; background: var(--panel); }
+.panel-heading { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .9rem; border-bottom: 1px solid var(--edge); }
+.agents > button { display: flex; justify-content: space-between; gap: .5rem; width: calc(100% - 1rem); margin: .45rem .5rem; text-align: left; font-size: .84rem; }
+.agents > button span { color: var(--muted); white-space: nowrap; }
+.agents > button[aria-pressed='true'], .filters > button[aria-pressed='true'] { background: #243b35; }
+.filters { display: flex; flex-wrap: wrap; gap: .4rem; padding: .65rem .8rem; border-bottom: 1px solid var(--edge); }
+.filters > button { padding: .35rem .67rem; font-size: .82rem; }
+.session select { max-width: 52%; font-size: .82rem; }
+.observation + .observation { border-top: 1px solid var(--edge); }
+.observation > summary { display: grid; grid-template-columns: 7.6rem minmax(8rem, 1fr) minmax(7rem, 1.1fr); gap: .65rem; align-items: baseline; padding: .65rem .85rem; font-size: .83rem; }
+.observation > summary:hover { background: #223035; }
+.observation[open] > summary { color: var(--accent); }
+.observation > summary time, .observation > summary span { color: var(--muted); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.observation.rejected > summary strong, .error { color: #ffc1b6; }
+.observation > pre, .grimoire-data > pre { background: #111a1e; margin: 0 .85rem .65rem; padding: .7rem; border-radius: 5px; }
+.observation-content { max-height: 24rem; overflow: auto; }
+.empty, .note { padding: .8rem .9rem; }
+.archive-note { border-top: 1px solid var(--edge); }
+.grimoire table { border-collapse: collapse; width: 100%; text-align: left; font-size: .8rem; table-layout: fixed; }
+.grimoire th, .grimoire td { padding: .55rem .45rem; border-bottom: 1px solid var(--edge); overflow-wrap: anywhere; }
+.grimoire th:nth-child(2) { width: 43%; }
+.grimoire th { color: var(--muted); font-weight: 500; }
+.grimoire-data summary { padding: .9rem; color: var(--accent); }
+.grimoire-data pre { max-height: 32rem; overflow: auto; }
+.access { width: min(28rem, 100%); margin: 9vh auto 0; padding: 0 1rem; }
+.access form { display: grid; gap: .7rem; padding: 1.1rem; }
+.access h2 { margin-bottom: .4rem; }
+.access label { font-size: .89rem; }
+.primary { background: var(--accent); color: #112a21; margin-top: .45rem; font-weight: 700; }
+.primary:hover { background: #beeddb; color: #112a21; }
+
+@media (max-width: 1040px) {
+  .workspace { grid-template-columns: minmax(150px, .6fr) minmax(0, 2fr); }
+  .grimoire { grid-column: 2; }
+}
+@media (max-width: 680px) {
+  .workspace { grid-template-columns: minmax(0, 1fr); padding: .75rem; }
+  .topbar { padding: .75rem; }
+  .grimoire { grid-column: auto; }
+  .observation > summary { grid-template-columns: 6.3rem 1fr; gap: .3rem .65rem; }
+  .observation > summary > span { grid-column: 2; }
+}

@@ -208,6 +208,10 @@ export class RuleMatch<State> {
     return projectEvents<RuleViewer | null, RuleEvent>(this.#events, null)
   }
 
+  grimoireSnapshot() {
+    return this.#grimoire ? structuredClone(this.#grimoire(structuredClone(this.#state))) : undefined
+  }
+
   view(viewer: RuleViewer, now: number, after = 0): RuleView {
     if (!this.#isViewer(viewer)) throw new Error('规则视角无效')
     if (!Number.isSafeInteger(now) || now < this.#lastTime) throw new Error('规则视图的查询时间无效')
@@ -215,11 +219,11 @@ export class RuleMatch<State> {
     const projection = projectEvents(this.#events, viewer)
     const validAfter = Number.isSafeInteger(after) && after >= 0 && after <= projection.cursor ? after : 0
     const windows = [...this.#windows.values()].filter(window => window.actor === viewer && now < window.expiresAt)
+    const grimoire = viewer === 'moderator' ? this.grimoireSnapshot() : undefined
     return {
       viewer, epoch: this.#epoch(viewer), windows: structuredClone(windows), cursor: projection.cursor,
       events: projection.events.slice(validAfter),
-      ...(viewer === 'moderator' && this.#grimoire
-        ? { grimoire: structuredClone(this.#grimoire(structuredClone(this.#state))) } : {}),
+      ...(grimoire === undefined ? {} : { grimoire }),
     }
   }
 }
