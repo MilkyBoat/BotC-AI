@@ -102,7 +102,9 @@ function evidenceFor({ rule, messages }: AgentRoomSnapshot, roomId: string | und
 function prompt(snapshot: AgentRoomSnapshot, opportunity: Opportunity, roomId: string | undefined): string {
   const { rule, messages, materials } = snapshot
   const identity = rule.events.findLast(({ data }) => data.type === 'rule.effect' && data.kind === 'identity')
-  const evidence = evidenceFor(snapshot, roomId)?.recent()
+  const seatEvidence = evidenceFor(snapshot, roomId)
+  const evidence = seatEvidence?.recent()
+  const skillResults = seatEvidence?.skillResults()
   const guidance = typeof rule.viewer === 'number' ? playerDecisionGuidance(rule.viewer).replaceAll('\n', ' ') : ''
   const book = materials?.book
   if (opportunity.kind === 'conversation') {
@@ -119,6 +121,7 @@ function prompt(snapshot: AgentRoomSnapshot, opportunity: Opportunity, roomId: s
         openingKnowledge: materials && 'openingKnowledge' in materials ? materials.openingKnowledge : undefined,
         messages: (evidence ? controls : ownMessages).slice(-12),
         evidence,
+        skillResults: skillResults?.length ? skillResults : undefined,
       })
   }
   const { window } = opportunity
@@ -149,6 +152,7 @@ function prompt(snapshot: AgentRoomSnapshot, opportunity: Opportunity, roomId: s
       recent: rule.events.slice(-12),
       messages: evidence ? undefined : messages.slice(-12),
       evidence,
+      skillResults: skillResults?.length ? skillResults : undefined,
     })
 }
 

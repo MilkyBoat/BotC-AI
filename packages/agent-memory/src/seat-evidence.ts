@@ -1,4 +1,4 @@
-import type { RuleView } from '../../contracts/src/rules.ts'
+import type { RuleEffectEvent, RuleView } from '../../contracts/src/rules.ts'
 import type { TableEvent } from '../../contracts/src/table.ts'
 
 export interface SeatEvidence {
@@ -7,7 +7,7 @@ export interface SeatEvidence {
   audience: 'public' | 'seat' | readonly number[]
   text: string
   status: 'claim' | 'recorded'
-  /** 仅开局所知：记录当时被告知的内容，不代表之后仍成立。 */
+  /** 记录当时得到的信息，不代表之后仍成立。 */
   note?: string
 }
 
@@ -22,9 +22,9 @@ interface EvidenceLimits {
   chars?: number
 }
 
-const recordedRuleFacts = new Set([
-  'phase', 'day-start', 'night-start', 'game-over', 'identity',
-  'player-died', 'player-executed', 'player-revived',
+/** 只保留已接入的结构化技能告知，按类型限制条数。 */
+const skillResultLimits = new Map([
+  ['clockmaker', 1], ['dreamer', 2], ['oracle', 2],
 ])
 /** 开局由引擎告知的内容，角色或阵营之后可能变化。 */
 const openingKnowledge = new Set(['evil-team', 'evil-bluffs'])
@@ -36,8 +36,10 @@ const internalKinds = new Set([
 /** 只索引同一身份已提交的完整视图。聊天引用使用本席可见发言顺序。 */
 export function createSeatEvidence({ roomId, rule, messages }: EvidenceSnapshot) {
   const prefix = `${roomId}:${rule.viewer}`
-  const chats: SeatEvidence[] = []
-  const facts: SeatEvidence[] = []
+  const index = new Map<string, SeatEvidence | RuleEffectEvent>()
+  const chats: string[] = []
+  const recentFacts: string[] = []
+  const skills = new Map<string, { cursor: number; ref: string }[]>()
   if (rule.cursor === rule.events.length && rule.events.every((event, index) => event.cursor === index + 1)) {
     for (const message of messages) {
       let audience: SeatEvidence['audience']
@@ -45,9 +47,10 @@ export function createSeatEvidence({ roomId, rule, messages }: EvidenceSnapshot)
       else if (message.kind === 'chat.private' && (message.from === rule.viewer || message.to === rule.viewer)) {
         audience = [message.from, message.to]
       } else continue
-      chats.push({
-        ref: `${prefix}:chat:${chats.length + 1}`, source: { kind: 'player', seat: message.from },
-        audience, text: message.text, status: 'claim',
+      const ref = `${prefix}:chat:${chats.length + 1}`
+      chats.push(ref)
+      index.set(ref, {
+        ref, source: { kind: 'player', seat: message.from }, audience, text: message.text, status: 'claim',
       })
     }
 
@@ -55,35 +58,59 @@ export function createSeatEvidence({ roomId, rule, messages }: EvidenceSnapshot)
     if (rule.viewer !== 'moderator') {
       for (const { cursor, data } of rule.events) {
         if (data.type !== 'rule.effect' || internalKinds.has(data.kind)) continue
-        // 本席视图里的规则事件都是引擎发给本席或全桌的事实；裁定者自由转述仍按说法处理。
-        const recorded = data.kind !== 'adjudicated-message'
-        const opening = openingKnowledge.has(data.kind)
-        facts.push({
-          ref: `${prefix}:rule:${cursor}`, source: { kind: 'rule', event: data.kind }, audience: 'seat',
-          text: typeof data.data === 'string' ? data.data : JSON.stringify(data.data),
-          status: recorded ? 'recorded' : 'claim',
-          ...(opening ? { note: '开局时得知，角色或阵营之后可能已变化' } : {}),
-        })
+        const ref = `${prefix}:rule:${cursor}`
+        index.set(ref, data)
+        recentFacts.push(ref)
+        if (recentFacts.length > 3) recentFacts.shift()
+        const limit = skillResultLimits.get(data.kind)
+        if (limit === undefined) continue
+        const entries = skills.get(data.kind) ?? []
+        entries.push({ cursor, ref })
+        if (entries.length > limit) entries.shift()
+        skills.set(data.kind, entries)
       }
     }
   }
 
-  const index = new Map([...chats, ...facts].map(evidence => [evidence.ref, evidence]))
+  function get(ref: string): SeatEvidence | null {
+    const entry = index.get(ref)
+    if (!entry) return null
+    if (!('type' in entry)) return structuredClone(entry)
+    const { kind, data } = entry
+    const note = openingKnowledge.has(kind) ? '开局时得知，角色或阵营之后可能已变化'
+      : skillResultLimits.has(kind) ? '这是当时收到的技能信息，可能受醉酒、中毒或剧本规则影响，不代表当前局面。'
+      : undefined
+    // 只序列化实际选入提示或按引用读取的规则事件。
+    return {
+      ref, source: { kind: 'rule', event: kind }, audience: 'seat',
+      text: typeof data === 'string' ? data : JSON.stringify(data),
+      status: kind === 'adjudicated-message' ? 'claim' : 'recorded',
+      ...(note ? { note } : {}),
+    }
+  }
+
+  function take(refs: readonly string[], count: number, chars: number): SeatEvidence[] {
+    const result: SeatEvidence[] = []
+    let remaining = chars - 2
+    for (const ref of refs) {
+      if (result.length >= count) break
+      const evidence = get(ref)!
+      const size = JSON.stringify(evidence).length + (result.length ? 1 : 0)
+      if (size > remaining) continue
+      result.push(evidence)
+      remaining -= size
+    }
+    return result
+  }
+
   return {
     recent({ count = 10, chars = 2400 }: EvidenceLimits = {}): SeatEvidence[] {
-      const result: SeatEvidence[] = []
-      let remaining = chars - 2
-      for (const evidence of [...facts.slice(-3).reverse(), ...chats.slice(-count).reverse()]) {
-        if (result.length >= count) break
-        const size = JSON.stringify(evidence).length + (result.length ? 1 : 0)
-        if (size > remaining) continue
-        result.push(evidence)
-        remaining -= size
-      }
-      return structuredClone(result)
+      return take([...recentFacts.toReversed(), ...chats.slice(-count).reverse()], count, chars)
     },
-    get(ref: string): SeatEvidence | null {
-      return structuredClone(index.get(ref) ?? null)
+    skillResults(): SeatEvidence[] {
+      const refs = [...skills.values()].flat().sort((a, b) => b.cursor - a.cursor).map(({ ref }) => ref)
+      return take(refs, refs.length, 1600)
     },
+    get,
   }
 }

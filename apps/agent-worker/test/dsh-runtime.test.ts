@@ -2,9 +2,10 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
 import type { RoomAgentPort } from '../../../packages/agent-runtime/src/room-agent-port.ts'
-import type { RuleCommand, RuleViewer, RuleWindow } from '../../../packages/contracts/src/rules.ts'
+import type { RuleCommand, RuleEffectEvent, RuleView, RuleViewer, RuleWindow } from '../../../packages/contracts/src/rules.ts'
 import type { AgentConversationCommand, AgentConversationOpportunity, TableEvent } from '../../../packages/contracts/src/table.ts'
 import type { AdjudicatorMaterials, SeatMaterials } from '../../../packages/contracts/src/materials.ts'
+import { projectEvents } from '../../../packages/visibility/src/events.ts'
 import { createDshRoomRuntime } from '../src/dsh-runtime.ts'
 import { DshSyntheticAdapter } from '../src/dsh-stub.ts'
 
@@ -13,6 +14,7 @@ function fakeRoom(viewer: RuleViewer, initialWindow?: RuleWindow, secret?: strin
   let conversation: AgentConversationOpportunity | undefined
   let materials: SeatMaterials | AdjudicatorMaterials | undefined
   let epoch = 1
+  let projection: Pick<RuleView, 'cursor' | 'events'> = { cursor: 0, events: [] }
   let messages: TableEvent[] = viewer === 'moderator' ? [] : [{ kind: 'chat.public', at: 1, from: 1, text: '本席文本' }]
   const commands: RuleCommand[] = []
   const social: AgentConversationCommand[] = []
@@ -22,7 +24,7 @@ function fakeRoom(viewer: RuleViewer, initialWindow?: RuleWindow, secret?: strin
     async read() {
       return {
         rule: {
-          viewer, epoch, cursor: 0, events: [], windows: window ? [window] : [],
+          viewer, epoch, ...projection, windows: window ? [window] : [],
           ...(secret ? { grimoire: { secret } } : {}),
         },
         messages,
@@ -43,6 +45,7 @@ function fakeRoom(viewer: RuleViewer, initialWindow?: RuleWindow, secret?: strin
     port, commands, social,
     setWindow: (next: RuleWindow) => { window = next },
     setConversation: (next: AgentConversationOpportunity) => { conversation = next },
+    setProjection: (next: typeof projection) => { projection = next },
     setMessages: (next: TableEvent[]) => { messages = next },
     setMaterials: (next: SeatMaterials | AdjudicatorMaterials) => { materials = next },
     replaceController: () => { epoch += 1 },
@@ -350,6 +353,81 @@ test('模型实际输入带上本桌公开规则和本席感知身份，裁定�
     assert.doesNotMatch(playerText, /GM_ONLY|合成测试规则/)
     assert.match(refereeText, /GM_ONLY/)
     assert.doesNotMatch(refereeText, /公开角色卡上的小恶魔技能.*"identity"|"identity":/)
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('发给模型的提示和刷新保留本席旧技能告知与原文引用，第三席无法读取', { timeout: 5000 }, async () => {
+  const player = fakeRoom(2, playerWindow(), '不得进入模型的魔典', '0ABC12')
+  const other = fakeRoom(3, { ...playerWindow(), actor: 3 }, undefined, '0ABC12')
+  const log: { audience: 'public' | number[]; data: RuleEffectEvent }[] = [
+    { audience: [2], data: { type: 'rule.effect', kind: 'clockmaker', data: { distance: 2 } } },
+    { audience: [2], data: { type: 'rule.effect', kind: 'dreamer', data: { player: 7, goodRole: 'sage', evilRole: 'witch' } } },
+    { audience: [2], data: { type: 'rule.effect', kind: 'oracle', data: { evilDead: 1 } } },
+  ]
+  const noise = (count: number) => Array.from({ length: count }, (_, i) => ({
+    audience: 'public' as const, data: { type: 'rule.effect' as const, kind: 'phase', data: { day: i, text: `规则噪声${i}` } },
+  }))
+  log.push(...noise(60))
+  player.setProjection(projectEvents(log, 2))
+  other.setProjection(projectEvents(log, 3))
+  const requests: GenerateOptions[] = []
+  class RecordingAdapter extends DshSyntheticAdapter {
+    override stream(options: GenerateOptions) {
+      requests.push(options)
+      return super.stream(options)
+    }
+  }
+  const runtime = await createDshRoomRuntime({
+    model: 'fixture',
+    adapter: new RecordingAdapter(() => {
+      // 在首个请求之后推进视图：刷新应读取新结果，而不是重放初次提示。
+      if (requests.length === 1) {
+        log.push({ audience: [2], data: { type: 'rule.effect', kind: 'oracle', data: { evilDead: 3 } } }, ...noise(60))
+        player.setProjection(projectEvents(log, 2))
+        other.setProjection(projectEvents(log, 3))
+      }
+      return [
+        { name: 'botc_view', args: {} },
+        { name: 'botc_evidence', args: { ref: '0ABC12:2:rule:1' } },
+      ]
+    }),
+  })
+  function payload(text: string) {
+    return JSON.parse(text.slice(text.indexOf('\n') + 1))
+  }
+  function texts(options: GenerateOptions, role: 'user' | 'tool') {
+    return options.messages.filter(message => message.role === role)
+      .flatMap(message => message.content.flatMap(block => block.type === 'text' ? [block.text] : []))
+  }
+  try {
+    const actor = runtime.bind({ port: player.port })
+    await actor.poll()
+    await actor.whenIdle()
+    assert.equal(requests.length, 2)
+    const initial = payload(texts(requests[0]!, 'user')[0]!)
+    assert.deepEqual(initial.skillResults.map(({ text }: { text: string }) => JSON.parse(text)), [
+      { evilDead: 1 }, { player: 7, goodRole: 'sage', evilRole: 'witch' }, { distance: 2 },
+    ])
+    assert(initial.recent.every(({ cursor }: { cursor: number }) => cursor > 3))
+    const renewed = texts(requests[1]!, 'tool')
+    const refreshed = payload(renewed[0]!)
+    assert.equal(refreshed.skillResults[0].ref, '0ABC12:2:rule:64')
+    assert.deepEqual(JSON.parse(refreshed.skillResults[0].text), { evilDead: 3 })
+    assert.deepEqual(refreshed.skillResults.slice(1), initial.skillResults)
+    assert.deepEqual(JSON.parse(renewed[1]!), initial.skillResults[2], '引用返回原来那条告知')
+
+    const thirdSeat = runtime.bind({ port: other.port })
+    await thirdSeat.poll()
+    await thirdSeat.whenIdle()
+    assert.equal(requests.length, 4)
+    assert.equal(payload(texts(requests[2]!, 'user')[0]!).skillResults, undefined)
+    const otherTools = texts(requests[3]!, 'tool')
+    assert.equal(payload(otherTools[0]!).skillResults, undefined)
+    assert.equal(otherTools[1], '该引用在当前席位不可用。')
+    assert.doesNotMatch(JSON.stringify(requests.slice(2).map(request => request.messages)), /distance|evilDead|goodRole|evilRole/)
+    assert.doesNotMatch(JSON.stringify(requests.map(request => request.messages)), /不得进入模型的魔典|规则噪声0"/)
   } finally {
     await runtime.close()
   }

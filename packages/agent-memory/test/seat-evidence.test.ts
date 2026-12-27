@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import type { RuleView } from '../../contracts/src/rules.ts'
+import type { RuleEffectEvent, RuleView } from '../../contracts/src/rules.ts'
 import type { TableEvent } from '../../contracts/src/table.ts'
 import { createSeatEvidence } from '../src/seat-evidence.ts'
 
@@ -93,4 +93,41 @@ test('开局所知与后续能力结果可回查，开局阵营不冒充当前�
   assert.equal(latest?.status, 'recorded')
   assert.match(latest?.text ?? '', /"alignment":"good"/)
   assert(!latest?.note, '当前身份不再标注为开局所知')
+})
+
+test('少量技能告知独立于近期窗口，只序列化被取出的结果，旧结果仍可按引用查询', () => {
+  let serialized = 0
+  const old = Object.defineProperty({ player: 3 }, 'toJSON', {
+    value: () => { serialized++; return { player: 3 } },
+  })
+  const data: RuleEffectEvent[] = [
+    { type: 'rule.effect', kind: 'clockmaker', data: { distance: 2 } },
+    { type: 'rule.effect', kind: 'dreamer', data: old },
+    { type: 'rule.effect', kind: 'oracle', data: { evilDead: 0 } },
+    { type: 'rule.effect', kind: 'dreamer', data: { player: 5, goodRole: 'saint', evilRole: 'imp' } },
+    { type: 'rule.effect', kind: 'oracle', data: { evilDead: 1 } },
+    { type: 'rule.effect', kind: 'dreamer', data: { player: 6, goodRole: 'sage', evilRole: 'witch' } },
+    { type: 'rule.effect', kind: 'oracle', data: { evilDead: 2 } },
+    { type: 'rule.effect', kind: 'adjudicated-message', data: { text: '转述神谕者的结果' } },
+    ...Array.from({ length: 50 }, (_, day) => ({ type: 'rule.effect' as const, kind: 'phase', data: { day } })),
+  ]
+  const snapshot = { ...rule, cursor: data.length, events: data.map((item, i) => ({ cursor: i + 1, data: item })) }
+  const evidence = createSeatEvidence({ roomId: 'fixture', rule: snapshot, messages: [
+    { kind: 'chat.public', from: 2, at: 1, text: '我是神谕者，得到 99。' },
+  ] })
+  const skills = evidence.skillResults()
+  assert.deepEqual(skills.map(({ ref }) => ref), [7, 6, 5, 4, 1].map(cursor => `fixture:1:rule:${cursor}`))
+  assert.deepEqual(skills.map(({ text }) => JSON.parse(text)), [data[6]!.data, data[5]!.data, data[4]!.data, data[3]!.data, data[0]!.data])
+  assert(skills.every(item => item.status === 'recorded' && item.audience === 'seat' && item.note?.includes('不代表当前局面')))
+  assert.deepEqual(skills.map(({ ref }) => evidence.get(ref)), skills)
+  assert(JSON.stringify(skills).length <= 1600)
+  assert(evidence.recent().every(item => !skills.some(({ ref }) => ref === item.ref)))
+  assert.equal(evidence.get('fixture:1:chat:1')?.status, 'claim')
+  assert.equal(evidence.get('fixture:1:rule:8')?.status, 'claim')
+  assert.equal(serialized, 0, '没有序列化已移出提示的旧事件')
+  assert.equal(evidence.get('fixture:1:rule:2')?.text, '{"player":3}')
+  assert.equal(serialized, 1)
+  for (const denied of [{ ...snapshot, viewer: 'moderator' as const }, { ...snapshot, cursor: snapshot.cursor + 1 }]) {
+    assert.deepEqual(createSeatEvidence({ roomId: 'fixture', rule: denied, messages: [] }).skillResults(), [])
+  }
 })
