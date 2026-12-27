@@ -730,6 +730,58 @@ test('亡骨魔夜间无人作答时超时不产生死亡', () => {
   assert.equal(killed.length, 0, '未作答不产生死亡')
 })
 
+test('数学家当夜不能把自己再排进同一阶段：自排被拒；跨阶段与其他席位的合法调度仍成立', () => {
+  const deal = ['3_69', '3_62', '3_64', '3_61', '3_51']
+  // ① 同席、同能力、同阶段自排被拒，原窗口仍在。
+  const game = fixture(sav, deal, [set('dayNumber', 2), set('phase', 'night'), hook('night', [1])])
+  const window = game.view().windows[0]!
+  assert.equal(window.adjudication?.roleId, '3_69')
+  assert.equal(window.adjudication?.hook, 'night')
+  const self = game.dispatch('moderator', { type: 'rule.adjudicate', windowId: window.id,
+    ruling: { mode: 'normal', reason: '试图把数学家自己再排一次同阶段。',
+      sources: [window.adjudication!.sources![0]!], tools: [{ op: 'schedule', target: 1, hook: 'night' }] } }, 1, 'math-self')
+  assert.deepEqual(self, { ok: false, requestId: 'math-self', code: 'NOT_ALLOWED',
+    adjudication: { issue: 'hook', operation: 1 } })
+  assert.equal(game.view().windows[0]?.id, window.id, '被拒后原窗口仍在')
+  // 正常结算后本夜数学家只有一次夜间裁定窗口，不会再被排第二次同夜动作。
+  assert.equal(game.dispatch('moderator', { type: 'rule.adjudicate', windowId: window.id,
+    ruling: { mode: 'normal', reason: '本夜没有受影响玩家。',
+      sources: [window.adjudication!.sources![0]!], tools: [] } }, 2, 'math-settle').ok, true)
+  const nightRulings = game.effects().filter(event => event.kind === 'adjudication-required' &&
+    (event.data as { roleId: string }).roleId === '3_69' &&
+    (event.data as { hook: string }).hook === 'night')
+  assert.equal(nightRulings.length, 1, '数学家本夜只开一次夜间裁定窗口')
+  assert.equal(game.view().windows.some(item => item.adjudication?.roleId === '3_69' && item.adjudication.hook === 'night'),
+    false, '结算后数学家不再回到夜间窗口')
+  // ② 同席排到别的阶段（跨阶段）仍合法。
+  const cross = fixture(sav, deal, [set('dayNumber', 2), set('phase', 'night'), hook('night', [1])])
+  const crossWindow = cross.view().windows[0]!
+  const crossPhase = cross.dispatch('moderator', { type: 'rule.adjudicate', windowId: crossWindow.id,
+    ruling: { mode: 'normal', reason: '同席另排首夜，属于跨阶段调度。',
+      sources: [crossWindow.adjudication!.sources![0]!], tools: [{ op: 'schedule', target: 1, hook: 'firstNight' }] } }, 1, 'math-cross')
+  assert.equal(crossPhase.ok, true, '同席跨阶段调度仍允许')
+  // ③ 排其他席位到同阶段：合法（如给其他角色补当夜行动）。
+  const other = fixture(sav, deal, [set('dayNumber', 2), set('phase', 'night'), hook('night', [1])])
+  const otherWindow = other.view().windows[0]!
+  const otherSeat = other.dispatch('moderator', { type: 'rule.adjudicate', windowId: otherWindow.id,
+    ruling: { mode: 'normal', reason: '给其他席位补当夜行动。',
+      sources: [otherWindow.adjudication!.sources![0]!], tools: [{ op: 'schedule', target: 2, hook: 'night' }] } }, 1, 'math-other')
+  assert.equal(otherSeat.ok, true, '其他席位的同阶段调度仍允许')
+})
+
+test('筑梦师本人选目标窗口带简明题干，候选语义不变', () => {
+  const deal = ['3_71', '3_62', '3_64', '3_61', '3_51']
+  const game = fixture(sav, deal, [set('dayNumber', 2), set('phase', 'night'), hook('night', [1]), emit('night-end', true), wait()])
+  const target = game.view(1).windows[0]!
+  assert.equal(target.actor, 1)
+  assert.match(target.prompt ?? '', /筑梦师/, '窗口应有写明身份的题干')
+  assert.match(target.prompt ?? '', /玩家/, '题干说明要选一名玩家')
+  // 候选语义不变：不能选自己，其他玩家都是候选。
+  assert.equal(target.candidates.some(c => c.id === '1'), false)
+  assert.equal(target.candidates.some(c => c.id === '2'), true)
+  assert.equal(target.candidates.length, 4)
+})
+
 test('筑梦师每夜由本人自动窗口选目标，未选或超时就不发信息，也不沿用旧目标', () => {
   const deal = ['3_71', '3_62', '3_64', '3_61', '3_51']
   const game = fixture(sav, deal, [set('dayNumber', 2), set('phase', 'night'), hook('night', [1]), emit('night-end', true), wait()])

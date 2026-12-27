@@ -514,6 +514,12 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
         if (ruling.mode !== 'exception' && owned.get(tool.id) !== mine) return { issue: 'ownership', operation }
         owned.delete(tool.id)
       }
+      // 同一次技能（同一席、同一有效能力、同一阶段）不能把同一席再排进同一阶段，避免重复发信息。
+      // 复制到的能力（哲学家）仍可为自己安排被复制角色的阶段。
+      if (tool.op === 'schedule' && tool.target === context.seat && tool.hook === context.hook &&
+          state.roster.get(tool.target) === context.roleId && !state.abilities.has(tool.target)) {
+        return { issue: 'hook', operation }
+      }
     }
   }
   function applyTool(state: State, tool: GrimoireTool, sourceSeat: number, roleId: string,

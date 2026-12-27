@@ -510,6 +510,14 @@ function applyDeterministicAuto(library: RoleLibrary) {
   // 博学者的两条信息改由角色自身步骤生成：真值由当前盘面算好，涡流生效时两条都假，不再靠主持拟稿。
   const savant = library.roles.find(item => item.mechanism.id === '3_65')
   if (savant?.mechanism.adjudication) savant.mechanism.adjudication.autoHooks = ['day']
+  // 筑梦师本人选目标窗口原来没有题干，补一句简明的本人选择说明；候选语义不变。
+  const dreamer = library.roles.find(item => item.mechanism.id === '3_71')
+  for (const hook of ['night', 'firstNight'] as const) {
+    const choose = dreamer?.mechanism.steps[hook].find(step => step.op === 'choose' && step.save === '3_71:target')
+    if (choose?.op === 'choose' && !choose.prompt) {
+      choose.prompt = '筑梦师，请选择今晚要查看的玩家（不能选自己或旅行者）。'
+    }
+  }
 }
 
 export async function buildOfficialLibrary() {
