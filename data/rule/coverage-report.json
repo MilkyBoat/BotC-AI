@@ -1895,7 +1895,6 @@
             "镇民能力必须各自执行错误信息约束；本桌仍有自由陈述和任意能力复制缺项，不能保证所有镇民信息完整受控。"
           ],
           "adjudicationHooks": [
-            "setup",
             "night",
             "dayEnd",
             "checkWin"

@@ -424,25 +424,25 @@ test('官方麻脸巫婆夜间自动选人、选角并直接执行换角，不�
   assert(!game.effects(2).some(event => event.kind === 'dreamer'), '换角后不会凭空生成筑梦师首夜信息')
 })
 
-test('官方涡流无处决白天邪胜：日终由自动步骤直接判邪恶，不再有主持窗口', () => {
+test('官方涡流无处决白天邪胜：setup 自动写入约束，日终由自动步骤直接判邪恶，不再有主持窗口', () => {
   const deal = ['3_48', '3_62', '3_64', '3_61', '3_71']
   const noExecution = fixture(sav, deal, [set('executed', false), hook('dayEnd', [1]), wait()])
-  noExecution.ruling('3_48', 'setup', [mark('vortox-information', 1, '镇民信息必须错误', true)], '涡流清醒健康在场，记录全桌镇民信息约束。')
+  // 涡流的 setup 由自身步骤自动执行，不再打开主持裁定窗口，也不靠主持临时标记。
+  assert.equal(noExecution.view().windows.some(w => w.adjudication?.roleId === '3_48' && w.adjudication.hook === 'setup'), false,
+    '涡流 setup 不再留给主持裁定')
+  assert.equal((noExecution.view().grimoire as { marks: unknown[] }).marks.length, 0, '不再依赖主持手写标记')
   assert.equal(noExecution.view().windows.some(w => w.adjudication?.roleId === '3_48' && w.adjudication.hook === 'dayEnd'), false,
     '日终不再留给主持裁定')
   assert.deepEqual(noExecution.effect('game-over'), { winner: 'evil' }, '清醒健康且无处决时自动判邪恶胜')
   const dead = fixture(sav, deal, [...damage(1), emit('must-not-continue', true), wait()])
-  dead.ruling('3_48', 'setup', [mark('vortox-information', 1, '镇民信息必须错误', true)], '涡流清醒健康在场，记录镇民错误信息要求。')
-  dead.ruling('3_48', 'checkWin', [{ op: 'remove', id: 'vortox-information' }], '涡流已死亡，撤销其信息约束，当前不是日终无处决判定。')
+  dead.ruling('3_48', 'checkWin', [], '涡流已死亡，当前不是日终无处决判定。')
   assert.deepEqual(dead.effect('game-over'), { winner: 'good' })
   assert.equal(dead.effect('must-not-continue'), undefined)
-  assert.deepEqual((dead.view().grimoire as { marks: unknown[] }).marks, [])
 })
 
 test('涡流在夜间窗口提交 win 均被拒绝，日终自动判胜的正例保留', () => {
   const deal = ['3_48', '3_62', '3_64', '3_61', '3_71']
   const game = fixture(sav, deal, [hook('night', [1]), wait()])
-  game.ruling('3_48', 'setup', [mark('vortox-information', 1, '镇民信息必须错误', true)], '涡流清醒健康在场，记录全桌镇民信息约束。')
   const current = game.view().windows[0]!
   assert.equal(current.adjudication?.roleId, '3_48')
   assert.equal(current.adjudication?.hook, 'night')
@@ -464,10 +464,36 @@ test('涡流在日终有处决、醉酒/中毒或已死亡时都不判邪恶胜'
     ['中毒', [{ op: 'effect', id: 'test-poison', target: 1, status: 'poisoned', expires: null, policy: 'persistent' }, emit('after-poison', true), wait()]],
   ] as [string, Step[]][]) {
     const game = fixture(sav, deal, start)
-    if (label === '有处决') game.ruling('3_48', 'setup', [], '涡流 setup')
-    else game.ruling('3_48', 'setup', [], '涡流 setup')
     assert.equal(game.effect('game-over'), undefined, `${label}时不判邪恶胜`)
   }
+})
+
+test('涡流 setup 自动生效：首夜筑梦师的两候选都不是真角色；涡流失效时对照恢复真实', () => {
+  const deal = ['3_71', '3_48', '3_64', '3_62', '3_51']
+  const pick = (game: ReturnType<typeof fixture>) => {
+    game.choose(1, '3')
+    for (let step = 0; step < 6; step++) {
+      const window = game.view('moderator').windows[0]
+      if (!window || window.adjudication) break
+      game.choose('moderator', window.candidates[0]!.id)
+    }
+    const dream = game.effects(1).filter(event => event.kind === 'dreamer')
+    assert.equal(dream.length, 1, '首夜只发一次梦示')
+    return dream[0]!.data as { player: number; goodRole: string; evilRole: string }
+  }
+  // 涡流清醒存活：setup 自动写入约束，不靠主持标记，首夜筑梦师的两候选都不是真实角色。
+  const live = fixture(sav, deal, [set('dayNumber', 1), set('phase', 'night'), hook('firstNight', [1]), wait()])
+  assert.equal(live.view().windows.some(window => window.adjudication?.roleId === '3_48' && window.adjudication.hook === 'setup'),
+    false, '涡流 setup 不再打开主持裁定窗口')
+  const masked = pick(live)
+  assert.equal(masked.player, 3)
+  assert.notEqual(masked.goodRole, '3_64', '涡流在场时善良候选不能是女裁缝')
+  assert.notEqual(masked.evilRole, '3_64', '涡流在场时邪恶候选不能是女裁缝')
+  // 对照：本桌没有涡流时，真实角色回到候选里。
+  const controlDeal = ['3_71', '3_62', '3_64', '3_61', '3_51']
+  const control = fixture(sav, controlDeal, [set('dayNumber', 1), set('phase', 'night'), hook('firstNight', [1]), wait()])
+  const real = pick(control)
+  assert.equal(real.goodRole, '3_64', '涡流不在场时筑梦师得到真实角色')
 })
 
 test('官方酒鬼感知身份不泄露真实角色，模拟猎手不能杀死恶魔', () => {

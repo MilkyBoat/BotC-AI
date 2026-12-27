@@ -333,8 +333,8 @@ const adjudicatedRoles: Record<string, { hooks: Hook[]; reminders: string[] }> =
     '除首夜外先取得恶魔攻击选择并 kill，原因 demon；毒独立于攻击，不等到夜间才首次生效。',
     '来源死亡、换角色或失能时暂停或撤销本来源毒，恢复后重新计算；不能清除其它中毒来源。',
   ] },
-  '3_48': { hooks: ['setup', 'night', 'dayEnd', 'checkWin'], reminders: [
-    'setup 记录涡流信息约束，任何镇民因能力获取的信息必须错误，即使醉酒中毒；玩家身份、阵营变更或普通规则说明不受影响。',
+  '3_48': { hooks: ['night', 'checkWin'], reminders: [
+    'setup 由角色自身步骤自动写入涡流信息约束（首夜前即生效，不靠主持标记），任何镇民因能力获取的信息必须错误，即使醉酒中毒；玩家身份、阵营变更或普通规则说明不受影响。',
     '除首夜外先取得恶魔目标并 kill，原因 demon；涡流死亡、换角色或失能后立即撤销约束，不能留下旧标记。',
     'dayEnd 按处决阶段有效状态复核当日是否发生处决，无处决则 win evil；处决不死或处决死者仍算处决，流放不算。',
     'checkWin 先处理离场撤销与可能的特殊胜负，再走普通胜负，不将自由陈述或复制能力遗漏为正确。',
@@ -495,6 +495,12 @@ function applyDeterministicAuto(library: RoleLibrary) {
   labelPrompts(cerenovus, cerenovusPrompts)
   const clockmaker = library.roles.find(item => item.mechanism.id === '3_72')
   if (clockmaker?.mechanism.adjudication) clockmaker.mechanism.adjudication.autoHooks = ['firstNight']
+  // 涡流的当夜信息约束由既有 setup 步骤在开局自动写入，首夜起就生效，不靠主持临时标记。
+  const vortox = library.roles.find(item => item.mechanism.id === '3_48')
+  if (vortox?.mechanism.adjudication) {
+    vortox.mechanism.adjudication.hooks = vortox.mechanism.adjudication.hooks.filter(hook => hook !== 'setup')
+    vortox.mechanism.adjudication.autoHooks = ['setup', 'dayEnd']
+  }
 }
 
 export async function buildOfficialLibrary() {
