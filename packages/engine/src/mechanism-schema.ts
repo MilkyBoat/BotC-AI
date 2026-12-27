@@ -25,6 +25,9 @@ export type Step =
   | { op: 'hook'; hook: Hook; players: Expression; track: string | null }
   | { op: 'assign'; player: Expression; role: Expression }
   | { op: 'setAlignment'; player: Expression; alignment: Expression }
+  | { op: 'ability'; target: Expression; role: Expression }
+  | { op: 'effect'; id: Expression; target: Expression; status: Expression; expires: Expression; policy: Expression }
+  | { op: 'schedule'; target: Expression; hook: Hook }
   | { op: 'stop' }
 export interface RoleMechanism {
   id: string
@@ -32,7 +35,7 @@ export interface RoleMechanism {
   sources: string[]
   assumptions: string[]
   gaps: string[]
-  adjudication?: { rules: string; hooks: Hook[]; reminders: string[]; playerFollowup?: Partial<Record<Hook, Step[]>> }
+  adjudication?: { rules: string; hooks: Hook[]; reminders: string[]; playerFollowup?: Partial<Record<Hook, Step[]>>; autoHooks?: Hook[] }
 }
 export interface BaseMechanisms {
   version: string
@@ -76,6 +79,9 @@ const definitions = {
     step('hook', { hook: enm(hooks), players: expression, track: { type: ['string', 'null'] } }),
     step('assign', { player: expression, role: expression }),
     step('setAlignment', { player: expression, alignment: expression }),
+    step('ability', { target: expression, role: expression }),
+    step('effect', { id: expression, target: expression, status: expression, expires: expression, policy: expression }),
+    step('schedule', { target: expression, hook: enm(hooks) }),
     step('stop'),
   ] },
 }
@@ -89,6 +95,8 @@ const roleSchema = (id: object, source: object) => ({
       properties: {
         rules: { type: 'string', minLength: 1 }, hooks: { ...arr(enm(hooks)), minItems: 1, uniqueItems: true }, reminders: arr(str),
         playerFollowup: { type: 'object', additionalProperties: false, properties: Object.fromEntries(hooks.map(hook => [hook, steps])) },
+        // 本角色指定这些阶段改由自身自动步骤确定性执行，其余声明阶段仍走主持裁定。
+        autoHooks: { ...arr(enm(hooks)), minItems: 1, uniqueItems: true },
       },
     } },
 })

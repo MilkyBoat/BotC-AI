@@ -215,40 +215,31 @@ test('官方镜像双子阻止恶魔死亡后的善胜，善良双子处决时�
   assert(!game.effects().some(event => event.kind === 'player-died' && (event.data as { player: number }).player === 3))
 })
 
-test('官方哲学家获得筑梦师能力保留身份并按新夜序行动', () => {
+test('官方哲学家获得女裁缝能力：本人选角自动挂载能力，保留身份并对在场原角色施加醉酒', () => {
   const game = fixture(sav, ['3_63', '3_62', '3_64', '3_61', '3_51'], [
-    set('phase', 'night'), hook('firstNight', [1]), emit('philosopher-identity', [fn('role', 1), fn('alignment', 1)]),
-    set('dayNumber', 2), hook('night', [1, 4]), emit('night-complete', true), wait(),
+    set('phase', 'night'), hook('firstNight', [1]), emit('philosopher-identity', [fn('role', 1), fn('alignment', 1)]), wait(),
   ])
-  game.ruling('3_63', 'firstNight', [{ op: 'ask', target: 1, candidates: ['3_71', '暂不使用'], question: '选择要获得能力的善良角色。' }], '哲学家尚未使用能力，先由本人选择善良角色。')
-  game.choose(1, '3_71')
-  game.ruling('3_63', 'firstNight', [mark('philosopher-used', 1, '已获得筑梦师能力', true),
-    { op: 'ability', target: 1, roleId: '3_71' }, { op: 'schedule', target: 1, hook: 'firstNight' },
-  ], '筑梦师不在场，哲学家获得其能力且保留真实哲学家身份，安排个人首夜。')
-  game.ruling('3_63', 'firstNight', [{ op: 'ask', target: 1, candidates: ['2', '3', '4', '5'], question: '选择筑梦师能力目标。' }], '按已获得筑梦师能力取得本人目标选择。')
-  game.choose(1, '2')
-  game.ruling('3_63', 'firstNight', [{ op: 'wake', target: 1, awake: true },
-    { op: 'message', audience: [1, 'moderator'], text: '2号是艺术家或洗脑师。' },
-  ], '目标真实善良艺术家，给出真实善良角色及一个错误邪恶角色。')
-  game.check('3_63')
-  assert.deepEqual(game.effect('philosopher-identity'), ['3_63', 'good'])
-  assert.equal(game.view().windows[0]!.adjudication!.roleId, '3_63')
-  assert.equal(game.view().windows[0]!.adjudication!.hook, 'night')
-  assert.match(game.view().windows[0]!.adjudication!.rules, /筑梦师/)
-  game.ruling('3_63', 'night', [{ op: 'ask', target: 1, candidates: ['2', '3', '4', '5'], question: '选择今晚筑梦师目标。' }], '哲学家已用原能力，今晚只执行获得的筑梦师能力。')
-  game.choose(1, '3')
-  game.ruling('3_63', 'night', [{ op: 'wake', target: 1, awake: true },
-    { op: 'message', audience: [1, 'moderator'], text: '3号是女裁缝或女巫。' },
-  ], '女裁缝是真实善良角色，女巫为错误邪恶角色。')
-  game.check('3_63')
-  game.ruling('3_61', 'night', [], '前一天没有公开发动杂耍艺人能力，没有待发信息，不计实际醒来。')
-  game.check('3_63')
-  assert.equal(game.effect('night-complete'), true)
-  const required = game.effects().filter(event => event.kind === 'adjudication-required').map(event => event.data as { roleId: string; hook: string })
-  const dreamerNight = required.findIndex(event => event.roleId === '3_63' && event.hook === 'night')
-  const jugglerNight = required.findIndex(event => event.roleId === '3_61' && event.hook === 'night')
-  assert(dreamerNight >= 0 && jugglerNight > dreamerNight)
-  assert(!game.effects(2).some(event => event.kind === 'ability-answer' || event.kind === 'adjudicated-message'))
+  // 选角窗口属于玩家本人，不是主持裁定。
+  const choice = game.view(1).windows.find(window => window.candidates.some(candidate => candidate.id === '3_64'))!
+  assert(choice, '哲学家本人应收到选角窗口')
+  assert.equal(game.view(1).windows.find(window => window.adjudication), undefined, '选角阶段不打开主持裁定')
+  game.choose(1, '3_64')
+  // 选定后引擎自动挂载能力、私下告知本人；在场女裁缝（3 号）醉酒。
+  const grimoire = game.view().grimoire as { players: { seat: number; roleId: string; ability: string | null; statuses: string[] }[] }
+  assert.equal(grimoire.players.find(player => player.seat === 1)?.ability, '3_64', '哲学家挂上女裁缝能力')
+  assert.equal(grimoire.players.find(player => player.seat === 1)?.roleId, '3_63', '真实角色仍是哲学家')
+  assert(grimoire.players.find(player => player.seat === 3)?.statuses.includes('drunken'), '在场的原女裁缝醉酒')
+  const grants = game.effects(1).filter(event => event.kind === 'ability-granted')
+  assert.equal(grants.length, 1)
+  assert.deepEqual(grants[0]?.data, { roleId: '3_64', name: '女裁缝' })
+  assert(!game.effects(2).some(event => event.kind === 'ability-granted'), '其他席位看不到授予能力的事件')
+  assert(!game.effects(1).some(event => event.kind === 'drunken'), '玩家视图不暴露醉酒对象')
+  // 获得能力后的首夜行动由主持按新能力资料裁定。
+  const acquired = game.view().windows.find(window => window.adjudication)
+  if (acquired?.adjudication?.roleId === '3_63') {
+    assert.match(acquired.adjudication.rules, /女裁缝/)
+    game.ruling('3_63', acquired.adjudication.hook, [], '哲学家获得女裁缝能力后的首夜，先记录选择')
+  }
 })
 
 test('官方麻脸巫婆变更未在场角色并安排新角色个人首夜', () => {

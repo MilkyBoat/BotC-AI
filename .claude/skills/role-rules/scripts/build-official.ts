@@ -353,6 +353,39 @@ const rulingReminders = [
   '私有 message 仅发给规则允许的玩家与主持，公开只公布规则允许的事实；裁定理由和全局魔典不能混入公开主持发言。未验证交互保留为诊断，不宣称自动覆盖。',
 ]
 
+/** 哲学家选角仍由本人自动步骤完成；选定后由引擎挂载能力并对在场同角色施加来源醉酒。 */
+function applyPhilosopherAuto(library: RoleLibrary) {
+  const role = library.roles.find(item => item.mechanism.id === '3_63')
+  if (!role?.mechanism.adjudication) return
+  const who = fn('actor')
+  const selected = fn('get', fn('concat', '3_63:', who, ':selected'))
+  const grant: Step = when(fn('and', fn('active', who), fn('not', fn('eq', selected, null))), [
+    { op: 'ability', target: who, role: selected },
+    { op: 'emit', audience: [who, 'moderator'], kind: 'ability-granted',
+      data: fn('record', [['roleId', selected], ['name', fn('roleName', selected)]]) },
+    each(fn('players'), '3_63:p', [
+      when(fn('and', fn('not', fn('eq', fn('get', '3_63:p'), who)),
+        fn('eq', fn('role', fn('get', '3_63:p')), selected)), [
+        { op: 'effect', id: fn('concat', '3_63:', who, ':philosopher-drunken:', fn('get', '3_63:p')),
+          target: fn('get', '3_63:p'), status: 'drunken', expires: null, policy: 'source-active' },
+      ]),
+    ]),
+    when(fn('roleActsFirstNight', selected), [{ op: 'schedule', target: who, hook: 'firstNight' }]),
+  ])
+  for (const hook of ['firstNight', 'night'] as const) {
+    const tail = role.mechanism.steps[hook].at(-1)
+    if (tail?.op === 'if') tail.yes.push(grant)
+  }
+  role.mechanism.adjudication.autoHooks = ['firstNight', 'night']
+  role.mechanism.gaps = role.mechanism.gaps.filter(message =>
+    !message.startsWith('缺少在保留哲学家身份') && !message.startsWith('缺少角色变化和能力生效状态变化'))
+  const reminders = role.mechanism.adjudication.reminders
+  const autoNote = '首夜和每晚的选角由角色自动步骤完成（每局限一次），选定后引擎自动挂载所选能力并私下告知本人；所选角色在场时由引擎对其施加来源醉酒，不在玩家视图公开醉酒对象。主持裁定只处理获得能力后的夜序行动、白天与被动触发。'
+  const header = reminders.filter(message => !message.startsWith('每局限一次，先取得哲学家选择的善良角色') && !message.startsWith('所选角色在场则其中一人醉酒'))
+  header.splice(3, 0, autoNote)
+  role.mechanism.adjudication.reminders = header
+}
+
 async function addOfficialAdjudication(library: RoleLibrary) {
   const source = 'generation:current-session-adjudication'
   library.inputs.push(source)
@@ -442,6 +475,7 @@ export async function buildOfficialLibrary() {
     mechanism.sources = [source, 'script:#暗流涌动.json', 'generation:current-session-review']
   }
   await addOfficialAdjudication(library)
+  applyPhilosopherAuto(library)
   await saveLibrary('./data/rule/roles.json', readRoleLibrary(library))
   const standard = library.roles.filter(role => role.definition.team !== 'traveler')
   const coverage = { libraryVersion: libraryVersion(library), roles: library.roles.length,

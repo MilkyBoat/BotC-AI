@@ -39,7 +39,7 @@ export function readMechanismRules(value: unknown): MechanismRules {
   function check(steps: Step[]) {
     for (const step of steps) {
       for (const [key, expr] of Object.entries(step)) {
-        if (['value', 'audience', 'data', 'actor', 'candidates', 'prompt', 'test', 'items', 'players', 'player', 'role', 'alignment', 'timeoutMs'].includes(key) ||
+        if (['value', 'audience', 'data', 'actor', 'candidates', 'prompt', 'test', 'items', 'players', 'player', 'role', 'alignment', 'timeoutMs', 'target', 'id', 'status', 'expires', 'policy'].includes(key) ||
             (step.op === 'set' && key === 'key')) checkExpression(expr as Expression)
       }
       if (step.op === 'set' && (typeof step.key !== 'string' && (typeof step.key !== 'object' || step.key === null || Array.isArray(step.key)) ||
@@ -133,11 +133,13 @@ function assertChoiceDuration(value: Value): asserts value is number {
 export function createMechanismModule(input: unknown, deal: readonly string[]): RuleModule<State> {
   const rules = readMechanismRules(structuredClone(input))
   const roles = new Map(rules.roles.map(role => [role.id, role]))
-  // 只有自身机制步骤里真正写有特殊胜负或暂停胜负的角色，才允许裁定提交 win / holdWin。
-  const winRoles = new Set(rules.roles.filter(role => {
-    const text = JSON.stringify(role.steps)
-    return text.includes('winBlocked') || text.includes('win-good') || text.includes('win-evil')
-  }).map(role => role.id))
+  // 只有自身机制步骤结构上确实写有特殊胜负或暂停胜负的角色，才允许裁定提交 win / holdWin。
+  const controlsWin = (steps: readonly Step[]): boolean => steps.some(step =>
+    (step.op === 'set' && step.key === 'winBlocked') ||
+    (step.op === 'call' && (step.flow === 'win-good' || step.flow === 'win-evil')) ||
+    (step.op === 'if' && (controlsWin(step.yes) || controlsWin(step.no))) ||
+    ((step.op === 'each' || step.op === 'loop') && controlsWin(step.steps)))
+  const winRoles = new Set(rules.roles.filter(role => Object.values(role.steps).some(controlsWin)).map(role => role.id))
   if (!deal.length || new Set(deal).size !== deal.length || deal.some(role => !roles.has(role))) {
     throw new Error('发给玩家的角色必须是规则池中不重复的角色')
   }
@@ -522,7 +524,10 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
           continue
         }
         const adjudication = roles.get(frame.role)?.adjudication
-        if ((adjudication || state.abilities.has(frame.actor!)) && frame.hook && !frame.adjudicated) {
+        // 只有该阶段确实交给主持裁定的角色才暂停；角色自身的自动步骤（如哲学家的选角）照常执行。
+        const auto = Boolean(adjudication?.autoHooks?.includes(frame.hook as Hook)) && !state.abilities.has(frame.actor!)
+        const adjudicatedHook = !auto && Boolean(adjudication || state.abilities.has(frame.actor!))
+        if (adjudicatedHook && frame.hook && !frame.adjudicated) {
           frame.adjudicated = true
           pause(state, rulingWindow(state, frame.actor!, frame.hook, now))
           events.push({ audience: ['moderator'], data: { type: 'rule.effect', kind: 'adjudication-required',
@@ -641,14 +646,16 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
             const role = state.roster.get(seat)
             const mechanism = role ? roles.get(role) : undefined
             const copied = state.abilities.has(seat) ? roles.get(state.abilities.get(seat)!) : undefined
-            const mediated = mechanism?.adjudication?.hooks.includes(step.hook) || copied?.adjudication?.hooks.includes(step.hook) ||
-              copied?.steps[step.hook].length
-            const steps = mechanism?.adjudication || copied ? [] : mechanism?.steps[step.hook]
+            // 明确列为 autoHooks 的阶段由角色自身自动步骤执行，不走主持裁定。
+            const auto = mechanism?.adjudication?.autoHooks?.includes(step.hook) && !state.abilities.has(seat)
+            const mediated = !auto && (mechanism?.adjudication?.hooks.includes(step.hook) || copied?.adjudication?.hooks.includes(step.hook) ||
+              copied?.steps[step.hook].length)
+            const steps = auto ? mechanism?.steps[step.hook] : mechanism?.adjudication || copied ? [] : mechanism?.steps[step.hook]
             if ((!mediated && !steps?.length) || !role) continue
             const trace: Step[] = step.track ? [{
               op: 'set', key: step.track, value: { fn: 'append', args: [{ fn: 'get', args: [step.track] }, seat] },
             }] : []
-            state.frames.push({ steps: mechanism?.adjudication || copied ? [] : [...trace, ...steps!], at: 0, actor: seat, role, hook: step.hook })
+            state.frames.push({ steps: auto ? [...trace, ...steps!] : mechanism?.adjudication || copied ? [] : [...trace, ...steps!], at: 0, actor: seat, role, hook: step.hook })
           }
           break
         }
@@ -670,6 +677,36 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
           }
           state.alignments.set(player, alignment)
           identityChanged(state, player, events)
+          break
+        }
+        case 'ability': {
+          // 复用裁定层已有的能力挂载写入：只改变附加能力，不改变真实角色与阵营。
+          const target = number(evaluate(step.target))
+          const roleId = evaluate(step.role)
+          if (!state.roster.has(target) || roleId !== null && !roles.has(String(roleId))) {
+            throw new Error('规则试图授予无效席位或角色能力')
+          }
+          applyTool(state, { op: 'ability', target, roleId: roleId === null ? null : String(roleId) }, frame.actor ?? target, frame.role ?? '', events)
+          break
+        }
+        case 'effect': {
+          // 复用裁定层已有的持续效果写入，按来源记录以便失能、改角或死亡时自动撤销。
+          const target = number(evaluate(step.target))
+          if (!state.roster.has(target)) throw new Error('规则试图写入无效席位的持续效果')
+          const value = evaluate(step.expires) as Value
+          const expires = value === null ? null : value as { phase: 'night' | 'dawn' | 'dayEnd'; day: number }
+          // each/loop 内层帧不继承 role，按当前席位真实角色记录来源，便于失能/改角时撤销。
+          const sourceRole = frame.role ?? state.roster.get(frame.actor ?? target) ?? ''
+          applyTool(state, { op: 'effect', id: String(evaluate(step.id)), target,
+            status: String(evaluate(step.status)) as 'poisoned' | 'drunken' | 'disabled' | 'protected' | 'suppressed' | 'abilityAfterDeath' | 'apparentDead',
+            expires, policy: String(evaluate(step.policy)) as EffectPolicy }, frame.actor ?? target, sourceRole, events)
+          break
+        }
+        case 'schedule': {
+          const target = number(evaluate(step.target))
+          if (!state.roster.has(target)) throw new Error('规则试图安排无效席位的行动')
+          applyTool(state, { op: 'schedule', target, hook: step.hook as 'firstNight' | 'night' | 'day' },
+            frame.actor ?? target, frame.role ?? '', events)
           break
         }
         case 'stop':
