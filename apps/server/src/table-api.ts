@@ -45,6 +45,7 @@ interface RoomEntry {
   cancelTick: (() => void) | null
   alarmAt: number | null
   changed: boolean
+  endedReported: boolean
 }
 
 class RequestFailure extends Error {
@@ -140,11 +141,25 @@ export function createTableApi({
   const publicHostAuthorization = publicHostToken ? Buffer.from(`Bearer ${publicHostToken}`) : null
   let closing = false
 
+  function settle(entry: RoomEntry) {
+    if (entry.endedReported || entry.room.phase !== 'ended') return
+    entry.endedReported = true
+    entry.cancelTick?.()
+    entry.cancelTick = null
+    entry.alarmAt = null
+    for (const ai of entry.ai) ai.stop()
+    entry.ai = []
+    onRoomEnded?.(entry.room.id)
+  }
+
   function flush(entry: RoomEntry) {
     entry.changed = false
     if (closing) return
     const time = now()
-    if (entry.room.tick(time)) arm(entry)
+    if (entry.room.tick(time)) {
+      arm(entry)
+      settle(entry)
+    }
     for (const [socket, client] of entry.sockets) {
       if (socket.readyState !== WebSocket.OPEN) continue
       const payload = JSON.stringify(entry.room.view(client.seat, time))
@@ -176,6 +191,7 @@ export function createTableApi({
 
   function advance(entry: RoomEntry, at = now()) {
     if (entry.room.tick(at)) publish(entry)
+    settle(entry)
     arm(entry)
   }
 
@@ -223,7 +239,7 @@ export function createTableApi({
     while (rooms.has(id))
     const entry: RoomEntry = {
       room: new TableRoom(id, name, profile, Boolean(playerAgentAuthorization)), sessions: new Map(), sockets: new Map(),
-      ai: [], cancelTick: null, alarmAt: null, changed: false,
+      ai: [], cancelTick: null, alarmAt: null, changed: false, endedReported: false,
     }
     rooms.set(id, entry)
     return entry
@@ -258,6 +274,7 @@ export function createTableApi({
       const receipt = seat === null ? entry.room.adjudicatorCommand(input, at) :
         action === 'social-commands' ? entry.room.aiConversationCommand(seat, input, at) : entry.room.aiCommand(seat, input, at)
       if (receipt.ok && !receipt.replayed) publish(entry)
+      settle(entry)
       arm(entry)
       send(response, 200, receipt)
       return
@@ -370,11 +387,22 @@ export function createTableApi({
         onRoomStarted?.(entry.room.id, entry.room.aiSeats)
       }
       if (receipt.ok && !receipt.replayed) publish(entry)
+      settle(entry)
       arm(entry)
       send(response, 200, receipt)
       return
     }
     throw new RequestFailure(405, 'METHOD_NOT_ALLOWED', '此操作不支持请求方法')
+  }
+
+  /** 本机试局入口：由服务端创建房间并把全部席位交给已配置的外部 AI。 */
+  function startAllAiRoom(name = '全 AI 试局'): string {
+    const entry = createRoom(name)
+    if (!entry.room.startAllAi(now())) throw new Error('规则未允许全 AI 开局')
+    arm(entry)
+    onRoomStarted?.(entry.room.id, entry.room.aiSeats)
+    publish(entry)
+    return entry.room.id
   }
 
   const server = createServer((request, response) => {
@@ -416,5 +444,5 @@ export function createTableApi({
     server.close()
   }
 
-  return { server, close }
+  return { server, close, startAllAiRoom }
 }

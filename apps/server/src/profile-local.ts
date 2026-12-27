@@ -10,12 +10,12 @@ interface LineupOptions {
 }
 
 export async function readLocalTableProfile(scriptFile: string, ruleFile: string, { deal, players, seed }: LineupOptions) {
-  const { script, input, title } = await readTableFiles(scriptFile, ruleFile)
+  const { script, input, publicRules, title } = await readTableFiles(scriptFile, ruleFile)
   const isLibrary = typeof input === 'object' && input !== null && 'format' in input && input.format === 'role-library/1'
   const selected = deal?.split(',').map(id => id.trim())
   if (!isLibrary) {
     if (!selected || players !== undefined || seed !== undefined) throw new Error('使用已展开的规则 JSON 时请通过 --deal 指定席位阵容')
-    return prepareTableProfile(script, input, selected, title)
+    return prepareTableProfile(script, input, selected, title, publicRules)
   }
 
   if ((deal === undefined) === (players === undefined) || (seed !== undefined && players === undefined)) {
@@ -25,7 +25,7 @@ export async function readLocalTableProfile(scriptFile: string, ruleFile: string
   const rules = rulesForScript(library, script)
   if (selected) {
     assertLineup(script, selected)
-    return createTableProfile(script, rules, selected, title)
+    return createTableProfile(script, rules, selected, title, publicRules)
   }
   const playerCount = Number(players)
   const seedValue = seed === undefined ? undefined : Number(seed)
@@ -34,5 +34,5 @@ export async function readLocalTableProfile(scriptFile: string, ruleFile: string
   }
   const draw = (value: number) => randomLineup(script, playerCount, seededRandom(value)).deal
   const lineup = seedValue === undefined ? () => draw(randomInt(2 ** 32)) : draw(seedValue)
-  return createTableProfile(script, rules, lineup, title)
+  return createTableProfile(script, rules, lineup, title, publicRules)
 }

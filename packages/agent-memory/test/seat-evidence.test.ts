@@ -64,3 +64,33 @@ test('规则快照有游标缺口时不建立引用', () => {
   assert.deepEqual(evidence.recent(), [])
   assert.equal(evidence.get('fixture:1:chat:1'), null)
 })
+
+test('开局所知与后续能力结果可回查，开局阵营不冒充当前阵营，主持内部过程不入证据', () => {
+  const rich: RuleView = {
+    viewer: 1, epoch: 0, windows: [], cursor: 8,
+    events: [
+      { cursor: 1, data: { type: 'rule.effect', kind: 'identity', data: { player: 1, roleId: 'imp', alignment: 'evil' } } },
+      { cursor: 2, data: { type: 'rule.effect', kind: 'evil-team', data: { minions: [3] } } },
+      { cursor: 3, data: { type: 'rule.effect', kind: 'evil-bluffs', data: ['saint'] } },
+      { cursor: 4, data: { type: 'rule.effect', kind: 'dreamer', data: { player: 2, goodRole: 'saint', evilRole: 'imp' } } },
+      { cursor: 5, data: { type: 'rule.effect', kind: 'adjudication-applied', data: { roleId: 'imp' } } },
+      { cursor: 6, data: { type: 'rule.effect', kind: 'adjudication-required', data: { roleId: 'imp' } } },
+      { cursor: 7, data: { type: 'rule.effect', kind: 'adjudicated-message', data: { text: '主持说的话' } } },
+      { cursor: 8, data: { type: 'rule.effect', kind: 'identity', data: { player: 1, roleId: 'imp', alignment: 'good' } } },
+    ],
+  }
+  const evidence = createSeatEvidence({ roomId: 'fixture', rule: rich, messages: [] })
+  const teammate = evidence.get('fixture:1:rule:2')
+  assert.equal(teammate?.status, 'recorded')
+  assert.match(teammate?.note ?? '', /可能已变化/)
+  assert.equal(evidence.get('fixture:1:rule:3')?.status, 'recorded')
+  assert.equal(evidence.get('fixture:1:rule:4')?.status, 'recorded')
+  assert.match(evidence.get('fixture:1:rule:4')?.text ?? '', /saint/)
+  assert.equal(evidence.get('fixture:1:rule:5'), null, '主持内部裁定过程不进入本席证据')
+  assert.equal(evidence.get('fixture:1:rule:6'), null)
+  assert.equal(evidence.get('fixture:1:rule:7')?.status, 'claim', '主持转述仍是说法')
+  const latest = evidence.get('fixture:1:rule:8')
+  assert.equal(latest?.status, 'recorded')
+  assert.match(latest?.text ?? '', /"alignment":"good"/)
+  assert(!latest?.note, '当前身份不再标注为开局所知')
+})

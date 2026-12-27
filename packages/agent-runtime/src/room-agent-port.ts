@@ -1,11 +1,14 @@
 import type { Receipt } from '../../contracts/src/index.ts'
 import type { RuleCommand, RuleView, RuleViewer } from '../../contracts/src/rules.ts'
+import type { AdjudicatorMaterials, SeatMaterials } from '../../contracts/src/materials.ts'
 import type { AgentConversationCommand, AgentConversationOpportunity, TableEvent, TableView } from '../../contracts/src/table.ts'
 
 export interface AgentRoomSnapshot {
   rule: RuleView
   messages: readonly TableEvent[]
   conversation?: AgentConversationOpportunity
+  /** 服务端为本职责组装的本桌公开规则、感知身份或当次裁定材料。 */
+  materials?: SeatMaterials | AdjudicatorMaterials
 }
 
 export interface RoomAgentPort {
@@ -119,9 +122,11 @@ export function createRoomAgentPort({ baseUrl, roomId, viewer, token }: RoomAgen
           (viewer !== 'moderator' && Object.hasOwn(rule, 'grimoire'))) {
         throw new Error('房间返回了未经绑定的视图')
       }
+      const materials = table ? table.materials : rule.materials
       return {
         rule, messages: table?.events ?? [],
         ...(table?.agentConversation ? { conversation: table.agentConversation } : {}),
+        ...(materials ? { materials } : {}),
       }
     },
     submit: (command, signal) => submit('commands', command, signal),

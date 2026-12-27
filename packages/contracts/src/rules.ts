@@ -1,4 +1,5 @@
 import type { Cursor, RequestId } from './index.ts'
+import type { AdjudicatorMaterials } from './materials.ts'
 
 export type RuleViewer = number | 'moderator'
 export type RuleActor = RuleViewer | 'system'
@@ -88,6 +89,8 @@ export interface RuleView {
   cursor: Cursor
   events: { cursor: Cursor; data: RuleEvent }[]
   grimoire?: Json
+  /** 仅私密裁定视图携带：本桌公开规则和当次授权材料。 */
+  materials?: AdjudicatorMaterials
 }
 
 const requestIdPattern = /^[A-Za-z0-9_-]{1,64}$/

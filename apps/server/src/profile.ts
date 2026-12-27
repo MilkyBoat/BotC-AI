@@ -1,23 +1,34 @@
 import { readFile } from 'node:fs/promises'
 import { basename, extname } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { createMechanismModule, readMechanismRules, scriptForRoles } from '../../../packages/engine/src/mechanism-rules.ts'
 import type { MechanismRules } from '../../../packages/engine/src/mechanism-schema.ts'
 import { RuleMatch } from '../../../packages/engine/src/rule-match.ts'
 import { parseScriptJson } from '../../../packages/script-format/src/index.ts'
+import { readPublicGameRules, buildTableBook } from '../../../packages/engine/src/table-book.ts'
+import type { TableBook } from '../../../packages/contracts/src/materials.ts'
 import type { ScriptDocument } from '../../../packages/script-format/src/index.ts'
 import type { TableProfile } from '../../../packages/room/src/table.ts'
 
-export async function readTableFiles(scriptFile: string, ruleFile: string) {
-  const [scriptText, ruleText] = await Promise.all([readFile(scriptFile, 'utf8'), readFile(ruleFile, 'utf8')])
+export const tableRulesPath = fileURLToPath(new URL('../../../data/rule/table-rules.json', import.meta.url))
+
+export async function readTableFiles(scriptFile: string, ruleFile: string, publicRulesFile = tableRulesPath) {
+  const [scriptText, ruleText, publicRulesText] = await Promise.all([
+    readFile(scriptFile, 'utf8'), readFile(ruleFile, 'utf8'), readFile(publicRulesFile, 'utf8'),
+  ])
   const parsed = parseScriptJson(scriptText)
   if (!parsed.ok) throw new Error(parsed.issues.map(issue => issue.message).join('，'))
   const name = parsed.document.metadata?.name
   const title = typeof name === 'string' && name ? name : basename(scriptFile, extname(scriptFile))
-  return { script: parsed.document, input: JSON.parse(ruleText) as unknown, title }
+  return { script: parsed.document, input: JSON.parse(ruleText) as unknown, publicRules: JSON.parse(publicRulesText) as unknown, title }
+}
+
+function tableBookFor(script: ScriptDocument, version: string, publicRules: unknown): TableBook {
+  return buildTableBook(script, version, readPublicGameRules(publicRules, version))
 }
 
 export function createTableProfile(script: ScriptDocument, rules: MechanismRules,
-  lineup: readonly string[] | (() => readonly string[]), title: string): TableProfile {
+  lineup: readonly string[] | (() => readonly string[]), title: string, publicRules: unknown): TableProfile {
   const sample = typeof lineup === 'function' ? lineup() : lineup
   const seats = sample.map((_, index) => index + 1)
   const initialModule = createMechanismModule(rules, sample)
@@ -28,6 +39,7 @@ export function createTableProfile(script: ScriptDocument, rules: MechanismRules
   return {
     title,
     seats,
+    book: tableBookFor(script, rules.game.version, publicRules),
     roleNames: Object.fromEntries(script.roles.flatMap(({ id, source }) =>
       typeof source === 'object' && typeof source.name === 'string' ? [[id, source.name]] : [])),
     start(at) {
@@ -38,15 +50,15 @@ export function createTableProfile(script: ScriptDocument, rules: MechanismRules
   }
 }
 
-export function prepareTableProfile(script: ScriptDocument, input: unknown, deal: readonly string[], title: string): TableProfile {
+export function prepareTableProfile(script: ScriptDocument, input: unknown, deal: readonly string[], title: string, publicRules: unknown): TableProfile {
   const rules = readMechanismRules(input)
   const roleIds = rules.roles.map(role => role.id)
   const configuredScript = script.roles.length === roleIds.length ? script : scriptForRoles(script, roleIds)
-  return createTableProfile(configuredScript, rules, deal, title)
+  return createTableProfile(configuredScript, rules, deal, title, publicRules)
 }
 
 /** 只接受本机操作员配置的标准剧本、既有规则和阵容。 */
 export async function readTableProfile(scriptFile: string, ruleFile: string, deal: readonly string[]): Promise<TableProfile> {
-  const { script, input, title } = await readTableFiles(scriptFile, ruleFile)
-  return prepareTableProfile(script, input, deal, title)
+  const { script, input, publicRules, title } = await readTableFiles(scriptFile, ruleFile)
+  return prepareTableProfile(script, input, deal, title, publicRules)
 }

@@ -1,4 +1,5 @@
 import { isChatText } from './index.ts'
+import type { SeatMaterials } from './materials.ts'
 import type { RuleView } from './rules.ts'
 import { isRuleId, parseRuleCommand } from './rules.ts'
 
@@ -60,6 +61,8 @@ export interface TableView {
   epoch: number
   members: TableMember[]
   roleNames?: Readonly<Record<string, string>>
+  /** 本席获授权的公开规则和感知身份；不是真实阵容。 */
+  materials?: SeatMaterials
   rule: RuleView | null
   agentConversation?: AgentConversationOpportunity
   events: TableEvent[]

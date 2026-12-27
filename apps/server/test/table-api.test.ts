@@ -628,3 +628,83 @@ test('公开主持只从公开事件源读取，私聊和裁定材料不会改�
   assert((await api.command(roomId, guest, 'public-message', { type: 'chat.public', text: '公开讨论' })).ok)
   assert.deepEqual((await publicView()).messages.map(event => event.text), ['公开讨论'])
 })
+
+test('全 AI 白天每个阶段提供有限私聊触发，复用双向同意且旁观隔离', async t => {
+  const playerAgentToken = 'test-all-ai-player'
+  const api = await startApi({ playerAgentToken })
+  t.after(api.close)
+  const roomId = api.startAllAiRoom('全 AI 试局')
+  const path = (seat: number) => `${api.base}/internal/rooms/${roomId}/player-agents/${seat}`
+  const headers = { Authorization: `Bearer ${playerAgentToken}` }
+  async function view(seat: number): Promise<TableView> {
+    const response = await fetch(path(seat) + '/view', { headers })
+    assert.equal(response.status, 200)
+    return await response.json() as TableView
+  }
+  async function social(seat: number, opportunityId: string, action: TableAction, requestId: string): Promise<Receipt> {
+    const response = await fetch(path(seat) + '/social-commands', {
+      method: 'POST', headers: { ...json, ...headers },
+      body: JSON.stringify({ requestId, epoch: 0, opportunityId, action }),
+    })
+    return await response.json() as Receipt
+  }
+  const first = await view(1)
+  assert.equal(first.phase, 'playing')
+  assert.equal(first.members.every(member => member.controller === 'ai'), true)
+  assert(first.agentConversation, '开局后先给首个 AI 一次白天机会')
+  assert.equal((await view(2)).agentConversation, undefined, '同一时刻只给一个 AI 机会')
+  assert.deepEqual(first.agentConversation.actions.slice(0, 2), [{ type: 'chat.public' }, { type: 'chat.invite', seat: 2 }])
+
+  assert((await social(1, first.agentConversation.id, { type: 'chat.invite', seat: 3 }, 'invite')).ok)
+  const invited = (await view(3)).agentConversation
+  assert(invited)
+  assert.deepEqual(invited.actions, [{ type: 'chat.reply', seat: 1 }])
+  assert.equal((await social(3, invited.id, { type: 'chat.private', seat: 1, text: '还没同意不能私聊' }, 'premature')).ok, false)
+  assert((await social(3, invited.id, { type: 'chat.reply', seat: 1, accept: true }, 'accept')).ok)
+
+  const sender = (await view(1)).agentConversation
+  assert(sender)
+  assert.deepEqual(sender.actions, [{ type: 'chat.private', seat: 3 }])
+  assert((await social(1, sender.id, { type: 'chat.private', seat: 3, text: '只给三号的线索' }, 'secret')).ok)
+  const receiver = (await view(3)).agentConversation
+  assert(receiver)
+  assert.deepEqual(receiver.actions, [{ type: 'chat.private', seat: 1 }])
+  assert.equal((await social(3, receiver.id, { type: 'chat.private', seat: 1, text: '收到，我去核对' }, 'reply')).ok, true)
+
+  const third = await view(2)
+  assert(third.events.every(event => event.kind !== 'chat.private' && event.kind !== 'chat.reply'))
+  assert.doesNotMatch(JSON.stringify(third), /只给三号的线索|收到，我去核对/)
+  assert.match(JSON.stringify(await view(1)), /只给三号的线索/)
+  assert.match(JSON.stringify(await view(3)), /只给三号的线索/)
+  let offers = 0
+  let speaker = 1
+  let opportunity: TableView['agentConversation']
+  for (;;) {
+    let owner: number | undefined
+    for (const id of [1, 2, 3]) {
+      const candidate = (await view(id)).agentConversation
+      if (candidate) { owner = id; opportunity = candidate; break }
+    }
+    if (!opportunity || owner === undefined) break
+    const action = opportunity.actions[0]
+    if (!action) break
+    const sent: TableAction = action.type === 'chat.private'
+      ? { type: 'chat.private', seat: action.seat, text: `第 ${offers + 1} 轮补充` }
+      : action.type === 'chat.reply'
+        ? { type: 'chat.reply', seat: action.seat, accept: true }
+        : { type: 'chat.public', text: `第 ${offers + 1} 轮公开` }
+    const receipt = await social(owner, opportunity.id, sent, `round-${offers + 1}`)
+    assert.equal(receipt.ok, true, JSON.stringify(receipt))
+    speaker = owner
+    offers += 1
+    assert(offers <= 16, '每个白天阶段的对话机会应有限')
+    if (offers > 3) break
+  }
+  assert(offers >= 2)
+  assert(offers >= 2)
+  const after = await Promise.all([1, 2, 3].map(id => view(id)))
+  assert(after.every(item => item.agentConversation === undefined), '达到上限后不再派发对话机会')
+  assert.equal(JSON.stringify(after[1]).includes('第 1 轮补充'), false, '第三方仍看不到私聊')
+  assert.match(JSON.stringify(after[0]), /第 1 轮补充/)
+  assert.match(JSON.stringify(after[2]), /第 1 轮补充/)
+})

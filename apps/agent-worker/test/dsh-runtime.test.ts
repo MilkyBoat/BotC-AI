@@ -4,12 +4,14 @@ import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
 import type { RoomAgentPort } from '../../../packages/agent-runtime/src/room-agent-port.ts'
 import type { RuleCommand, RuleViewer, RuleWindow } from '../../../packages/contracts/src/rules.ts'
 import type { AgentConversationCommand, AgentConversationOpportunity, TableEvent } from '../../../packages/contracts/src/table.ts'
+import type { AdjudicatorMaterials, SeatMaterials } from '../../../packages/contracts/src/materials.ts'
 import { createDshRoomRuntime } from '../src/dsh-runtime.ts'
 import { DshSyntheticAdapter } from '../src/dsh-stub.ts'
 
 function fakeRoom(viewer: RuleViewer, initialWindow?: RuleWindow, secret?: string, roomId?: string) {
   let window = initialWindow
   let conversation: AgentConversationOpportunity | undefined
+  let materials: SeatMaterials | AdjudicatorMaterials | undefined
   let epoch = 1
   let messages: TableEvent[] = viewer === 'moderator' ? [] : [{ kind: 'chat.public', at: 1, from: 1, text: '本席文本' }]
   const commands: RuleCommand[] = []
@@ -25,6 +27,7 @@ function fakeRoom(viewer: RuleViewer, initialWindow?: RuleWindow, secret?: strin
         },
         messages,
         ...(conversation ? { conversation } : {}),
+        ...(materials ? { materials } : {}),
       }
     },
     async submit(command) {
@@ -41,6 +44,7 @@ function fakeRoom(viewer: RuleViewer, initialWindow?: RuleWindow, secret?: strin
     setWindow: (next: RuleWindow) => { window = next },
     setConversation: (next: AgentConversationOpportunity) => { conversation = next },
     setMessages: (next: TableEvent[]) => { messages = next },
+    setMaterials: (next: SeatMaterials | AdjudicatorMaterials) => { materials = next },
     replaceController: () => { epoch += 1 },
   }
 }
@@ -287,6 +291,61 @@ test('玩家可回查近期上下文外的本席证据，他席引用无法读�
     assert.match(JSON.stringify(requests[1]?.messages), /该引用在当前席位不可用/)
     assert.doesNotMatch(JSON.stringify(requests.map(request => request.messages)), /不能访问的消息/)
     assert.equal(player.social.length, 1)
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('模型实际输入带上本桌公开规则和本席感知身份，裁定只带当次授权材料', { timeout: 5000 }, async () => {
+  const book = {
+    format: 'table-book/1' as const, scriptName: '合成剧本', rulesVersion: 'fixture/1',
+    publicRules: ['公开规则甲'], winConditions: ['公开胜负乙'],
+    roleCards: [
+      { id: 'saint', name: '圣人', team: '外来者', ability: '公开角色卡上的圣人技能。' },
+      { id: 'imp', name: '小恶魔', team: '恶魔', ability: '公开角色卡上的小恶魔技能。' },
+    ],
+  }
+  const player = fakeRoom(2, playerWindow())
+  player.port.read = ((read) => async (signal?: AbortSignal) => {
+    const snapshot = await read(signal)
+    return snapshot && {
+      ...snapshot,
+      materials: { book, identity: { roleId: 'imp', name: '小恶魔', ability: book.roleCards[1]!.ability } } satisfies SeatMaterials,
+    }
+  })(player.port.read.bind(player.port))
+  const referee = fakeRoom('moderator', moderatorWindow(), 'GM_ONLY')
+  referee.port.read = ((read) => async (signal?: AbortSignal) => {
+    const snapshot = await read(signal)
+    return snapshot && { ...snapshot, materials: { book, adjudication: { seat: 3, roleId: 'fixture', hook: 'setup', sources: ['fixture'] } } satisfies AdjudicatorMaterials }
+  })(referee.port.read.bind(referee.port))
+  const requests: GenerateOptions[] = []
+  const runtime = await createDshRoomRuntime({
+    model: 'fixture',
+    adapter: new DshSyntheticAdapter(options => {
+      requests.push(options)
+      if (options.tools?.some(tool => tool.name === 'botc_rule')) {
+        return { name: 'botc_rule', args: { mode: 'normal', reason: '合成裁定', tools: [] } }
+      }
+      return { name: 'botc_choose', args: { candidateId: 'valid' } }
+    }),
+  })
+  try {
+    const playerActor = runtime.bind({ port: player.port })
+    const refereeActor = runtime.bind({ port: referee.port })
+    await Promise.all([playerActor.poll(), refereeActor.poll()])
+    await Promise.all([playerActor.whenIdle(), refereeActor.whenIdle()])
+    const playerText = JSON.stringify(requests.find(request => request.tools?.some(tool => tool.name === 'botc_choose'))?.messages)
+    const refereeText = JSON.stringify(requests.find(request => request.tools?.some(tool => tool.name === 'botc_rule'))?.messages)
+    for (const text of [playerText, refereeText]) {
+      assert.match(text, /公开规则甲/)
+      assert.match(text, /公开胜负乙/)
+      assert.match(text, /公开角色卡上的圣人技能/)
+    }
+    assert.match(playerText, /perceivedIdentity/)
+    assert.match(playerText, /公开角色卡上的小恶魔技能/)
+    assert.doesNotMatch(playerText, /GM_ONLY|合成测试规则/)
+    assert.match(refereeText, /GM_ONLY/)
+    assert.doesNotMatch(refereeText, /公开角色卡上的小恶魔技能.*"identity"|"identity":/)
   } finally {
     await runtime.close()
   }
