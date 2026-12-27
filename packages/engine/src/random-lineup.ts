@@ -34,8 +34,10 @@ export function expectedCounts(script: ScriptDocument, deal: readonly string[], 
   if (!base) throw new Error('标准人数应在 5～15 之间')
   const names = deal.map(id => nameOf(script.roles.find(role => role.id === id)!))
   const delta = (names.includes('男爵') ? 2 : 0) + (names.includes('方古') ? 1 : 0) +
-    (names.includes('教父') ? godfatherDelta : 0)
-  return { ...base, townsfolk: base.townsfolk - delta, outsider: base.outsider + delta }
+    (names.includes('教父') ? godfatherDelta : 0) - (names.includes('亡骨魔') ? 1 : 0)
+  // 外来者不足时不能为负：亡骨魔在无外来者可减的配置下不补镇民。
+  const outsider = Math.max(0, base.outsider + delta)
+  return { ...base, townsfolk: base.townsfolk + base.outsider - outsider, outsider }
 }
 
 export function randomLineup(script: ScriptDocument, count: number, random: () => number, eligible?: ReadonlySet<string>) {
