@@ -264,12 +264,13 @@ test('官方麻脸巫婆变更未在场角色并安排新角色个人首夜', ()
   assert(!game.effects(3, otherCursor).some(event => event.kind === 'identity' || event.kind === 'ability-answer' || event.kind === 'adjudicated-message'))
 })
 
-test('官方涡流无处决白天邪胜，死亡时撤销信息约束而不错误判无处决', () => {
+test('官方涡流无处决白天邪胜：日终由自动步骤直接判邪恶，不再有主持窗口', () => {
   const deal = ['3_48', '3_62', '3_64', '3_61', '3_71']
   const noExecution = fixture(sav, deal, [set('executed', false), hook('dayEnd', [1]), wait()])
   noExecution.ruling('3_48', 'setup', [mark('vortox-information', 1, '镇民信息必须错误', true)], '涡流清醒健康在场，记录全桌镇民信息约束。')
-  noExecution.ruling('3_48', 'dayEnd', [{ op: 'win', winner: 'evil' }], '涡流在处决阶段有效，本日无人被处决，邪恶获胜。')
-  assert.deepEqual(noExecution.effect('game-over'), { winner: 'evil' })
+  assert.equal(noExecution.view().windows.some(w => w.adjudication?.roleId === '3_48' && w.adjudication.hook === 'dayEnd'), false,
+    '日终不再留给主持裁定')
+  assert.deepEqual(noExecution.effect('game-over'), { winner: 'evil' }, '清醒健康且无处决时自动判邪恶胜')
   const dead = fixture(sav, deal, [...damage(1), emit('must-not-continue', true), wait()])
   dead.ruling('3_48', 'setup', [mark('vortox-information', 1, '镇民信息必须错误', true)], '涡流清醒健康在场，记录镇民错误信息要求。')
   dead.ruling('3_48', 'checkWin', [{ op: 'remove', id: 'vortox-information' }], '涡流已死亡，撤销其信息约束，当前不是日终无处决判定。')
@@ -278,11 +279,10 @@ test('官方涡流无处决白天邪胜，死亡时撤销信息约束而不错�
   assert.deepEqual((dead.view().grimoire as { marks: unknown[] }).marks, [])
 })
 
-test('涡流在未声明胜负的夜间窗口提交 win 均被拒绝，日终正例保留', () => {
+test('涡流在夜间窗口提交 win 均被拒绝，日终自动判胜的正例保留', () => {
   const deal = ['3_48', '3_62', '3_64', '3_61', '3_71']
   const game = fixture(sav, deal, [hook('night', [1]), wait()])
   game.ruling('3_48', 'setup', [mark('vortox-information', 1, '镇民信息必须错误', true)], '涡流清醒健康在场，记录全桌镇民信息约束。')
-  // 跳过自动填充到夜间窗口的其它角色裁定之前，直接确认当前是涡流的夜间窗口。
   const current = game.view().windows[0]!
   assert.equal(current.adjudication?.roleId, '3_48')
   assert.equal(current.adjudication?.hook, 'night')
@@ -293,8 +293,21 @@ test('涡流在未声明胜负的夜间窗口提交 win 均被拒绝，日终正
     assert.deepEqual(receipt, { ok: false, requestId: `vortox-night-${winner}`, code: 'NOT_ALLOWED',
       adjudication: { issue: 'win_permission', operation: 1 } })
   }
-  // 日终的合法 evil 胜利仍可提交。
   game.ruling('3_48', 'night', [], '夜里不判胜，交由日终按无处决规则结算。')
+})
+
+test('涡流在日终有处决、醉酒/中毒或已死亡时都不判邪恶胜', () => {
+  const deal = ['3_48', '3_62', '3_64', '3_61', '3_71']
+  for (const [label, start] of [
+    ['有处决', [set('executed', true), emit('after-exec', true), wait()]],
+    ['醉酒', [{ op: 'effect', id: 'test-drunken', target: 1, status: 'drunken', expires: null, policy: 'persistent' }, emit('after-drunken', true), wait()]],
+    ['中毒', [{ op: 'effect', id: 'test-poison', target: 1, status: 'poisoned', expires: null, policy: 'persistent' }, emit('after-poison', true), wait()]],
+  ] as [string, Step[]][]) {
+    const game = fixture(sav, deal, start)
+    if (label === '有处决') game.ruling('3_48', 'setup', [], '涡流 setup')
+    else game.ruling('3_48', 'setup', [], '涡流 setup')
+    assert.equal(game.effect('game-over'), undefined, `${label}时不判邪恶胜`)
+  }
 })
 
 test('官方酒鬼感知身份不泄露真实角色，模拟猎手不能杀死恶魔', () => {
@@ -473,4 +486,76 @@ test('同一夜不同角色各有自己的问答会话，答案不互相可见',
     action: { type: 'rule.adjudicate', windowId: dreamer.id, ruling: { mode: 'normal', reason: '没有本次选择直接发信息',
       sources: [dreamer.adjudication!.sources![0]!], tools: [] } } }, 5)
   assert.equal(premature.ok, false)
+})
+
+test('亡骨魔被压制时不打开夜间自动窗口、不产生击杀，已死爪牙不重复发 pending', () => {
+  const deal = ['3_50', '3_67', '3_68', '3_65', '3_52']
+  // 先正常走一遍：镜像双子/麻脸的 setup 之后，把亡骨魔压制住再进入夜晚。
+  const suppressed = fixture(sav, deal, [set('dayNumber', 2), set('phase', 'night'), set('suppressed', [1]),
+    hook('night', [1]), emit('night-end', true), wait()])
+  let guard = 0
+  while (!suppressed.effect('night-end') && guard++ < 20) {
+    const window = suppressed.view().windows[0]
+    if (!window) break
+    if (window.adjudication) {
+      assert.equal(window.adjudication.roleId === '3_50' && window.adjudication.hook === 'night', false,
+        '亡骨魔被压制时不出自动夜窗')
+      suppressed.ruling(window.adjudication.roleId, window.adjudication.hook, [], '无操作')
+    } else suppressed.choose(window.actor as RuleViewer, window.candidates[0]!.id)
+  }
+  assert.equal(suppressed.effect('night-end'), true)
+  assert(!suppressed.effects().some(event => event.kind === 'player-died'), '被压制时不产生击杀')
+  assert.equal(suppressed.view('moderator').windows.some(w => w.adjudication?.roleId === '3_50'), false)
+})
+
+test('亡骨魔只对本次真正杀死的存活爪牙发保留待办，已死爪牙不再发 pending', () => {
+  // 2 号是麻脸巫婆（爪牙），让她在白天先被处决，夜里亡骨魔再选中她不应再发 pending。
+  const deadMinion = fixture(sav, ['3_50', '3_52', '3_67', '3_68', '3_65'], [
+    set('dayNumber', 1), ...damage(2, 'execution'), set('phase', 'night'), set('dayNumber', 2),
+    hook('night', [1]), emit('night-end', true), wait()])
+  let guard = 0
+  while (!deadMinion.view(1).windows.some(w => w.actor === 1 && w.candidates.length > 1) && guard++ < 20) {
+    const window = deadMinion.view('moderator').windows[0]
+    if (window?.adjudication) deadMinion.ruling(window.adjudication.roleId, window.adjudication.hook, [], '无操作')
+    else {
+      const player = deadMinion.view().windows[0]
+      assert(player, '缺少预期窗口')
+      deadMinion.choose(player.actor as RuleViewer, player.candidates[0]!.id)
+    }
+  }
+  const before = (deadMinion.view().grimoire as { players: { seat: number; alive: boolean }[] }).players
+    .find(player => player.seat === 2)
+  assert.equal(before?.alive, false, '2 号爪牙已在白天死亡')
+  const choice = deadMinion.view(1).windows.find(w => w.actor === 1 && w.candidates.length > 1)!
+  assert.equal(choice.candidates.some(candidate => candidate.id === '2'), true, '已死的 2 号仍是合法候选')
+  deadMinion.choose(1, '2')
+  while (deadMinion.view('moderator').windows[0]?.adjudication && guard++ < 40) {
+    const window = deadMinion.view('moderator').windows[0]!
+    deadMinion.ruling(window.adjudication!.roleId, window.adjudication!.hook, [], '无操作')
+  }
+  const pendings = deadMinion.effects().filter(event => event.kind === 'vigormortis-pending')
+  assert.equal(pendings.length, 0, '已死亡的爪牙不再产生保留能力 pending')
+
+  // 对照：活着的爪牙被亡骨魔杀死时，仍发出一次 pending。
+  const liveMinion = fixture(sav, ['3_50', '3_52', '3_67', '3_68', '3_65'], [
+    set('dayNumber', 1), set('phase', 'night'), set('dayNumber', 2),
+    hook('night', [1]), emit('night-end', true), wait()])
+  guard = 0
+  while (!liveMinion.view(1).windows.some(w => w.actor === 1 && w.candidates.length > 1) && guard++ < 20) {
+    const window = liveMinion.view('moderator').windows[0]
+    if (window?.adjudication) liveMinion.ruling(window.adjudication.roleId, window.adjudication.hook, [], '无操作')
+    else {
+      const player = liveMinion.view().windows[0]
+      assert(player, '缺少预期窗口')
+      liveMinion.choose(player.actor as RuleViewer, player.candidates[0]!.id)
+    }
+  }
+  liveMinion.choose(1, '2')
+  while (liveMinion.view('moderator').windows[0]?.adjudication && guard++ < 40) {
+    const window = liveMinion.view('moderator').windows[0]!
+    liveMinion.ruling(window.adjudication!.roleId, window.adjudication!.hook, [], '无操作')
+  }
+  const emitted = liveMinion.effects().filter(event => event.kind === 'vigormortis-pending')
+  assert.equal(emitted.length, 1, '活着的爪牙被杀死仍应发出保留能力待办')
+  assert.deepEqual(emitted[0]?.data, { minion: 2 })
 })

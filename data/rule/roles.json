@@ -44562,6 +44562,29 @@
           "firstNight": [],
           "night": [
             {
+              "op": "if",
+              "test": {
+                "fn": "eq",
+                "args": [
+                  {
+                    "fn": "get",
+                    "args": [
+                      "3_50:pendingAnnounced"
+                    ]
+                  },
+                  null
+                ]
+              },
+              "yes": [
+                {
+                  "op": "set",
+                  "key": "3_50:pendingAnnounced",
+                  "value": []
+                }
+              ],
+              "no": []
+            },
+            {
               "op": "choose",
               "actor": {
                 "fn": "actor",
@@ -44608,6 +44631,27 @@
                 ]
               },
               "yes": [
+                {
+                  "op": "set",
+                  "key": "3_50:targetWasAlive",
+                  "value": {
+                    "fn": "includes",
+                    "args": [
+                      {
+                        "fn": "get",
+                        "args": [
+                          "alive"
+                        ]
+                      },
+                      {
+                        "fn": "get",
+                        "args": [
+                          "3_50:target"
+                        ]
+                      }
+                    ]
+                  }
+                },
                 {
                   "op": "set",
                   "key": "3_50:wasMinion",
@@ -44668,6 +44712,12 @@
                         ]
                       },
                       {
+                        "fn": "get",
+                        "args": [
+                          "3_50:targetWasAlive"
+                        ]
+                      },
+                      {
                         "fn": "not",
                         "args": [
                           {
@@ -44684,6 +44734,92 @@
                                 "args": [
                                   "3_50:target"
                                 ]
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "fn": "eq",
+                        "args": [
+                          {
+                            "fn": "get",
+                            "args": [
+                              "deathCause"
+                            ]
+                          },
+                          "demon"
+                        ]
+                      },
+                      {
+                        "fn": "eq",
+                        "args": [
+                          {
+                            "fn": "get",
+                            "args": [
+                              "deathActor"
+                            ]
+                          },
+                          {
+                            "fn": "actor",
+                            "args": []
+                          }
+                        ]
+                      },
+                      {
+                        "fn": "eq",
+                        "args": [
+                          {
+                            "fn": "get",
+                            "args": [
+                              "victim"
+                            ]
+                          },
+                          {
+                            "fn": "get",
+                            "args": [
+                              "3_50:target"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "fn": "not",
+                        "args": [
+                          {
+                            "fn": "includes",
+                            "args": [
+                              {
+                                "fn": "get",
+                                "args": [
+                                  "3_50:pendingAnnounced"
+                                ]
+                              },
+                              {
+                                "fn": "get",
+                                "args": [
+                                  "3_50:target"
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "fn": "not",
+                        "args": [
+                          {
+                            "fn": "includes",
+                            "args": [
+                              {
+                                "fn": "get",
+                                "args": [
+                                  "suppressed"
+                                ]
+                              },
+                              {
+                                "fn": "actor",
+                                "args": []
                               }
                             ]
                           }
@@ -44714,6 +44850,27 @@
                       "audience": [
                         "moderator"
                       ]
+                    },
+                    {
+                      "op": "set",
+                      "key": "3_50:pendingAnnounced",
+                      "value": {
+                        "fn": "append",
+                        "args": [
+                          {
+                            "fn": "get",
+                            "args": [
+                              "3_50:pendingAnnounced"
+                            ]
+                          },
+                          {
+                            "fn": "get",
+                            "args": [
+                              "3_50:target"
+                            ]
+                          }
+                        ]
+                      }
                     }
                   ],
                   "no": []
@@ -47609,6 +47766,66 @@
                         ]
                       }
                     ]
+                  },
+                  {
+                    "fn": "not",
+                    "args": [
+                      {
+                        "fn": "includes",
+                        "args": [
+                          {
+                            "fn": "get",
+                            "args": [
+                              "poisoned"
+                            ]
+                          },
+                          {
+                            "fn": "actor",
+                            "args": []
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "fn": "not",
+                    "args": [
+                      {
+                        "fn": "includes",
+                        "args": [
+                          {
+                            "fn": "get",
+                            "args": [
+                              "drunken"
+                            ]
+                          },
+                          {
+                            "fn": "actor",
+                            "args": []
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "fn": "not",
+                    "args": [
+                      {
+                        "fn": "includes",
+                        "args": [
+                          {
+                            "fn": "get",
+                            "args": [
+                              "disabled"
+                            ]
+                          },
+                          {
+                            "fn": "actor",
+                            "args": []
+                          }
+                        ]
+                      }
+                    ]
                   }
                 ]
               },
@@ -47765,7 +47982,6 @@
           "hooks": [
             "setup",
             "night",
-            "dayEnd",
             "checkWin"
           ],
           "reminders": [
@@ -47783,7 +47999,11 @@
             "工具事务记录本角色来源席位、资料来源和规则依据；自动模式与裁定模式互斥，不重复执行留存的自动步骤。没有效果也明确提交依据，不超时静默跳过。",
             "效果记录独立来源与期限，撤销只影响本来源；source-active 失能暂停需要保留恢复记录，source-alive 或 source-role 按规则撤销，persistent 仅用于确实跨来源死亡持续的效果。",
             "死亡用 kill 并沿用统一钩子，免死仅在 beforeDeath 用 death；复活用 revive，身份变更用 role 且不默认改变 alignment。特殊胜负先 holdWin 再明确 win，避免普通胜负提前结束。",
-            "私有 message 仅发给规则允许的玩家与主持，公开只公布规则允许的事实；裁定理由和全局魔典不能混入公开主持发言。未验证交互保留为诊断，不宣称自动覆盖。"
+            "私有 message 仅发给规则允许的玩家与主持，公开只公布规则允许的事实；裁定理由和全局魔典不能混入公开主持发言。未验证交互保留为诊断，不宣称自动覆盖。",
+            "日终「无处决判邪恶」由自身自动步骤结算：仅当涡流存活且清醒健康、本日未发生处决时触发；夜间、死亡或失能时不判胜，主持不得在其它窗口提交 win。"
+          ],
+          "autoHooks": [
+            "dayEnd"
           ]
         }
       }

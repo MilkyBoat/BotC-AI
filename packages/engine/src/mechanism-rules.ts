@@ -578,6 +578,11 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
         const adjudication = roles.get(frame.role)?.adjudication
         // 只有该阶段确实交给主持裁定的角色才暂停；角色自身的自动步骤（如哲学家的选角）照常执行。
         const auto = Boolean(adjudication?.autoHooks?.includes(frame.hook as Hook)) && !state.abilities.has(frame.actor!)
+        // 自动夜间步骤也遵守受压制：被压制时不打开该席位的夜间窗口，不产生击杀或信息。
+        if (auto && night && statuses(state, 'suppressed').includes(frame.actor!)) {
+          state.frames.pop()
+          continue
+        }
         const adjudicatedHook = !auto && Boolean(adjudication || state.abilities.has(frame.actor!))
         if (adjudicatedHook && frame.hook && !frame.adjudicated) {
           frame.adjudicated = true
