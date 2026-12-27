@@ -38527,6 +38527,41 @@
                       "no": []
                     }
                   ]
+                },
+                {
+                  "op": "if",
+                  "test": {
+                    "fn": "roleActsFirstNight",
+                    "args": [
+                      {
+                        "fn": "get",
+                        "args": [
+                          {
+                            "fn": "concat",
+                            "args": [
+                              "3_63:",
+                              {
+                                "fn": "actor",
+                                "args": []
+                              },
+                              ":selected"
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  "yes": [
+                    {
+                      "op": "schedule",
+                      "target": {
+                        "fn": "actor",
+                        "args": []
+                      },
+                      "hook": "firstNight"
+                    }
+                  ],
+                  "no": []
                 }
               ],
               "no": []
@@ -44130,14 +44165,37 @@
                       }
                     },
                     {
-                      "op": "schedule",
-                      "target": {
-                        "fn": "get",
+                      "op": "if",
+                      "test": {
+                        "fn": "includes",
                         "args": [
-                          "3_52:target"
+                          {
+                            "fn": "get",
+                            "args": [
+                              "alive"
+                            ]
+                          },
+                          {
+                            "fn": "get",
+                            "args": [
+                              "3_52:target"
+                            ]
+                          }
                         ]
                       },
-                      "hook": "night"
+                      "yes": [
+                        {
+                          "op": "schedule",
+                          "target": {
+                            "fn": "get",
+                            "args": [
+                              "3_52:target"
+                            ]
+                          },
+                          "hook": "night"
+                        }
+                      ],
+                      "no": []
                     },
                     {
                       "op": "emit",

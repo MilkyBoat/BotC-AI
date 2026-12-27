@@ -246,6 +246,30 @@ test('官方哲学家获得女裁缝能力：本人选角自动挂载能力，�
   }
 })
 
+test('哲学家首夜获得钟表匠能力：当夜立即收到一次真实距离，次夜不重复发放', () => {
+  const game = fixture(sav, ['3_63', '3_62', '3_64', '3_61', '3_51'], [
+    set('dayNumber', 1), set('phase', 'night'), hook('firstNight', [1]), wait(),
+    set('dayNumber', 2), set('phase', 'night'), hook('night', [1]), wait(),
+  ])
+  const choice = game.view(1).windows.find(window => window.candidates.some(candidate => candidate.id === '3_72'))!
+  assert(choice, '哲学家本人应有选角窗口')
+  game.choose(1, '3_72')
+  const first = game.effects(1).filter(event => event.kind === 'clockmaker')
+  assert.equal(first.length, 1, '首夜立即私发一次钟表匠距离')
+  assert.equal(typeof (first[0]!.data as { distance: number }).distance, 'number')
+  assert(!game.effects(2).some(event => event.kind === 'clockmaker'), '其他席位看不到钟表匠信息')
+  // 继续本夜直到进入下一夜；次夜不再重复发放同一信息。
+  let guard = 0
+  while (guard++ < 20) {
+    const window = game.view().windows[0]
+    if (!window) break
+    if (window.adjudication) game.ruling(window.adjudication.roleId, window.adjudication.hook, [], '夜序照常结算。')
+    else if (window.candidates.some(candidate => candidate.id === '继续')) game.choose('moderator', '继续')
+    else break
+  }
+  assert.equal(game.effects(1).filter(event => event.kind === 'clockmaker').length, 1, '次夜不再重复发放钟表匠距离')
+})
+
 test('哲学家醉酒来源跟随所选角色的持有者：原持有者换角后撤销，无关席位不受影响', () => {
   const game = fixture(sav, ['3_63', '3_52', '3_64', '3_61', '3_51'], [
     set('phase', 'night'), set('dayNumber', 2), hook('night', [1]), wait(), hook('night', [2]), wait(),
@@ -327,6 +351,67 @@ test('麻脸巫婆造出善良方古：保留阵营、写入当夜结构化事�
   const died = game.effects().filter(event => event.kind === 'player-died')
     .map(event => (event.data as { player: number }).player)
   assert.deepEqual(died, [3], '新方古当夜按自己的步骤选择 3 号并造成死亡')
+})
+
+test('麻脸巫婆把已死玩家变成方古：写入当夜事实但不给死者行动机会', () => {
+  const game = fixture(sav, ['3_52', '3_71', '3_64', '3_62', '3_50'], [
+    set('dayNumber', 2), set('phase', 'night'),
+    set('alive', [1, 3, 4, 5]), set('ghostVotes', [1, 3, 4, 5]),
+    hook('night', [1]), wait(),
+  ])
+  game.choose(1, '2')
+  game.choose(1, '3_51')
+  const grimoire = game.view().grimoire as { players: { seat: number; roleId: string; alive: boolean }[];
+    pitHagDemon: { night: number; player: number; roleId: string } | null }
+  assert.equal(grimoire.players.find(player => player.seat === 2)?.roleId, '3_51')
+  assert.equal(grimoire.players.find(player => player.seat === 2)?.alive, false, '仍是死者')
+  assert.deepEqual(grimoire.pitHagDemon, { night: 2, player: 2, roleId: '3_51' }, '当夜事实照常写入')
+  assert.equal(game.view(2).windows.filter(window => window.actor === 2).length, 0, '死去的恶魔当夜得不到行动窗口')
+})
+
+test('麻脸造恶魔当夜的 death 只能阻止本笔恶魔造成的原目标死亡，额外死亡走 kill(ability)', () => {
+  const setup = () => {
+    const game = fixture(sav, ['3_52', '3_71', '3_64', '3_62', '3_50'], [
+      set('dayNumber', 2), set('phase', 'night'), hook('night', [1]), wait(),
+    ])
+    game.choose(1, '4')
+    game.choose(1, '3_51')
+    game.choose(4, '3')
+    const window = game.view().windows[0]!
+    assert.equal(window.adjudication?.roleId, '3_52')
+    assert.equal(window.adjudication?.hook, 'beforeDeath')
+    return { game, window }
+  }
+  // 换目标被拒
+  const otherTarget = setup()
+  const rejected = otherTarget.game.match.dispatch('moderator', { requestId: 'death-other-target', epoch: 0,
+    action: { type: 'rule.adjudicate', windowId: otherTarget.window.id, ruling: { mode: 'normal', reason: '试图换成别的目标。',
+      sources: [otherTarget.window.adjudication!.sources![0]!], tools: [{ op: 'death', prevent: true, target: 2 }] } } }, otherTarget.game.now())
+  assert.deepEqual(rejected, { ok: false, requestId: 'death-other-target', code: 'NOT_ALLOWED',
+    adjudication: { issue: 'hook', operation: 1 } })
+  // 用 demon 原因增加死亡被拒
+  const demonKill = setup()
+  const wrongCause = demonKill.game.match.dispatch('moderator', { requestId: 'kill-demon-cause', epoch: 0,
+    action: { type: 'rule.adjudicate', windowId: demonKill.window.id, ruling: { mode: 'normal', reason: '以恶魔原因增加死亡。',
+      sources: [demonKill.window.adjudication!.sources![0]!], tools: [{ op: 'kill', target: 2, cause: 'demon' }] } } }, demonKill.game.now())
+  assert.deepEqual(wrongCause, { ok: false, requestId: 'kill-demon-cause', code: 'NOT_ALLOWED',
+    adjudication: { issue: 'hook', operation: 1 } })
+  // 阻止当前恶魔攻击的原目标（3 号）允许
+  const prevent = setup()
+  prevent.game.ruling('3_52', 'beforeDeath', [{ op: 'death', prevent: true, target: 3 }], '阻止当前这笔恶魔造成的原目标死亡。')
+  assert.equal(prevent.game.effects().filter(event => event.kind === 'player-died').length, 0, '被阻止后无人死亡')
+  // 额外死亡走 kill(ability) 允许
+  const extra = setup()
+  extra.game.ruling('3_52', 'beforeDeath', [{ op: 'kill', target: 2, cause: 'ability' }], '当夜造出恶魔，用 kill(ability) 增加麻脸造成的死亡。')
+  let guard = 0
+  while (guard++ < 8) {
+    const current = extra.game.view().windows[0]
+    if (!current?.adjudication) break
+    extra.game.ruling(current.adjudication.roleId, current.adjudication.hook, [], '照常结算本次死亡。')
+  }
+  const died = extra.game.effects().filter(event => event.kind === 'player-died')
+    .map(event => (event.data as { player: number }).player)
+  assert.equal(died.includes(2), true, '额外死亡被结算')
 })
 
 test('造出恶魔的当夜死亡裁量只在当夜的死亡窗口成立，其它夜晚窗口拒绝', () => {

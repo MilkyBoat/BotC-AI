@@ -493,8 +493,14 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
         const night = state.variables.get('pit-hag:created:night')
         if (context.hook !== 'beforeDeath' || night === null || night !== state.variables.get('dayNumber') ||
             state.variables.get('phase') !== 'night') return { issue: 'hook', operation }
-        // 说书人造成的死亡视为麻脸巫婆造成，不是恶魔攻击。
-        if (tool.op === 'kill' && tool.cause !== 'ability') return { issue: 'hook', operation }
+        if (tool.op === 'kill') {
+          // 增加死亡走 kill，且死亡视为麻脸巫婆造成，不是恶魔攻击。
+          if (tool.cause !== 'ability') return { issue: 'hook', operation }
+        } else {
+          // death 只能阻止当前这笔恶魔造成的真实死亡，不能换目标或拦非恶魔死亡。
+          if (tool.prevent !== true || tool.target !== state.variables.get('victim') ||
+              state.variables.get('deathCause') !== 'demon') return { issue: 'hook', operation }
+        }
       }
       // 洗脑师的疯狂只约束实际言行，不得顺带禁用或醉酒中毒目标能力。
       if (context.roleId === '3_53' && tool.op === 'effect' &&
@@ -609,8 +615,10 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
       case 'schedule': {
         const copy = state.abilities.get(tool.target)
         const mechanism = roles.get(copy ?? state.roster.get(tool.target)!)!
+        // 复制到的能力若该阶段自己也由自动步骤执行（如钟表匠的首夜信息），当夜直接执行它的步骤。
+        const copyAuto = Boolean(copy) && Boolean(mechanism.adjudication?.autoHooks?.includes(tool.hook as Hook))
         // 复制到自动角色时直接跑该角色自己的步骤；带裁定资料的复制角色仍由裁定处理。
-        const runCopied = Boolean(copy) && !mechanism.adjudication && mechanism.steps[tool.hook].length > 0
+        const runCopied = Boolean(copy) && (copyAuto || !mechanism.adjudication) && mechanism.steps[tool.hook].length > 0
         // 该阶段本来就由角色自动步骤执行的（如亡骨魔的夜间选目标），调度到的当夜也执行同一份步骤。
         const runAuto = !copy && Boolean(mechanism.adjudication?.autoHooks?.includes(tool.hook as Hook)) &&
           mechanism.steps[tool.hook].length > 0

@@ -372,7 +372,11 @@ function applyPhilosopherAuto(library: RoleLibrary) {
     ]),
   ]
   const granted = fn('and', fn('active', who), fn('not', fn('eq', selected, null)))
-  role.mechanism.steps.firstNight.push(when(granted, grantSteps()))
+  // 首夜获得的能力若本来就带首夜信息（如钟表匠），当夜按该角色的首夜顺位实际执行一次。
+  role.mechanism.steps.firstNight.push(when(granted, [
+    ...grantSteps(),
+    when(fn('roleActsFirstNight', selected), [{ op: 'schedule', target: who, hook: 'firstNight' }]),
+  ]))
   // 夜里获得能力后，当夜按新角色的夜序实际执行一次：自动角色直接跑它自己的步骤，裁定角色仍由其资料裁定处理。
   role.mechanism.steps.night.push(when(granted, [
     ...grantSteps(),
@@ -484,7 +488,10 @@ function applyDeterministicAuto(library: RoleLibrary) {
       set('pit-hag:created:night', get('dayNumber')),
       set('pit-hag:created:player', get('3_52:target')),
       set('pit-hag:created:role', get('3_52:role')),
-      { op: 'schedule', target: get('3_52:target'), hook: 'night' },
+      // 只有活着的新恶魔才当夜行动；死者被变成恶魔时只写事实，不给行动机会。
+      when(fn('includes', get('alive'), get('3_52:target')), [
+        { op: 'schedule', target: get('3_52:target'), hook: 'night' },
+      ]),
     )
   }
   const cerenovus = library.roles.find(item => item.mechanism.id === '3_53')
