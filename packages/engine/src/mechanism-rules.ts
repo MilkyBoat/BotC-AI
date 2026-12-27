@@ -409,6 +409,14 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
       marks: [...state.tokens].map(([id, token]) => ({ id, ...token })),
       effects: [...state.effects].map(([id, effect]) => ({ id, ...effect })),
       winHolds: [...state.winHolds].map(([seat, roleId]) => ({ seat, roleId })),
+      // 麻脸巫婆造出恶魔的当夜事实：只在当夜（同一 dayNumber 且仍在夜晚）可见，供主持核对裁量范围。
+      pitHagDemon: (() => {
+        const night = state.variables.get('pit-hag:created:night')
+        if (night === null || night === undefined || night !== state.variables.get('dayNumber') ||
+            state.variables.get('phase') !== 'night') return null
+        return { night, player: state.variables.get('pit-hag:created:player') ?? null,
+          roleId: state.variables.get('pit-hag:created:role') ?? null }
+      })(),
       context: Object.fromEntries(['victim', 'deathCause', 'deathActor', 'deathRole', 'aliveBeforeDeath', 'preventDeath',
         'nominationActor', 'nominationTarget', 'executed', 'executedPlayer', 'lastExecutedRole', 'voteHistory',
         'nominationHistory', 'woke', 'nightDeaths',
@@ -480,6 +488,14 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
       if (tool.op === 'holdWin' && !winRoles.has(context.roleId)) return { issue: 'win_permission', operation }
       if (tool.op === 'death' && context.hook !== 'beforeDeath' || tool.op === 'vote' && context.hook !== 'afterVote' ||
           tool.op === 'nomination' && context.hook !== 'nomination') return { issue: 'hook', operation }
+      // 麻脸巫婆的死亡裁量只在当夜确实造出恶魔时的本夜死亡窗口成立；其它夜或介入等窗口一律拒绝。
+      if (context.roleId === '3_52' && (tool.op === 'kill' || tool.op === 'death')) {
+        const night = state.variables.get('pit-hag:created:night')
+        if (context.hook !== 'beforeDeath' || night === null || night !== state.variables.get('dayNumber') ||
+            state.variables.get('phase') !== 'night') return { issue: 'hook', operation }
+        // 说书人造成的死亡视为麻脸巫婆造成，不是恶魔攻击。
+        if (tool.op === 'kill' && tool.cause !== 'ability') return { issue: 'hook', operation }
+      }
       // 洗脑师的疯狂只约束实际言行，不得顺带禁用或醉酒中毒目标能力。
       if (context.roleId === '3_53' && tool.op === 'effect' &&
           ['poisoned', 'drunken', 'disabled', 'suppressed'].includes(tool.status)) return { issue: 'hook', operation }
@@ -595,8 +611,12 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
         const mechanism = roles.get(copy ?? state.roster.get(tool.target)!)!
         // 复制到自动角色时直接跑该角色自己的步骤；带裁定资料的复制角色仍由裁定处理。
         const runCopied = Boolean(copy) && !mechanism.adjudication && mechanism.steps[tool.hook].length > 0
+        // 该阶段本来就由角色自动步骤执行的（如亡骨魔的夜间选目标），调度到的当夜也执行同一份步骤。
+        const runAuto = !copy && Boolean(mechanism.adjudication?.autoHooks?.includes(tool.hook as Hook)) &&
+          mechanism.steps[tool.hook].length > 0
         state.frames.push({ actor: tool.target, at: 0, role: state.roster.get(tool.target)!, hook: tool.hook, allowDead: true,
-          steps: runCopied ? mechanism.steps[tool.hook] : mechanism.adjudication || copy ? [] : mechanism.steps[tool.hook],
+          steps: runCopied || runAuto ? mechanism.steps[tool.hook]
+            : mechanism.adjudication || copy ? [] : mechanism.steps[tool.hook],
           ...(runCopied ? { copied: copy! } : {}) })
         break
       }

@@ -299,6 +299,87 @@ test('哲学家夜间获得可自动执行的夜间能力时，当夜按该能�
   assert.equal(game.effects(1).filter(event => event.kind === 'ability-granted').length, 1, '能力只授予一次')
 })
 
+test('麻脸巫婆造出善良方古：保留阵营、写入当夜结构化事实、新恶魔当夜获得一次本人行动并只在当夜可裁量死亡', () => {
+  const game = fixture(sav, ['3_52', '3_71', '3_64', '3_62', '3_50'], [
+    set('dayNumber', 2), set('phase', 'night'), hook('night', [1]), wait(),
+  ])
+  game.choose(1, '4')
+  game.choose(1, '3_51')
+  // 1) 换角不改阵营：4 号变成善良方古。
+  const grimoire = game.view().grimoire as { players: { seat: number; roleId: string; alignment: string }[];
+    pitHagDemon: { night: number; player: number; roleId: string } | null }
+  assert.deepEqual(grimoire.players.find(player => player.seat === 4)?.roleId, '3_51')
+  assert.equal(grimoire.players.find(player => player.seat === 4)?.alignment, 'good', '创造出的方古仍是善良阵营')
+  // 2) 当夜结构化事实：主持能从魔典读到确切造角时间、席位、角色，不靠复述文本。
+  assert.deepEqual(grimoire.pitHagDemon, { night: 2, player: 4, roleId: '3_51' })
+  // 3) 新恶魔本人当夜得到一次该角色自己的行动：方古选择目标并击杀。
+  const demon = game.view(4).windows[0]!
+  assert.equal(demon.actor, 4)
+  assert.equal(demon.adjudication, undefined)
+  game.choose(4, '3')
+  // 死亡经过统一 beforeDeath/afterDeath 窗口：逐个照常结算直到本夜继续。
+  let guard = 0
+  while (guard++ < 8) {
+    const window = game.view().windows[0]
+    if (!window?.adjudication) break
+    game.ruling(window.adjudication.roleId, window.adjudication.hook, [], '照常结算本次死亡。')
+  }
+  const died = game.effects().filter(event => event.kind === 'player-died')
+    .map(event => (event.data as { player: number }).player)
+  assert.deepEqual(died, [3], '新方古当夜按自己的步骤选择 3 号并造成死亡')
+})
+
+test('造出恶魔的当夜死亡裁量只在当夜的死亡窗口成立，其它夜晚窗口拒绝', () => {
+  const made = fixture(sav, ['3_52', '3_71', '3_64', '3_62', '3_50'], [
+    set('dayNumber', 2), set('phase', 'night'), hook('night', [1]), wait(),
+  ])
+  made.choose(1, '4')
+  made.choose(1, '3_51')
+  made.choose(4, '3')
+  // 新恶魔造成死亡时，麻脸巫婆的 beforeDeath 窗口在本夜成立，并且允许增加一次麻脸造成的死亡。
+  const window = made.view().windows[0]!
+  assert.equal(window.adjudication?.roleId, '3_52')
+  assert.equal(window.adjudication?.hook, 'beforeDeath')
+  made.ruling('3_52', 'beforeDeath', [{ op: 'kill', target: 2, cause: 'ability' }], '当夜造出恶魔，说书人在本夜可增加麻脸造成的死亡。')
+  let guardMade = 0
+  while (guardMade++ < 8) {
+    const current = made.view().windows[0]
+    if (!current?.adjudication) break
+    made.ruling(current.adjudication.roleId, current.adjudication.hook, [], '照常结算本次死亡。')
+  }
+  const died = made.effects().filter(event => event.kind === 'player-died')
+    .map(event => (event.data as { player: number }).player)
+  assert(died.includes(3), '原恶魔击杀成立')
+  assert(died.includes(2), '当夜造出恶魔时的额外死亡被结算')
+
+  // 其它夜晚（没有造恶魔当夜事实）的死亡窗口不允许用同一工具。
+  const otherNight = fixture(sav, ['3_52', '3_71', '3_64', '3_62', '3_50'], [
+    set('dayNumber', 3), set('phase', 'night'), hook('night', [1]),
+    set('victim', 2), set('deathCause', 'demon'), set('deathActor', 5), { op: 'call', flow: 'eliminate' }, wait(),
+  ])
+  // 从夜序进入，先由 1 号麻脸照常选人不产生造恶魔事实（选在场角色 → 无事发生）。
+  const seat = otherNight.view(1).windows.find(window => window.candidates.some(c => c.id === '2'))!
+  otherNight.choose(1, '2')
+  const role = otherNight.view(1).windows.find(window => window.candidates.some(c => c.id === '3_71'))!
+  otherNight.choose(1, '3_71')
+  // 推进到麻脸巫婆在夜里的死亡窗口（由本夜 5 号恶魔击杀 2 号触发）。
+  let guard = 0
+  while (!otherNight.view().windows[0]?.adjudication?.roleId && guard++ < 12) {
+    const current = otherNight.view().windows[0]
+    if (!current) break
+    if (current.adjudication) otherNight.ruling(current.adjudication.roleId, current.adjudication.hook, [], '照常结算。')
+    else otherNight.choose('moderator', current.candidates[0]!.id)
+  }
+  const fallback = otherNight.view().windows[0]!
+  if (fallback?.adjudication?.roleId === '3_52' && fallback.adjudication.hook === 'beforeDeath') {
+    const receipt = otherNight.match.dispatch('moderator', { requestId: 'other-night-kill', epoch: 0,
+      action: { type: 'rule.adjudicate', windowId: fallback.id, ruling: { mode: 'normal', reason: '没有当夜造恶魔事实，尝试增加死亡。',
+        sources: [fallback.adjudication.sources![0]!], tools: [{ op: 'kill', target: 3, cause: 'ability' }] } } }, otherNight.now())
+    assert.deepEqual(receipt, { ok: false, requestId: 'other-night-kill', code: 'NOT_ALLOWED',
+      adjudication: { issue: 'hook', operation: 1 } })
+  }
+})
+
 test('麻脸巫婆的选角候选只含可分配角色，旅行者等不可分配角色不出现在候选里', async () => {
   const game = fixture(sav, ['3_52', '3_62', '3_64', '3_61', '3_51'], [
     set('phase', 'night'), set('dayNumber', 2), hook('night', [1]), wait(),

@@ -44100,6 +44100,46 @@
                   },
                   "yes": [
                     {
+                      "op": "set",
+                      "key": "pit-hag:created:night",
+                      "value": {
+                        "fn": "get",
+                        "args": [
+                          "dayNumber"
+                        ]
+                      }
+                    },
+                    {
+                      "op": "set",
+                      "key": "pit-hag:created:player",
+                      "value": {
+                        "fn": "get",
+                        "args": [
+                          "3_52:target"
+                        ]
+                      }
+                    },
+                    {
+                      "op": "set",
+                      "key": "pit-hag:created:role",
+                      "value": {
+                        "fn": "get",
+                        "args": [
+                          "3_52:role"
+                        ]
+                      }
+                    },
+                    {
+                      "op": "schedule",
+                      "target": {
+                        "fn": "get",
+                        "args": [
+                          "3_52:target"
+                        ]
+                      },
+                      "hook": "night"
+                    },
+                    {
                       "op": "emit",
                       "kind": "pit-hag-demon-created",
                       "data": {

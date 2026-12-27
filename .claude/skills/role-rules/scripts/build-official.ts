@@ -473,6 +473,20 @@ function applyDeterministicAuto(library: RoleLibrary) {
     choose.candidates = get('3_52:options')
     night!.splice(roleChoose, 0, ...options)
   }
+  // 麻脸巫婆当夜造出恶魔：写入当夜结构化事实，并让新恶魔本人当夜得到一次该角色自己的行动机会。
+  const outer = night?.at(-1)
+  const demonBranch = outer?.op === 'if'
+    ? outer.yes.find(step => step.op === 'if' && JSON.stringify(step.test).includes('roleTeam') &&
+        JSON.stringify(step.test).includes('demon'))
+    : undefined
+  if (demonBranch?.op === 'if') {
+    demonBranch.yes.unshift(
+      set('pit-hag:created:night', get('dayNumber')),
+      set('pit-hag:created:player', get('3_52:target')),
+      set('pit-hag:created:role', get('3_52:role')),
+      { op: 'schedule', target: get('3_52:target'), hook: 'night' },
+    )
+  }
   const cerenovus = library.roles.find(item => item.mechanism.id === '3_53')
   if (cerenovus?.mechanism.adjudication) {
     cerenovus.mechanism.adjudication.hooks = ['day', 'nomination']
