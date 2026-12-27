@@ -30,7 +30,7 @@ function port(): RoomAgentPort {
   }
 }
 
-test('脱敏诊断区分模型工具发出、框架结果、本地校验、引擎拒绝', { timeout: 5000 }, async () => {
+test('脱敏诊断区分模型发出工具、框架拒绝参数和引擎拒绝提交', { timeout: 5000 }, async () => {
   const trace: DshTrace[] = []
   const runtime = await createDshRoomRuntime({
     model: 'fixture',
@@ -49,7 +49,8 @@ test('脱敏诊断区分模型工具发出、框架结果、本地校验、引�
     assert.ok(names.includes('model_finish'))
     assert.ok(names.includes('tool_dispatched'))
     assert.ok(names.includes('tool_result'))
-    assert.ok(trace.some(event => event.event === 'command_validation' && event.reason === 'invalid_rule_command'))
+    const toolResults = trace.filter(event => event.event === 'tool_result')
+    assert.ok(toolResults.some(event => event.tool === 'botc_rule' && event.code === 'INVALID_ARGS'), JSON.stringify(toolResults))
     assert.ok(trace.some(event => event.event === 'engine_submit' && event.action === 'rule.adjudicate'))
     assert.ok(trace.some(event => event.event === 'engine_receipt' && event.ok === false && event.code === 'NOT_ALLOWED'))
     assert.ok(trace.some(event => event.event === 'tool_result' && event.code === 'UNKNOWN_TOOL'))

@@ -138,6 +138,38 @@ test('控权切换只取消失效席位，不提交迟到动作', { timeout: 500
   }
 })
 
+test('明确拒绝后允许在原裁定窗口修正，接受后拦截重复提交', async () => {
+  const referee = fakeRoom('moderator', moderatorWindow())
+  const submit = referee.port.submit
+  referee.port.submit = async command => {
+    assert.equal(command.action.type, 'rule.adjudicate')
+    if (command.action.ruling.tools.length) {
+      referee.commands.push(command)
+      return { ok: false, requestId: command.requestId, code: 'NOT_ALLOWED', adjudication: { issue: 'hook', operation: 1 } }
+    }
+    return submit(command)
+  }
+  const runtime = await createDshRoomRuntime({
+    model: 'fixture',
+    adapter: new DshSyntheticAdapter(() => [
+      { name: 'botc_rule', args: { mode: 'normal', reason: '原提案', tools: [{ op: 'death', target: 3, prevent: true }] } },
+      { name: 'botc_rule', args: { mode: 'normal', reason: '修正提案', tools: [] } },
+      { name: 'botc_rule', args: { mode: 'normal', reason: '重复提案', tools: [] } },
+    ]),
+  })
+  try {
+    const results: string[] = []
+    const actor = runtime.bind({ port: referee.port, onResult: result => results.push(result) })
+    await actor.poll()
+    await actor.whenIdle()
+    assert.deepEqual(results, ['rejected', 'settled'])
+    assert.equal(referee.commands.length, 2)
+    assert.equal(referee.commands[0]?.requestId, referee.commands[1]?.requestId)
+  } finally {
+    await runtime.close()
+  }
+})
+
 test('对话只提供当前席位可见资料，授权收件人只提交一次', { timeout: 5000 }, async () => {
   const player = fakeRoom(2)
   player.setConversation({

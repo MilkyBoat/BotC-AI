@@ -68,9 +68,13 @@ export interface VisibleEvent { cursor: Cursor; data: RoomEvent }
 export type Rejection =
   | 'INVALID_COMMAND' | 'INVALID_ACTOR' | 'STALE_CONTROL' | 'REQUEST_CONFLICT'
   | 'WRONG_PHASE' | 'NOT_ALLOWED' | 'EXPIRED' | 'NOT_READY' | 'ALREADY_DONE'
+export interface AdjudicationRejection {
+  issue: 'source' | 'ask_alone' | 'target' | 'expiration' | 'role' | 'audience' | 'win_last' | 'hook' | 'ownership' | 'missing_mark' | 'mode'
+  operation?: number
+}
 export type Receipt =
   | { ok: true; requestId: RequestId; replayed: boolean }
-  | { ok: false; requestId: RequestId; code: Rejection }
+  | { ok: false; requestId: RequestId; code: Rejection; adjudication?: AdjudicationRejection }
 export interface Member { seat: Seat; name: string; controller: 'human' | 'ai' }
 export interface Affordances {
   actions: Action['type'][]

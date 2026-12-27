@@ -1,4 +1,5 @@
 import { isRuleId } from '../../contracts/src/rules.ts'
+import type { AdjudicationRejection } from '../../contracts/src/index.ts'
 import type { Json, RuleAudience, RuleEffectEvent, RuleRuling, RuleWindow } from '../../contracts/src/rules.ts'
 import type { ScriptDocument } from '../../script-format/src/index.ts'
 
@@ -51,7 +52,7 @@ export interface RuleModule<State> {
   assess(setup: RuleSetup): { outcome: 'covered' } | { outcome: 'incomplete'; issues: readonly ModuleCoverageIssue[] }
   initialize(setup: RuleSetup, now: number): RuleTransition<State>
   resolve(state: State, resolution: RuleResolution, now: number): RuleTransition<State>
-  adjudicate?(state: State, window: RuleWindow, ruling: RuleRuling, now: number): RuleTransition<State> | null
+  adjudicate?(state: State, window: RuleWindow, ruling: RuleRuling, now: number): RuleTransition<State> | AdjudicationRejection | null
   intervene?(state: State, window: RuleWindow, sourceSeat: number, reason: string, now: number): RuleTransition<State> | null
   grimoire?(state: State): Json
 }

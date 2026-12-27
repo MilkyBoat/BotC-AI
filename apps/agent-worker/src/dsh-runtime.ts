@@ -15,7 +15,7 @@ import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import { createSeatEvidence } from '../../../packages/agent-memory/src/seat-evidence.ts'
 import { playerDecisionGuidance } from '../../../packages/agent-player/src/decision-policy.ts'
 import type { AgentRoomSnapshot, RoomAgentPort } from '../../../packages/agent-runtime/src/room-agent-port.ts'
-import type { Receipt } from '../../../packages/contracts/src/index.ts'
+import type { AdjudicationRejection, Receipt } from '../../../packages/contracts/src/index.ts'
 import { parseRuleCommand } from '../../../packages/contracts/src/rules.ts'
 import type { RuleWindow } from '../../../packages/contracts/src/rules.ts'
 import { parseAgentConversationCommand } from '../../../packages/contracts/src/table.ts'
@@ -32,6 +32,21 @@ const chatTool = 'botc_chat'
 const evidenceTool = 'botc_evidence'
 const keyEnv = 'BOTC_MODEL_API_KEY'
 const provider = 'botc-model'
+const maxAdjudicationSubmissions = 3
+
+const adjudicationFeedback: Record<AdjudicationRejection['issue'], string> = {
+  source: '规则来源已失效。请刷新本窗口资料。',
+  ask_alone: 'ask 必须作为本次裁定的唯一操作。',
+  target: '目标座号不在当前阵容中。',
+  expiration: '截止天数早于当前魔典的 day。需为当前或之后的天数，规则未限定截止时间可填 null。',
+  role: '角色 ID 无效或未纳入规则模块。请核对资料里的角色 ID。',
+  audience: '受众包含当前阵容中不存在的座号。',
+  win_last: 'win 必须放在本次裁定的最后。',
+  hook: '当前阶段不允许该操作。death、vote 和 nomination 只适用于各自对应的裁定阶段。',
+  ownership: '常规裁定只能修改或移除本角色持有的标记和效果。新建标记时使用未占用的 ID。',
+  missing_mark: '要移除的标记或效果不存在，请核对当前魔典。',
+  mode: '当前窗口要求有规则依据的例外裁定。',
+}
 
 type ModelBinding = { model: string } & ({ adapter: LlmAdapter } | { baseUrl: string; maxTokens?: number })
 type DecisionEvent = 'settled' | 'replayed' | 'rejected' | 'failed'
@@ -45,6 +60,7 @@ interface Decision {
   requestId: string
   controller: AbortController
   submitted: boolean
+  submissionAttempts: number
   done?: Promise<void>
 }
 
@@ -204,7 +220,8 @@ export class DshRoomActor {
     if (this.#attempted.has(key)) return
     this.#attempted.add(key)
     const decision: Decision = {
-      epoch: snapshot.rule.epoch, opportunity, requestId: randomUUID(), controller: new AbortController(), submitted: false,
+      epoch: snapshot.rule.epoch, opportunity, requestId: randomUUID(), controller: new AbortController(),
+      submitted: false, submissionAttempts: 0,
     }
     this.#active = decision
     this.#trace(decision, 'decision_started', {
@@ -217,7 +234,7 @@ export class DshRoomActor {
       this.#trace(decision, 'decision_error', { aborted: decision.controller.signal.aborted })
       if (!decision.controller.signal.aborted) this.#options.onResult?.('failed')
     }).finally(() => {
-      this.#trace(decision, 'decision_ended', { aborted: decision.controller.signal.aborted, attemptedSubmission: decision.submitted })
+      this.#trace(decision, 'decision_ended', { aborted: decision.controller.signal.aborted, attemptedSubmission: decision.submissionAttempts > 0 })
       if (this.#active === decision) this.#active = undefined
     })
   }
@@ -231,6 +248,7 @@ export class DshRoomActor {
     }
     // 先占用本地提交机会，并发重复工具调用不会发出第二份请求。
     decision.submitted = true
+    decision.submissionAttempts += 1
     const signal = decision.controller.signal
     try {
       const current = this.#current(await this.#options.port.read(signal), decision)
@@ -239,9 +257,22 @@ export class DshRoomActor {
         throw new Error('当前窗口已失效')
       }
       const receipt = await send(current, signal)
-      this.#trace(decision, 'engine_receipt', receipt.ok ? { ok: true, replayed: receipt.replayed } : { ok: false, code: receipt.code })
+      const detail = !receipt.ok && receipt.adjudication
+      const issue = detail && Object.hasOwn(adjudicationFeedback, detail.issue) ? detail.issue : undefined
+      const operation = issue && detail && Number.isInteger(detail.operation) ? detail.operation : undefined
+      this.#trace(decision, 'engine_receipt', receipt.ok ? { ok: true, replayed: receipt.replayed } : {
+        ok: false, code: receipt.code, ...(issue ? { issue, operation } : {}),
+      })
       this.#options.onResult?.(receipt.ok ? receipt.replayed ? 'replayed' : 'settled' : 'rejected')
-      return receipt.ok ? '操作已由规则引擎接受。' : '规则引擎未接受此操作。'
+      if (receipt.ok) return '操作已由规则引擎接受，无需再次提交。'
+      if (current.kind === 'rule' && current.window.adjudication && issue) {
+        const retry = decision.submissionAttempts < maxAdjudicationSubmissions
+        // 明确拒绝的裁定没有提交到权威状态，可以在原窗口修正后重新提交。
+        if (retry) decision.submitted = false
+        const target = operation === undefined ? '' : `第 ${operation} 项操作：`
+        return `规则引擎拒绝了本次裁定。${target}${adjudicationFeedback[issue]}${retry ? '请修正后用 botc_rule 重新提交。' : '修正次数已用完。'}`
+      }
+      return '规则引擎未接受此操作。'
     } catch {
       this.#trace(decision, 'submission_error', { aborted: signal.aborted })
       this.#options.onResult?.('failed')
@@ -411,14 +442,21 @@ export async function createDshRoomRuntime(model: ModelBinding) {
     await ctx.plugin(AgentRegistry)
     await ctx.plugin(AgentLoop, {})
     if ('adapter' in model) ctx.llm.registerAdapter([provider], model.adapter)
-    else await ctx.plugin(PiAi, {
-      providers: {
-        [provider]: {
-          api: 'openai-completions', apiKeyEnv: keyEnv, baseURL: model.baseUrl,
-          models: [{ id: model.model, maxTokens: readDshOutputBudget(model.maxTokens?.toString()) }],
+    else {
+      const deepSeekV4 = /^deepseek-v4(?:[.-]|$)/i.test(model.model)
+      await ctx.plugin(PiAi, {
+        providers: {
+          [provider]: {
+            api: 'openai-completions', apiKeyEnv: keyEnv, baseURL: model.baseUrl,
+            ...(deepSeekV4 ? { compat: { thinkingFormat: 'deepseek' } } : {}),
+            models: [{
+              id: model.model, maxTokens: readDshOutputBudget(model.maxTokens?.toString()),
+              ...(deepSeekV4 ? { reasoningEfforts: { off: 'none', high: 'high' } } : {}),
+            }],
+          },
         },
-      },
-    })
+      })
+    }
   } catch (error) {
     await ctx.fiber.dispose()
     throw error

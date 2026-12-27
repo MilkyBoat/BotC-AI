@@ -313,11 +313,12 @@ test('询问必须单独提交，混入其它工具整笔拒绝', () => {
   const game = fixture([mediated('judge', ['day']), ...ordinary()], [hook('day', [1]), wait()])
   const current = game.window()
   const before = game.view().grimoire
-  assert.equal(game.dispatch('moderator', { type: 'rule.adjudicate', windowId: current.id, ruling: {
+  const receipt = game.dispatch('moderator', { type: 'rule.adjudicate', windowId: current.id, ruling: {
     mode: 'normal', reason: '不应部分执行', sources: [source], tools: [
       { op: 'ask', target: 3, candidates: ['2'], question: '选择目标' }, poison('must-not-apply', 3),
     ],
-  } }).ok, false)
+  } }, 'invalid-ask')
+  assert.deepEqual(receipt, { ok: false, requestId: 'invalid-ask', code: 'NOT_ALLOWED', adjudication: { issue: 'ask_alone' } })
   assert.deepEqual(game.view().grimoire, before)
   assert.equal(game.window().id, current.id)
 })

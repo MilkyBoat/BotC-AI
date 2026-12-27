@@ -186,8 +186,10 @@ export class RuleMatch<State> {
       let transition: RuleTransition<State> | null | undefined
       if (action.type === 'rule.adjudicate') {
         if (activeWindow.actor !== 'moderator' || !activeWindow.adjudication) return reject('NOT_ALLOWED')
-        transition = this.#adjudicate?.(structuredClone(this.#state), structuredClone(activeWindow),
+        const outcome = this.#adjudicate?.(structuredClone(this.#state), structuredClone(activeWindow),
           structuredClone(action.ruling), now)
+        if (outcome && 'issue' in outcome) return { ok: false, requestId, code: 'NOT_ALLOWED', adjudication: outcome }
+        transition = outcome
       } else {
         transition = this.#intervene?.(structuredClone(this.#state), structuredClone(activeWindow),
           action.sourceSeat, action.reason, now)

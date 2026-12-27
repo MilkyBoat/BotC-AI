@@ -6,18 +6,23 @@ import { readDshOutputBudget } from '../src/dsh-model-budget.ts'
 import { createDshRoomRuntime } from '../src/dsh-runtime.ts'
 
 test('模型输出预算限制在配置范围内', () => {
-  assert.equal(readDshOutputBudget(undefined), 8192)
+  assert.equal(readDshOutputBudget(undefined), 65536)
   assert.equal(readDshOutputBudget(' 6144 '), 6144)
-  for (const value of ['', '0', '-1', '3.5', '3e3', '32769']) {
+  assert.equal(readDshOutputBudget('384000'), 384000)
+  for (const value of ['', '0', '-1', '3.5', '3e3', '384001']) {
     assert.throws(() => readDshOutputBudget(value), /BOTC_MODEL_MAX_TOKENS/)
   }
 })
 
-test('DSH 发送默认和覆盖后的输出预算', { timeout: 8000 }, async t => {
-  const requests: { maxTokens: number | undefined; path: string | undefined }[] = []
+test('DSH 发送输出预算，并给 DeepSeek V4 显式关闭长推理', { timeout: 8000 }, async t => {
+  const requests: { maxTokens: number | undefined; path: string | undefined; thinking: { type: string } | undefined }[] = []
   const server = createServer(async (request, response) => {
-    const body = JSON.parse(Buffer.concat(await Array.fromAsync(request)).toString('utf8')) as { max_completion_tokens?: number }
-    requests.push({ maxTokens: body.max_completion_tokens, path: request.url })
+    const chunks: Buffer[] = []
+    for await (const chunk of request) chunks.push(chunk)
+    const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
+      max_completion_tokens?: number; thinking?: { type: string }
+    }
+    requests.push({ maxTokens: body.max_completion_tokens, path: request.url, thinking: body.thinking })
     response.writeHead(200, { 'Content-Type': 'text/event-stream' })
     const frame = {
       id: 'budget-mock', object: 'chat.completion.chunk', created: 1, model: 'fixture',
@@ -39,9 +44,9 @@ test('DSH 发送默认和覆盖后的输出预算', { timeout: 8000 }, async t =
     if (previousKey === undefined) delete process.env.BOTC_MODEL_API_KEY
     else process.env.BOTC_MODEL_API_KEY = previousKey
   })
-  for (const maxTokens of [undefined, 6144]) {
+  for (const { model, maxTokens } of [{ model: 'deepseek-v4.1-flash-1214' }, { model: 'fixture', maxTokens: 6144 }]) {
     const runtime = await createDshRoomRuntime({
-      model: 'fixture', baseUrl: 'http://127.0.0.1:' + address.port + '/v1',
+      model, baseUrl: 'http://127.0.0.1:' + address.port + '/v1',
       ...(maxTokens === undefined ? {} : { maxTokens }),
     })
     try {
@@ -62,7 +67,7 @@ test('DSH 发送默认和覆盖后的输出预算', { timeout: 8000 }, async t =
     }
   }
   assert.deepEqual(requests, [
-    { path: '/v1/chat/completions', maxTokens: 8192 },
-    { path: '/v1/chat/completions', maxTokens: 6144 },
+    { path: '/v1/chat/completions', maxTokens: 65536, thinking: { type: 'disabled' } },
+    { path: '/v1/chat/completions', maxTokens: 6144, thinking: undefined },
   ])
 })

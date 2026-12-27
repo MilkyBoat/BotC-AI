@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { Ajv } from 'ajv'
+import type { AdjudicationRejection } from '../../contracts/src/index.ts'
 import { isRuleId } from '../../contracts/src/rules.ts'
 import type { EffectExpiry, EffectPolicy, GrimoireTool, Json, RuleAudience, RuleEffectEvent, RuleRuling, RuleViewer, RuleWindow } from '../../contracts/src/rules.ts'
 import type { ScriptDocument } from '../../script-format/src/index.ts'
@@ -303,35 +304,38 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
         ...(state.choice?.window.adjudication?.hook === 'afterVote' ? ['yesVotes'] : [])]
         .map(key => [key, state.variables.get(key) ?? null])) }
   }
-  function toolsValid(state: State, window: RuleWindow, ruling: RuleRuling) {
+  function adjudicationIssue(state: State, window: RuleWindow, ruling: RuleRuling): AdjudicationRejection | undefined {
     const context = window.adjudication!
     const sources = rulingSources(state, context.seat)
-    if (ruling.sources.some(source => !sources.includes(source))) return false
-    if (ruling.tools.some(tool => tool.op === 'ask') && ruling.tools.length !== 1) return false
+    if (ruling.sources.some(source => !sources.includes(source))) return { issue: 'source' }
+    if (ruling.tools.some(tool => tool.op === 'ask') && ruling.tools.length !== 1) return { issue: 'ask_alone' }
     const owned = new Map([...state.tokens, ...state.effects].map(([id, token]) => [id, token.sourceSeat]))
-    for (const tool of ruling.tools) {
-      if ('target' in tool && !state.roster.has(tool.target)) return false
-      if ('expires' in tool && tool.expires && tool.expires.day < Number(state.variables.get('dayNumber'))) return false
-      if (tool.op === 'role' || (tool.op === 'perceived' || tool.op === 'ability') && tool.roleId !== null) {
-        if (!roles.has(tool.roleId!)) return false
-        const next = roles.get(tool.roleId!)!
-        if (next.gaps.length && !next.adjudication) return false
+    for (const [index, tool] of ruling.tools.entries()) {
+      const operation = index + 1
+      if ('target' in tool && !state.roster.has(tool.target)) return { issue: 'target', operation }
+      if ('expires' in tool && tool.expires && tool.expires.day < Number(state.variables.get('dayNumber'))) {
+        return { issue: 'expiration', operation }
       }
-      if (tool.op === 'message' && tool.audience !== 'public' && tool.audience.some(seat => seat !== 'moderator' && !state.roster.has(seat))) return false
-      if (tool.op === 'win' && ruling.tools.at(-1) !== tool) return false
-      if (tool.op === 'death' && context.hook !== 'beforeDeath') return false
-      if (tool.op === 'vote' && context.hook !== 'afterVote') return false
-      if (tool.op === 'nomination' && context.hook !== 'nomination') return false
+      if (tool.op === 'role' || (tool.op === 'perceived' || tool.op === 'ability') && tool.roleId !== null) {
+        const next = roles.get(tool.roleId!)
+        if (!next || next.gaps.length && !next.adjudication) return { issue: 'role', operation }
+      }
+      if (tool.op === 'message' && tool.audience !== 'public' && tool.audience.some(seat => seat !== 'moderator' && !state.roster.has(seat))) {
+        return { issue: 'audience', operation }
+      }
+      if (tool.op === 'win' && operation !== ruling.tools.length) return { issue: 'win_last', operation }
+      if (tool.op === 'death' && context.hook !== 'beforeDeath' || tool.op === 'vote' && context.hook !== 'afterVote' ||
+          tool.op === 'nomination' && context.hook !== 'nomination') return { issue: 'hook', operation }
       if (tool.op === 'mark' || tool.op === 'effect') {
-        if (owned.has(tool.id) && ruling.mode !== 'exception' && owned.get(tool.id) !== context.seat) return false
+        if (owned.has(tool.id) && ruling.mode !== 'exception' && owned.get(tool.id) !== context.seat) return { issue: 'ownership', operation }
         owned.set(tool.id, context.seat)
       }
       if (tool.op === 'remove') {
-        if (!owned.has(tool.id) || ruling.mode !== 'exception' && owned.get(tool.id) !== context.seat) return false
+        if (!owned.has(tool.id)) return { issue: 'missing_mark', operation }
+        if (ruling.mode !== 'exception' && owned.get(tool.id) !== context.seat) return { issue: 'ownership', operation }
         owned.delete(tool.id)
       }
     }
-    return true
   }
   function applyTool(state: State, tool: GrimoireTool, sourceSeat: number, roleId: string,
     events: RuleTransition<State>['events'][number][]) {
@@ -715,8 +719,10 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
     adjudicate(state, window, ruling, now) {
       const context = window.adjudication
       if (!context || state.choice?.window.id !== window.id || state.adjudications.has(window.id) ||
-          state.roster.get(context.seat) !== context.roleId || !toolsValid(state, window, ruling)) return null
-      if (context.hook === 'intervention' && ruling.mode !== 'exception') return null
+          state.roster.get(context.seat) !== context.roleId) return null
+      const rejection = adjudicationIssue(state, window, ruling)
+      if (rejection) return rejection
+      if (context.hook === 'intervention' && ruling.mode !== 'exception') return { issue: 'mode' }
       state.adjudications.add(window.id)
       state.choice = null
       const events: RuleTransition<State>['events'][number][] = [{ audience: ['moderator'],
