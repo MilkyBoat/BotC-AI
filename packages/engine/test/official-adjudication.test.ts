@@ -544,20 +544,82 @@ test('官方涡流无处决白天邪胜：setup 自动写入约束，日终由�
   assert.equal(dead.effect('must-not-continue'), undefined)
 })
 
-test('涡流在夜间窗口提交 win 均被拒绝，日终自动判胜的正例保留', () => {
+test('涡流夜间由本人自动选择目标，主持不能代选或夜间判胜，超时不产生死亡', () => {
   const deal = ['3_48', '3_62', '3_64', '3_61', '3_71']
-  const game = fixture(sav, deal, [hook('night', [1]), wait()])
-  const current = game.view().windows[0]!
-  assert.equal(current.adjudication?.roleId, '3_48')
-  assert.equal(current.adjudication?.hook, 'night')
-  for (const winner of ['good', 'evil'] as const) {
-    const receipt = game.match.dispatch('moderator', { requestId: `vortox-night-${winner}`, epoch: 0,
-      action: { type: 'rule.adjudicate', windowId: current.id, ruling: { mode: 'normal', reason: '夜间强行判胜',
-        sources: [current.adjudication!.sources![0]!], tools: [{ op: 'win', winner }] } } }, 5)
-    assert.deepEqual(receipt, { ok: false, requestId: `vortox-night-${winner}`, code: 'NOT_ALLOWED',
-      adjudication: { issue: 'win_permission', operation: 1 } })
+  const game = fixture(sav, deal, [set('phase', 'night'), set('dayNumber', 2), hook('night', [1]),
+    emit('night-end', true), wait()])
+  assert.equal(game.view().windows.some(window => window.adjudication?.roleId === '3_48' &&
+    window.adjudication.hook === 'night'), false, '涡流夜间不再留给主持裁定')
+  const choice = game.view(1).windows[0]!
+  assert.equal(choice.actor, 1)
+  assert.equal(choice.adjudication, undefined)
+  assert.deepEqual(choice.candidates.map(candidate => candidate.id), ['1', '2', '3', '4', '5'])
+  assert.match(choice.prompt ?? '', /涡流.*选择.*玩家/)
+  // 主持不能另开或代选；超时按未选择处理，不产生死亡。
+  const tick = game.match.dispatch('system', { requestId: 'vortox-timeout', epoch: 0, action: { type: 'tick' } },
+    choice.expiresAt)
+  assert.equal(tick.ok, true)
+  const timeoutView = game.match.view('moderator', choice.expiresAt)
+  assert.equal(timeoutView.events.filter(event => event.data.type === 'rule.effect' &&
+    event.data.kind === 'player-died').length, 0, '超时不代选、不产生死亡')
+
+  const picked = fixture(sav, deal, [set('phase', 'night'), set('dayNumber', 2), hook('night', [1]),
+    emit('night-end', true), wait()])
+  picked.choose(1, '3')
+  let guard = 0
+  while (picked.view('moderator').windows[0]) {
+    const window = picked.view('moderator').windows[0]!
+    if (window.adjudication) picked.ruling(window.adjudication.roleId, window.adjudication.hook, [], '照常结算本次死亡。')
+    else picked.choose('moderator', window.candidates[0]!.id)
+    assert(guard++ < 100)
   }
-  game.ruling('3_48', 'night', [], '夜里不判胜，交由日终按无处决规则结算。')
+  const died = picked.effects().filter(event => event.kind === 'player-died')
+    .map(event => (event.data as { player: number }).player)
+  assert.deepEqual(died, [3], '本人选择 3 号才死亡')
+})
+
+test('麻脸巫婆同夜造出涡流：新涡流本人得到一次选择窗口，未选择不代杀', () => {
+  const make = (select?: string) => {
+    const game = fixture(sav, ['3_52', '3_62', '3_64', '3_61', '3_51'], [
+      set('dayNumber', 2), set('phase', 'night'), hook('night', [1]), emit('night-end', true), wait(),
+    ])
+    game.choose(1, '2')
+    game.choose(1, '3_48')
+    let guard = 0
+    while (!game.view(2).windows.some(window => window.candidates.length > 1) && guard++ < 40) {
+      const window = game.view('moderator').windows[0]
+      if (window?.adjudication) game.ruling(window.adjudication.roleId, window.adjudication.hook, [], '照常结算。')
+      else if (window) game.choose('moderator', window.candidates[0]!.id)
+      else break
+    }
+    if (select) game.choose(2, select)
+    return game
+  }
+  const silent = make()
+  const choice = silent.view(2).windows[0]!
+  assert.equal(choice.actor, 2, '造出的涡流由本人得到选择窗口')
+  assert.equal(choice.adjudication, undefined, '不是主持代选窗口')
+  assert.match(choice.prompt ?? '', /涡流.*选择.*玩家/)
+  const tick = silent.match.dispatch('system', { requestId: 'new-vortox-timeout', epoch: 0,
+    action: { type: 'tick' } }, choice.expiresAt)
+  assert.equal(tick.ok, true)
+  const silentView = silent.match.view('moderator', choice.expiresAt)
+  assert.equal(silentView.events.filter(event => event.data.type === 'rule.effect' &&
+    event.data.kind === 'player-died' &&
+    (event.data.data as { player: number }).player === 3).length, 0, '新涡流未选择时不代杀')
+
+  const picked = make('3')
+  let guard = 0
+  while (picked.view('moderator').windows[0]) {
+    const window = picked.view('moderator').windows[0]!
+    if (window.adjudication) picked.ruling(window.adjudication.roleId, window.adjudication.hook, [], '照常结算本次死亡。')
+    else picked.choose('moderator', window.candidates[0]!.id)
+    assert(guard++ < 100)
+  }
+  const died = picked.effects().filter(event => event.kind === 'player-died')
+    .map(event => (event.data as { player: number }).player)
+  assert.deepEqual(died, [3], '新涡流本人选择后才造成死亡')
+  assert.equal(picked.view(2).windows.filter(window => window.actor === 2).length, 0, '同一夜不再重复开涡流窗口')
 })
 
 test('涡流在日终有处决、醉酒/中毒或已死亡时都不判邪恶胜', () => {

@@ -335,7 +335,7 @@ const adjudicatedRoles: Record<string, { hooks: Hook[]; reminders: string[] }> =
   ] },
   '3_48': { hooks: ['night', 'checkWin'], reminders: [
     'setup 由角色自身步骤自动写入涡流信息约束（首夜前即生效，不靠主持标记），任何镇民因能力获取的信息必须错误，即使醉酒中毒；玩家身份、阵营变更或普通规则说明不受影响。',
-    '除首夜外先取得恶魔目标并 kill，原因 demon；涡流死亡、换角色或失能后立即撤销约束，不能留下旧标记。',
+    '除首夜外由涡流本人在自动窗口选择目标，超时不代选也不产生死亡，随后按同一目标 kill，原因 demon；涡流死亡、换角色或失能后立即撤销约束，不能留下旧标记。',
     'dayEnd 按处决阶段有效状态复核当日是否发生处决，无处决则 win evil；处决不死或处决死者仍算处决，流放不算。',
     'checkWin 先处理离场撤销与可能的特殊胜负，再走普通胜负，不将自由陈述或复制能力遗漏为正确。',
   ] },
@@ -474,7 +474,7 @@ function applyVigormortisAuto(library: RoleLibrary) {
   const role = library.roles.find(item => item.mechanism.id === '3_50')
   if (!role?.mechanism.adjudication) return
   role.mechanism.adjudication.autoHooks = ['night', 'afterDeath']
-  role.mechanism.adjudication.hooks = role.mechanism.adjudication.hooks.filter(hook => hook !== 'night' && hook !== 'afterDeath')
+  role.mechanism.adjudication.hooks = role.mechanism.adjudication.hooks.filter(hook => hook !== 'night')
   const choose = role.mechanism.steps.night.find(step => step.op === 'choose')
   if (choose?.op === 'choose') {
     choose.prompt = '亡骨魔，请选择今晚要杀死的玩家（可选任意玩家，包括自己；不行动可等待超时）'
@@ -593,8 +593,20 @@ function applyDeterministicAuto(library: RoleLibrary) {
   // 涡流的当夜信息约束由既有 setup 步骤在开局自动写入，首夜起就生效，不靠主持临时标记。
   const vortox = library.roles.find(item => item.mechanism.id === '3_48')
   if (vortox?.mechanism.adjudication) {
-    vortox.mechanism.adjudication.hooks = vortox.mechanism.adjudication.hooks.filter(hook => hook !== 'setup')
-    vortox.mechanism.adjudication.autoHooks = ['setup', 'dayEnd']
+    vortox.mechanism.adjudication.hooks = ['checkWin']
+    vortox.mechanism.adjudication.autoHooks = ['setup', 'night', 'dayEnd']
+    const night = vortox.mechanism.steps.night
+    const chooseIndex = night.findIndex(step => step.op === 'choose' && step.save === '3_48:target')
+    if (chooseIndex >= 0) {
+      const choose = night[chooseIndex] as Extract<Step, { op: 'choose' }>
+      choose.prompt = '涡流，请选择今晚要杀死的玩家（可选任意玩家；不行动可等待超时）'
+      const acted = fn('concat', '3_48:acted:', actor)
+      const attack = night.slice(chooseIndex)
+      night.splice(chooseIndex, attack.length, when(fn('not', fn('eq', fn('get', acted), get('dayNumber'))), [
+        { op: 'set', key: acted, value: get('dayNumber') },
+        ...attack,
+      ]))
+    }
   }
   // 博学者的两条信息改由角色自身步骤生成：真值由当前盘面算好，涡流生效时两条都假，不再靠主持拟稿。
   const savant = library.roles.find(item => item.mechanism.id === '3_65')
