@@ -310,7 +310,8 @@ test('模型实际输入带上本桌公开规则和本席感知身份，裁定�
     const snapshot = await read(signal)
     return snapshot && {
       ...snapshot,
-      materials: { book, identity: { roleId: 'imp', name: '小恶魔', ability: book.roleCards[1]!.ability } } satisfies SeatMaterials,
+      materials: { book, identity: { roleId: 'imp', name: '小恶魔', ability: book.roleCards[1]!.ability },
+        openingKnowledge: [{ ref: '0ABC12:2:rule:2', kind: 'evil-team', data: { minions: [3] }, note: '开局时得知，之后可能已变化' }] } satisfies SeatMaterials,
     }
   })(player.port.read.bind(player.port))
   const referee = fakeRoom('moderator', moderatorWindow(), 'GM_ONLY')
@@ -343,6 +344,9 @@ test('模型实际输入带上本桌公开规则和本席感知身份，裁定�
     }
     assert.match(playerText, /perceivedIdentity/)
     assert.match(playerText, /公开角色卡上的小恶魔技能/)
+    assert.match(playerText, /openingKnowledge/)
+    assert.match(playerText, /0ABC12:2:rule:2/)
+    assert.match(playerText, /可能已变化/)
     assert.doesNotMatch(playerText, /GM_ONLY|合成测试规则/)
     assert.match(refereeText, /GM_ONLY/)
     assert.doesNotMatch(refereeText, /公开角色卡上的小恶魔技能.*"identity"|"identity":/)

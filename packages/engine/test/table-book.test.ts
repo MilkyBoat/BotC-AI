@@ -90,15 +90,23 @@ test('疯子只从本席身份事件读到感知恶魔和相关技能，裁定�
   assert.deepEqual(judgeWithout.book, fullBook)
 })
 
-test('公开发言只附在需要判断说话的裁定窗口，换角后本席材料跟着身份事件更新', async () => {
+test('裁定公开发言按席位和所属白天取，换角后本席材料跟着身份事件更新，开局邪恶资料单列带引用', async () => {
   const { withPublicSpeech } = await import('../../contracts/src/materials.ts')
   const script = await scriptOf('#梦殒春宵.json')
   const book = buildTableBook(script, 'social-deduction-table/5', readPublicGameRules(publicRules, 'social-deduction-table/5'))
-  const base = { book, adjudication: { seat: 1, roleId: '3_53', hook: 'nomination', sources: ['s'] } }
-  const speech = [{ from: 2, text: '我才是镇民' }]
-  assert.deepEqual(withPublicSpeech(base, speech).publicSpeech, speech)
-  assert.equal(withPublicSpeech({ ...base, adjudication: { ...base.adjudication, hook: 'night' } }, speech).publicSpeech, undefined)
-  assert.equal(withPublicSpeech({ book }, speech).publicSpeech, undefined)
+  const speech = [
+    { from: 1, text: '我猜 2 号是镇民', at: 10, day: 1 },
+    { from: 1, text: '今天继续猜', at: 20, day: 2 },
+    { from: 2, text: '我觉得 3 号可疑', at: 11, day: 1 },
+  ]
+  const juggler = { book, adjudication: { seat: 1, roleId: '3_61', hook: 'night', sources: ['s'] } }
+  assert.deepEqual(withPublicSpeech(juggler, speech, 2).publicSpeech, [speech[0]], '杂耍艺人只看本人前一白天')
+  assert.equal(withPublicSpeech(juggler, speech, 1).publicSpeech?.length, 0, '第一天夜里没有前一白天')
+  const cerenovus = { book, adjudication: { seat: 1, roleId: '3_53', hook: 'nomination', sources: ['s'] } }
+  assert.deepEqual(withPublicSpeech(cerenovus, speech, 1).publicSpeech, [speech[0], speech[2]])
+  const mutant = { book, adjudication: { seat: 1, roleId: '3_59', hook: 'day', sources: ['s'] } }
+  assert.deepEqual(withPublicSpeech(mutant, speech, 1).publicSpeech, [speech[0]])
+  assert.equal(withPublicSpeech({ ...juggler, adjudication: { ...juggler.adjudication, roleId: '3_70' } }, speech, 2).publicSpeech, undefined)
 
   const role: RuleView = {
     viewer: 1, epoch: 0, windows: [], cursor: 2,
@@ -108,9 +116,18 @@ test('公开发言只附在需要判断说话的裁定窗口，换角后本席�
     ],
   }
   assert.equal(seatMaterials(book, role, 1).identity?.roleId, '1_7')
-  const abilityRole: RuleView = {
-    ...role, cursor: 1,
-    events: [{ cursor: 1, data: { type: 'rule.effect', kind: 'identity', data: { player: 1, roleId: '3_61', name: '杂耍艺人' } } }],
+  const evil: RuleView = {
+    viewer: 1, epoch: 0, windows: [], cursor: 3,
+    events: [
+      { cursor: 1, data: { type: 'rule.effect', kind: 'identity', data: { player: 1, roleId: 'imp', name: '小恶魔', alignment: 'evil' } } },
+      { cursor: 2, data: { type: 'rule.effect', kind: 'evil-team', data: { minions: [3] } } },
+      { cursor: 3, data: { type: 'rule.effect', kind: 'evil-bluffs', data: ['saint'] } },
+    ],
   }
-  assert.equal(seatMaterials(book, abilityRole, 1).identity?.roleId, '3_61')
+  const opening = seatMaterials(book, evil, 1, 'ABCDEF').openingKnowledge
+  assert.deepEqual(opening?.map(item => item.kind), ['evil-team', 'evil-bluffs'])
+  assert.deepEqual(opening?.map(item => item.ref), ['ABCDEF:1:rule:2', 'ABCDEF:1:rule:3'])
+  assert.match(opening?.[0]?.note ?? '', /可能已变化/)
+  assert.equal(opening?.[0]?.data && JSON.stringify(opening[0].data), '{"minions":[3]}')
+  assert.equal(seatMaterials(book, evil, 2, 'ABCDEF').openingKnowledge, undefined, '其他席位看不到别人的开局资料')
 })

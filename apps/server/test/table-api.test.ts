@@ -708,3 +708,88 @@ test('全 AI 白天每个阶段提供有限私聊触发，复用双向同意且�
   assert.match(JSON.stringify(after[0]), /第 1 轮补充/)
   assert.match(JSON.stringify(after[2]), /第 1 轮补充/)
 })
+
+test('全 AI 社交不会因拒绝或机会过期卡死，邀请过期后清理并继续有限轮转', async t => {
+  const playerAgentToken = 'test-ai-rotation'
+  let time = 10_000
+  const { RuleMatch } = await import('../../../packages/engine/src/rule-match.ts')
+  const { parseScriptJson } = await import('../../../packages/script-format/src/index.ts')
+  const parsed = parseScriptJson('["_1","_2","_3"]')
+  assert(parsed.ok)
+  const seats = [1, 2, 3]
+  const binding = { moduleId: 'fixture.rotation', version: '1' }
+  const module = {
+    binding, roleIds: ['_1', '_2', '_3'], assess: () => ({ outcome: 'covered' as const }),
+    initialize: (_: unknown, now: number) => ({
+      state: null,
+      windows: [{ id: 'day-window', actor: 1, expiresAt: now + 3_600_000, candidates: [{ id: 'wait', label: '等待' }] }],
+      events: [{ audience: 'public' as const, data: { type: 'rule.effect' as const, kind: 'phase', data: { phase: 'day', day: 1 } } }],
+    }),
+    resolve: () => ({ state: null, windows: [], events: [] }),
+  }
+  const profile = {
+    title: '全 AI 轮转测试', seats,
+    start(now: number) {
+      const result = RuleMatch.start({ script: parsed.document, seats, binding, module }, now)
+      return result.ok ? result.match : null
+    },
+  }
+  const api2 = createTableApi({ profile, playerAgentToken, now: () => time })
+  api2.server.listen(0, '127.0.0.1')
+  t.after(api2.close)
+  await once(api2.server, 'listening')
+  const port = (api2.server.address() as { port: number }).port
+  const base = `http://127.0.0.1:${port}`
+  const roomId = api2.startAllAiRoom('轮转测试')
+  const headers = { Authorization: `Bearer ${playerAgentToken}`, 'Content-Type': 'application/json' }
+  const view = async (seat: number) => await (await fetch(`${base}/internal/rooms/${roomId}/player-agents/${seat}/view`, { headers })).json() as TableView
+  const social = async (seat: number, opportunityId: string, action: TableAction, requestId: string): Promise<Receipt> =>
+    await (await fetch(`${base}/internal/rooms/${roomId}/player-agents/${seat}/social-commands`, { method: 'POST', headers,
+      body: JSON.stringify({ requestId, epoch: 0, opportunityId, action }) })).json() as Receipt
+  const holder = async () => {
+    for (const seat of seats) {
+      const opportunity = (await view(seat)).agentConversation
+      if (opportunity) return { seat, opportunity }
+    }
+    return undefined
+  }
+
+  const first = await holder()
+  assert(first)
+  assert.equal(first.seat, 1)
+  assert((await social(1, first.opportunity.id, { type: 'chat.invite', seat: 2 }, 'invite-1')).ok)
+  const invitation = (await view(2)).agentConversation
+  assert(invitation)
+  assert.deepEqual(invitation.actions, [{ type: 'chat.reply', seat: 1 }])
+  assert((await social(2, invitation.id, { type: 'chat.reply', seat: 1, accept: false }, 'decline')).ok)
+  assert.equal((await view(2)).agentConversation, undefined, '被拒绝后不再等待无效回应')
+  assert.deepEqual((await view(2)).privateChat, { incomingInvites: [], outgoingInvites: [], connectedPeers: [] },
+    '被拒绝的邀请不留在任何一方的私聊状态里')
+
+  const second = await holder()
+  assert(second, '拒绝后应给下一席有限机会')
+  assert.equal(second.seat, 3, '按轮转顺序轮到第三席')
+
+  // 第三席沉默超过机会期限，挂起的机会应清掉并轮到下一席。
+  time += 46_000
+  const afterExpiry = await holder()
+  assert(afterExpiry, '机会过期后应继续派发给下一席')
+  assert.notEqual(afterExpiry.seat, 3)
+
+  // 发出邀请后对方一直沉默超过期限：邀请和回应机会都应清掉，并继续轮转。
+  const invited = invitedSeat(afterExpiry.seat)
+  assert((await social(afterExpiry.seat, afterExpiry.opportunity.id, { type: 'chat.invite', seat: invited }, 'invite-2')).ok)
+  assert((await view(invited)).privateChat.incomingInvites.includes(afterExpiry.seat))
+  time += 46_000
+  const afterInviteExpiry = await holder()
+  assert(afterInviteExpiry, '邀请过期后仍应有限轮转')
+  const peerView = await view(invited)
+  assert.deepEqual(peerView.privateChat.incomingInvites, [], '过期邀请不再挂起')
+  assert.equal(peerView.agentConversation?.actions.some(action => action.type === 'chat.reply'), false)
+  assert.equal((await view(afterExpiry.seat)).privateChat.outgoingInvites.includes(invited), false)
+  assert((await view(1)).rule?.windows.length === 1, '社交过期不影响规则窗口')
+})
+
+function invitedSeat(seat: number): number {
+  return seat === 2 ? 3 : 2
+}

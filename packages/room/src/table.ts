@@ -19,9 +19,9 @@ export interface TableProfile {
   start(now: number): Pick<RuleMatch<never>, 'dispatch' | 'view' | 'publicView' | 'nextDeadline' | 'grimoireSnapshot' | 'stop'> | null
 }
 
-type ChatState = { invitedBy: number } | { active: true }
+type ChatState = { invitedBy: number; expiresAt: number } | { active: true }
 type ChatAction = Extract<TableAction, { seat: number }>
-type StoredEvent = { audience: 'public' | readonly number[]; data: TableEvent }
+type StoredEvent = { audience: 'public' | readonly number[]; data: TableEvent; day?: number | null }
 type PendingConversation = { phase: number; opportunity: AgentConversationOpportunity }
 
 const conversationDuration = 45_000
@@ -40,6 +40,7 @@ export class TableRoom {
   #chats = new Map<string, ChatState>()
   #events: StoredEvent[] = []
   #accepted = new Map<string, string>()
+  #judgeAccepted = new Map<string, string>()
   #tickId = 0
   #externalAi: boolean
   #conversations = new Map<number, PendingConversation>()
@@ -49,7 +50,6 @@ export class TableRoom {
   #dayPhase: number | null = null
   #dayOffers = 0
   #dayLimit = 8
-  #dayStarted = false
 
   constructor(id: string, name: string, profile: TableProfile, externalAi = false) {
     if (profile.seats.length === 0 || new Set(profile.seats).size !== profile.seats.length ||
@@ -221,11 +221,24 @@ export class TableRoom {
     const view = this.#match?.view('moderator', now) ?? null
     if (view && !view.windows.some(window => window.adjudication)) delete view.grimoire
     if (view && this.#profile.book) {
-      const publicSpeech = this.#events.flatMap(({ audience, data }) =>
-        audience === 'public' && data.kind === 'chat.public' ? [{ from: data.from, text: data.text }] : [])
-      view.materials = withPublicSpeech(adjudicatorMaterials(this.#profile.book, view), publicSpeech)
+      const publicSpeech = this.#events.flatMap(({ audience, data, day }) =>
+        audience === 'public' && data.kind === 'chat.public'
+          ? [{ from: data.from, text: data.text, at: data.at, day: day ?? null }] : [])
+      view.materials = withPublicSpeech(
+        adjudicatorMaterials(this.#profile.book, view), publicSpeech, this.#publicDay(now))
     }
     return view
+  }
+
+  #publicDay(now: number): number | null {
+    const events = this.#match?.publicView(now).events ?? []
+    let day: number | null = null
+    for (const { data } of events) {
+      if (data.type !== 'rule.effect' || (data.kind !== 'phase' && data.kind !== 'day-start')) continue
+      if (typeof data.data === 'object' && data.data !== null && !Array.isArray(data.data) &&
+          'day' in data.data && typeof data.data.day === 'number') day = data.data.day
+    }
+    return day
   }
 
   developerGrimoire() {
@@ -239,9 +252,19 @@ export class TableRoom {
     if (action.type !== 'rule.adjudicate' && action.type !== 'rule.choose') {
       return { ok: false, code: 'NOT_ALLOWED', requestId }
     }
-    if (!this.#match || this.#stopped || this.#finished) return { ok: false, code: 'WRONG_PHASE', requestId }
+    if (!this.#match) return { ok: false, code: 'WRONG_PHASE', requestId }
+    const key = `${command.epoch}:${requestId}`
+    const payload = JSON.stringify(command.action)
+    const previous = this.#judgeAccepted.get(key)
+    if (previous !== undefined) {
+      return previous === payload ? { ok: true, requestId, replayed: true } : { ok: false, code: 'REQUEST_CONFLICT', requestId }
+    }
+    if (this.#stopped || this.#finished) return { ok: false, code: 'WRONG_PHASE', requestId }
     const receipt = this.#match.dispatch('moderator', command, now)
-    if (receipt.ok) this.#checkFinished(now)
+    if (receipt.ok) {
+      this.#judgeAccepted.set(key, payload)
+      this.#checkFinished(now)
+    }
     return receipt
   }
 
@@ -266,7 +289,7 @@ export class TableRoom {
     }
     if (!this.playing) return 'WRONG_PHASE'
     if (action.type === 'chat.public') {
-      this.#events.push({ audience: 'public', data: { kind: action.type, from: seat, at: now, text: action.text } })
+      this.#events.push({ audience: 'public', data: { kind: action.type, from: seat, at: now, text: action.text }, day: this.#publicDay(now) })
       if (member.controller === 'human') this.#offerPublicConversation(seat, now)
       else this.#offerNextAiConversation(now)
       return null
@@ -280,6 +303,8 @@ export class TableRoom {
       this.#offerTurn(action.seat, phase, [{ type: 'chat.reply', seat }], now)
     } else if (action.type === 'chat.private' || (action.type === 'chat.reply' && action.accept)) {
       this.#offerTurn(action.seat, phase, [{ type: 'chat.private', seat }], now)
+    } else if (action.type === 'chat.reply' && !action.accept) {
+      this.#offerNextAiConversation(now)
     }
     return null
   }
@@ -299,18 +324,38 @@ export class TableRoom {
     if (this.#dayPhase === phase) return
     this.#dayPhase = phase
     this.#dayOffers = 0
-    this.#dayStarted = false
   }
 
-  /** 全 AI 白天：每个阶段先给一名 AI 一次公开或私聊邀请机会，总次数有限。 */
+  /** 全 AI 白天：阶段额度内轮转，忙席跳过，机会过期、邀请过期或拒绝后继续派给下一席。 */
   #ensureDayConversation(now: number) {
     if (!this.#externalAi || !this.#isAllAi()) return
     const phase = this.#conversationPhase(now)
     if (phase === null) return
     this.#resetPhase(phase)
-    if (this.#dayStarted) return
-    this.#dayStarted = true
+    this.#pruneInvites(now)
+    this.#dropExpired(now)
+    if (this.#dayOffers >= this.#dayLimit) return
+    // 同一阶段一次只保留一个待回应的机会；忙席或已有机会时不叠加。
+    if (this.aiSeats.some(seat => this.#conversation(seat, now, phase))) return
     this.#offerNextAiConversation(now)
+  }
+
+  /** 过期或跨阶段的机会直接清掉，不占席位也不挡后续轮转。 */
+  #dropExpired(now: number) {
+    const phase = this.#conversationPhase(now)
+    for (const [seat, pending] of [...this.#conversations]) {
+      if (pending.phase !== phase || now >= pending.opportunity.expiresAt) this.#conversations.delete(seat)
+    }
+  }
+
+  #pruneInvites(now: number) {
+    if (!this.#isAllAi()) return
+    for (const [pair, state] of [...this.#chats]) {
+      if (!('invitedBy' in state) || now < state.expiresAt) continue
+      this.#chats.delete(pair)
+      const [a, b] = pair.split(':').map(Number) as [number, number]
+      this.#events.push({ audience: [a, b], data: { kind: 'chat.leave', from: state.invitedBy, to: state.invitedBy === a ? b : a, at: now } })
+    }
   }
 
   #offerNextAiConversation(now: number) {
@@ -318,6 +363,8 @@ export class TableRoom {
     const phase = this.#conversationPhase(now)
     if (phase === null) return
     this.#resetPhase(phase)
+    this.#pruneInvites(now)
+    if (this.#dayOffers >= this.#dayLimit) return
     const seats = this.aiSeats
     if (seats.length < 2) return
     for (let offset = 0; offset < seats.length; offset++) {
@@ -392,7 +439,7 @@ export class TableRoom {
     switch (action.type) {
       case 'chat.invite':
         if (state) return 'NOT_ALLOWED'
-        this.#chats.set(pair, { invitedBy: seat })
+        this.#chats.set(pair, { invitedBy: seat, expiresAt: now + conversationDuration })
         this.#events.push({ audience, data: { ...event, kind: action.type } })
         break
       case 'chat.reply':
@@ -437,7 +484,7 @@ export class TableRoom {
         return [{ ...member, ...(member.controller === 'ai' && aiChatAvailable ? { privateChatAvailable: true } : {}) }]
       }),
       rule, events: projectEvents(this.#events, seat).events.map(event => event.data), privateChat,
-      ...(rule && this.#profile.book ? { materials: seatMaterials(this.#profile.book, rule, seat) } : {}),
+      ...(rule && this.#profile.book ? { materials: seatMaterials(this.#profile.book, rule, seat, this.id) } : {}),
     }
   }
 }

@@ -116,3 +116,58 @@ test('引擎自然终局后房间收尾：不再收动作，保留终局事件�
   const again = await submit(1, { requestId: 'final', action: { type: 'rule.choose', windowId: 'last-decision', candidateId: 'confirm' } })
   assert.equal(again.ok && again.replayed, true, '已接受的回执仍可幂等重放')
 })
+
+test('明确定终局裁定：回执可幂等重放，新裁定与新动作仍被拒', async t => {
+  const seats = [1, 2]
+  const twoRoles = parseScriptJson('["_1","_2"]')
+  assert(twoRoles.ok)
+  const binding = { moduleId: 'fixture.end-by-ruling', version: '1' }
+  const module: RuleModule<null> = {
+    binding, roleIds: ['_1', '_2'], assess: () => ({ outcome: 'covered' }),
+    initialize(_: unknown, now: number): RuleTransition<null> {
+      return {
+        state: null,
+        windows: [{ id: 'judge-final', actor: 'moderator', expiresAt: now + 60_000, candidates: [],
+          adjudication: { seat: 1, roleId: '_1', hook: 'day', rules: '测试裁定', reminders: [], sources: ['s'] } }],
+        events: [],
+      }
+    },
+    resolve: () => ({ state: null, windows: [], events: [] }),
+    adjudicate: () => ({
+      state: null, windows: [],
+      events: [{ audience: 'public', data: { type: 'rule.effect', kind: 'game-over', data: { winner: 'evil' } } }],
+    }),
+  }
+  const started: string[] = []
+  const ended: string[] = []
+  const api = createTableApi({
+    profile: {
+      title: '裁定终局', seats,
+      start(now) {
+        const created = RuleMatch.start({ script: twoRoles.document, seats, binding, module }, now)
+        assert(created.ok)
+        return created.match
+      },
+    },
+    adjudicatorToken: 'end-judge', playerAgentToken: 'end-player',
+    onRoomStarted: roomId => started.push(roomId), onRoomEnded: roomId => ended.push(roomId),
+  })
+  api.server.listen(0, '127.0.0.1')
+  t.after(api.close)
+  await once(api.server, 'listening')
+  const port = (api.server.address() as { port: number }).port
+  const base = `http://127.0.0.1:${port}`
+  const roomId = api.startAllAiRoom('裁定终局')
+  const headers = { Authorization: 'Bearer end-judge', 'Content-Type': 'application/json' }
+  const body = { requestId: 'final-ruling', epoch: 0, action: { type: 'rule.adjudicate', windowId: 'judge-final',
+    ruling: { mode: 'normal', reason: '按规则结束', sources: ['s'], tools: [] } } }
+  const judge = async (payload: unknown) => await (await fetch(`${base}/internal/rooms/${roomId}/adjudicator/commands`, {
+    method: 'POST', headers, body: JSON.stringify(payload),
+  })).json() as Receipt
+  assert.equal((await judge(body)).ok, true)
+  assert.deepEqual(ended, [roomId])
+  assert.deepEqual(await judge(body), { ok: true, requestId: 'final-ruling', replayed: true }, '原裁定回执可重放')
+  assert.equal((await judge({ ...body, requestId: 'later-ruling' })).ok, false, '终局后不接受新裁定')
+  assert.equal((await judge({ ...body, action: { ...body.action, ruling: { ...body.action.ruling, reason: '改写原包' } } })).ok, false,
+    '同请求标识改内容不能冒充重放')
+})

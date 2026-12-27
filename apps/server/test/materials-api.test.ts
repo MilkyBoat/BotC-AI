@@ -7,6 +7,7 @@ import type { TableAction, TableView } from '../../../packages/contracts/src/tab
 import type { AdjudicatorMaterials, SeatMaterials } from '../../../packages/contracts/src/materials.ts'
 import { createTableApi } from '../src/table-api.ts'
 import { readLocalTableProfile } from '../src/profile-local.ts'
+import type { TableProfile } from '../../../packages/room/src/table.ts'
 
 const script = fileURLToPath(new URL('../../../data/script/%23梦殒春宵.json', import.meta.url))
 const library = fileURLToPath(new URL('../../../data/rule/roles.json', import.meta.url))
@@ -89,4 +90,57 @@ test('黯月初升十席：AI 玩家拿到完整的公开规则与角色卡，�
   assert.equal(materials.identity, undefined)
   assert.doesNotMatch(JSON.stringify(before), /grimoire|adjudication/)
   await assert.rejects(room.seat(1).read(), /HTTP 403/)
+})
+
+test('房间把公聊按所属白天留给裁定：杂耍艺人夜间只看本人前一白天，洗脑师只看当天', async () => {
+  const { TableRoom } = await import('../../../packages/room/src/table.ts')
+  const { RuleMatch } = await import('../../../packages/engine/src/rule-match.ts')
+  const { parseScriptJson } = await import('../../../packages/script-format/src/index.ts')
+  const parsed = parseScriptJson('[{"id":"_meta","name":"公开证据测试"},"_1","_2"]')
+  assert(parsed.ok)
+  const seats = [1, 2]
+  const binding = { moduleId: 'fixture.public-speech', version: '1' }
+  const book = {
+    format: 'table-book/1' as const, scriptName: '公开证据测试', rulesVersion: '1',
+    publicRules: ['公开规则'], winConditions: ['公开胜负'], roleCards: [],
+  }
+  const profile = (windows: (now: number) => unknown[]): TableProfile => ({
+    title: '公开证据测试', seats, book,
+    start(at: number) {
+      const module = {
+        binding, roleIds: ['_1', '_2'], assess: () => ({ outcome: 'covered' as const }),
+        initialize: (_: unknown, now: number) => ({ state: null, windows: windows(now),
+          events: [{ audience: 'public', data: { type: 'rule.effect', kind: 'phase', data: { phase: 'day', day: 1 } } }] }),
+        resolve: () => ({ state: null, windows: [], events: [] }),
+      }
+      const result = RuleMatch.start({ script: parsed.document, seats, binding, module: module as never }, at)
+      return result.ok ? result.match : null
+    },
+  })
+  let now = 1_000
+  const dayWindow = (now: number, roleId: string, id: string) => ({
+    id, actor: 'moderator', expiresAt: now + 600_000, candidates: [],
+    adjudication: { seat: 1, roleId, hook: 'day', sources: ['s'], rules: '依据公开话语裁定', reminders: [] },
+  })
+  const room = new TableRoom('ABCDEF', '公开证据测试', profile(now => [dayWindow(now, '3_53', 'w-1')]), true)
+  assert(room.startAllAi(now))
+  const chat = (seat: number, id: string, text: string) => room.command(seat, { requestId: id, epoch: 0,
+    action: { type: 'chat.public', text } }, now)
+  assert(chat(1, 'c1', '第一天一号猜二号是镇民').ok)
+  assert(chat(2, 'c2', '第一天二号跟话').ok)
+  const firstDay = room.adjudicatorView(now)?.materials as AdjudicatorMaterials
+  assert.deepEqual(firstDay.publicSpeech?.map(item => [item.from, item.text, item.day, item.at]), [
+    [1, '第一天一号猜二号是镇民', 1, now], [2, '第一天二号跟话', 1, now],
+  ])
+
+  // 夜晚（同样规则类型换成杂耍艺人）不出现在夜里的发言当成白天猜测。
+  const nightRoom = new TableRoom('ABCDEG', '夜间公开证据', profile(now => [{
+    id: 'w-night', actor: 'moderator', expiresAt: now + 600_000, candidates: [],
+    adjudication: { seat: 1, roleId: '3_61', hook: 'night', sources: ['s'], rules: '夜间核对白天猜测', reminders: [] },
+  }]), true)
+  assert(nightRoom.startAllAi(now))
+  assert(nightRoom.command(2, { requestId: 'night-chat', epoch: 0, action: { type: 'chat.public', text: '夜里的讨论' } }, now).ok)
+  const nightMaterials = nightRoom.adjudicatorView(now)?.materials as AdjudicatorMaterials
+  assert.equal(nightMaterials.adjudication?.hook, 'night')
+  assert.deepEqual(nightMaterials.publicSpeech, [], '夜间裁定不拿夜里的聊天当白天猜测')
 })

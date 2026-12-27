@@ -112,6 +112,7 @@ function prompt(snapshot: AgentRoomSnapshot, opportunity: Opportunity, roomId: s
         choices: chatChoices(opportunity.window).map(choice => choice.id),
         identity: identity?.data,
         perceivedIdentity: materials && 'identity' in materials ? materials.identity : undefined,
+        openingKnowledge: materials && 'openingKnowledge' in materials ? materials.openingKnowledge : undefined,
         messages: (evidence ? controls : ownMessages).slice(-12),
         evidence,
       })
@@ -139,6 +140,7 @@ function prompt(snapshot: AgentRoomSnapshot, opportunity: Opportunity, roomId: s
       candidates: window.candidates,
       question: window.prompt,
       perceivedIdentity: materials && 'identity' in materials ? materials.identity : undefined,
+      openingKnowledge: materials && 'openingKnowledge' in materials ? materials.openingKnowledge : undefined,
       identity: identity?.data,
       recent: rule.events.slice(-12),
       messages: evidence ? undefined : messages.slice(-12),
