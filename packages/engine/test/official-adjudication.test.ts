@@ -270,6 +270,24 @@ test('哲学家首夜获得钟表匠能力：当夜立即收到一次真实距�
   assert.equal(game.effects(1).filter(event => event.kind === 'clockmaker').length, 1, '次夜不再重复发放钟表匠距离')
 })
 
+test('哲学家复制女裁缝走本人同一路径：有效涡流时同异取反，玩家自己选人，限次不再重复', () => {
+  const game = fixture(sav, ['3_63', '3_48', '3_64', '3_62', '3_51'], [
+    set('dayNumber', 1), set('phase', 'night'), hook('firstNight', [1]), wait(), wait(),
+  ])
+  game.choose(1, '3_64')
+  // 复制的女裁缝与在场原角色同一路径：先本人选是否使用，再本人选两个不同目标。
+  const use = game.view(1).windows.find(window => window.candidates.some(candidate => candidate.id === '使用'))!
+  assert(use, '复制的女裁缝先由本人选择是否使用')
+  game.choose(1, '使用')
+  game.choose(1, '2')   // 2 号涡流（邪恶）
+  game.choose(1, '4')   // 4 号艺术家（善良）
+  const info = game.effects(1).filter(event => event.kind === 'seamstress')
+  assert.equal(info.length, 1, '只发一次女裁缝结果')
+  // 2 号邪恶、4 号善良，同异为 false；涡流有效时必须取反为 true。
+  assert.deepEqual(info[0]?.data, { targets: [2, 4], sameAlignment: true }, '有效涡流下同一路径取反后的答案')
+  assert(!game.effects(3).some(event => event.kind === 'seamstress'), '其他席位看不到')
+})
+
 test('哲学家醉酒来源跟随所选角色的持有者：原持有者换角后撤销，无关席位不受影响', () => {
   const game = fixture(sav, ['3_63', '3_52', '3_64', '3_61', '3_51'], [
     set('phase', 'night'), set('dayNumber', 2), hook('night', [1]), wait(), hook('night', [2]), wait(),
@@ -278,11 +296,12 @@ test('哲学家醉酒来源跟随所选角色的持有者：原持有者换角�
   game.choose(1, '3_64')
   const statuses = () => (game.view().grimoire as { players: { seat: number; roleId: string; statuses: string[] }[] }).players
   assert(statuses().find(player => player.seat === 3)?.statuses.includes('drunken'), '原持有者在场时醉酒')
-  // 复制到的女裁缝是裁定角色：当夜先给出一次带复制资料的裁定窗口，再继续本夜。
-  const copied = game.view().windows[0]!
-  assert.equal(copied.adjudication?.roleId, '3_63')
-  assert.match(copied.adjudication!.rules, /女裁缝/)
-  game.ruling('3_63', copied.adjudication!.hook, [], '当夜复制女裁缝按资料裁定，本次不改状态。')
+  // 复制到的女裁缝走本人既有步骤（选是否使用、两个目标），与在场原角色同一路径。
+  const use = game.view(1).windows.find(window => window.candidates.some(candidate => candidate.id === '使用'))!
+  assert(use, '复制的女裁缝先由本人选择是否使用')
+  game.choose(1, '使用')
+  game.choose(1, '2')
+  game.choose(1, '4')
   game.choose('moderator', '继续')
   // 麻脸巫婆把 3 号改成筑梦师：不再是该角色，来源醉酒随之撤销。
   const seatChoice = game.view(2).windows.find(w => w.candidates.some(c => c.id === '3'))!

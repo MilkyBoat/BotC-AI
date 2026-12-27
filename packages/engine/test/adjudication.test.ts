@@ -327,6 +327,21 @@ test('询问必须单独提交，混入其它工具整笔拒绝', () => {
   assert.equal(game.window().id, current.id)
 })
 
+test('哲学家只在复制到确实需要该阶段的能力时才保留裁定窗口，不出现空的 checkWin 分支', () => {
+  const philosopher = () => mediated('3_63', ['firstNight', 'night', 'day', 'death', 'afterDeath', 'checkWin'])
+  // 没有复制能力：checkWin、day、death 这些自己没有任何步骤的阶段不留空裁定窗口。
+  const empty = fixture([philosopher(), automatic('spare'), automatic('demon')], [hook('checkWin')])
+  assert.equal(empty.view().windows.length, 0, '没有特殊胜负能力时不留空 checkWin 窗口')
+  // 用小型角色夹具（不改变善良角色候选过滤）验证：复制到确实带 checkWin 的能力时窗口仍开。
+  const copyWin = mediated('copywin', ['checkWin'], { checkWin: [set('winBlocked', true)] })
+  const withCopy = fixture([philosopher(), copyWin, automatic('spare'), automatic('demon')],
+    [{ op: 'ability', target: 1, role: 'copywin' }, hook('checkWin')])
+  const window = withCopy.window()
+  assert.equal(window.adjudication?.roleId, '3_63')
+  assert.equal(window.adjudication?.hook, 'checkWin')
+  assert.match(window.adjudication!.rules, /获得能力 copywin/)
+})
+
 test('获得能力保留真实角色和阵营，后续裁定带被复制能力资料，撤销后恢复', () => {
   const copySource = 'script:copied-ability.json'
   const otherRoles = ordinary().map(role => role.id === 'demon' ? { ...role, sources: [source, copySource] } : role)

@@ -617,8 +617,10 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
         const mechanism = roles.get(copy ?? state.roster.get(tool.target)!)!
         // 复制到的能力若该阶段自己也由自动步骤执行（如钟表匠的首夜信息），当夜直接执行它的步骤。
         const copyAuto = Boolean(copy) && Boolean(mechanism.adjudication?.autoHooks?.includes(tool.hook as Hook))
+        // 女裁缝有本人的完整确定性步骤（本人选人、同异判断、涡流取反、限次），复制到她也走同一路径，不由主持自由编答案。
+        const copySteps = copy === '3_64' && mechanism.steps[tool.hook].length > 0
         // 复制到自动角色时直接跑该角色自己的步骤；带裁定资料的复制角色仍由裁定处理。
-        const runCopied = Boolean(copy) && (copyAuto || !mechanism.adjudication) && mechanism.steps[tool.hook].length > 0
+        const runCopied = Boolean(copy) && (copyAuto || copySteps || !mechanism.adjudication) && mechanism.steps[tool.hook].length > 0
         // 该阶段本来就由角色自动步骤执行的（如亡骨魔的夜间选目标），调度到的当夜也执行同一份步骤。
         const runAuto = !copy && Boolean(mechanism.adjudication?.autoHooks?.includes(tool.hook as Hook)) &&
           mechanism.steps[tool.hook].length > 0
@@ -789,6 +791,14 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
             const copied = state.abilities.has(seat) ? roles.get(state.abilities.get(seat)!) : undefined
             // 明确列为 autoHooks 的阶段由角色自身自动步骤执行，不走主持裁定。
             const auto = mechanism?.adjudication?.autoHooks?.includes(step.hook) && !state.abilities.has(seat)
+            // 哲学家自己不处理白天/死亡/胜负，这些阶段只为复制到的能力而保留：复制到的能力也不管时不留空白裁定窗口。
+            if (role === '3_63' && !mechanism?.steps[step.hook].length) {
+              const copyId = state.abilities.get(seat)
+              const copyRole = copyId ? roles.get(copyId) : undefined
+              const copyHandles = Boolean(copyRole &&
+                (copyRole.adjudication?.hooks.includes(step.hook) || copyRole.steps[step.hook].length))
+              if (!copyHandles) continue
+            }
             const mediated = !auto && (mechanism?.adjudication?.hooks.includes(step.hook) || copied?.adjudication?.hooks.includes(step.hook) ||
               copied?.steps[step.hook].length)
             const steps = auto ? mechanism?.steps[step.hook] : mechanism?.adjudication || copied ? [] : mechanism?.steps[step.hook]
