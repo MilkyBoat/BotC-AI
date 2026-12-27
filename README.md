@@ -8,16 +8,32 @@
 
 ## 当前状态
 
-已实现剧本 JSON 的导入、校验与回导出，实测过用户提交的《黯月初升》文件。房间核心已有权限、时限和提交回执测试。自动主持所需的可执行规则模块、联机界面和真实模型运行链路仍待接通。阶段、范围与验收标准见[项目目标与执行顺序](docs/00-project/README.md)。
+当前交付是[本机联机文字可玩版](docs/06-delivery/milestones/local-text-table.md)。可用标准剧本开房、入席，进行公聊、双方同意后的私聊、规则行动、提名投票和按席复盘。DeepSeek Harness 可托管 AI 空席和独立的私密说书人。
+
+《黯月初升》已有十席联机整局回放；真实模型新局已验证到首个白天。真实模型整局、真人混桌体验和手机跨设备联机仍待验收。
+
+## 本机试用
+
+需要 Node.js 24 和仓库锁定的 pnpm 11.25.0。先安装依赖、运行自动检查（不调用真实模型）：
 
 ```bash
-corepack enable
-pnpm install --frozen-lockfile
-pnpm check
-pnpm script:check "/path/to/剧本.json"
+corepack pnpm install --frozen-lockfile
+corepack pnpm check
 ```
 
-需要 Node.js 24 及 pnpm 11.25.0。
+要用真实模型开桌，在本机 `.env` 配置 `BOTC_MODEL`、`BOTC_MODEL_BASE_URL`、`BOTC_MODEL_API_KEY`。从仓库根目录分别启动房间服务和网页。以下端口可换成未占用的端口，两个命令中的房间服务端口须一致。
+
+```bash
+node --env-file=.env apps/server/src/main.ts './data/script/#黯月初升.json' \
+  --rules './data/rule/roles.json' --players 10 --port 3000 --dsh
+```
+
+```bash
+TABLE_SERVER_URL=http://127.0.0.1:3000 \
+  corepack pnpm --filter @evolving/web dev --port 5173 --strictPort
+```
+
+打开 [本机房间入口](http://127.0.0.1:5173)，创建房间、就绪并开局。开局才会启动模型。默认随机抽取阵容，复现指定阵容可加 `--seed 1`。无密钥的替身验证、裁定须知及本机开发者窗口见[房间联调指南](docs/06-delivery/tasks/NET-001.md#本地启动与联调)。不对外网开放本机调试入口。
 
 ## 从这里开始
 
@@ -29,4 +45,4 @@ pnpm script:check "/path/to/剧本.json"
 | 修改运行层、记忆、玩家或主持策略 | [Agent 设计](docs/02-architecture/agents/README.md) · [技术取舍](docs/07-decisions/agent-design.md) |
 | 回看历史实验和证据 | [研究记录](docs/08-research/README.md) · [决策索引](docs/07-decisions/README.md) |
 
-旧版可从 `archive/pre-evolving` 查看。实验记录保存在 `evolving-demo`。正式分支沿用仓库的 LICENSE。
+旧版和当前集成版分开维护；早期实验的固定提交见[研究记录](docs/08-research/README.md#可复核材料)。

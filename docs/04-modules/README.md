@@ -13,9 +13,10 @@
 | 房间和状态 | `packages/room`、`packages/game-state` | 会话与席位绑定，随后补持久化和重建。业务判定复用引擎。 |
 | 服务端 | `apps/server` | 同源会话、创建加入、可信时间、串行派发和网络投递。 |
 | 客户端 | `apps/web`、`packages/ui` | 响应式桌面、操作状态和可访问组件，先用 fixture 开发。 |
-| Agent | `apps/agent-worker`、`packages/agent-runtime` | 玩家、秘密规则裁定与公开主持共用轻量运行代码，分别隔离身份、上下文、窗口和取消；模型接入待 RUN-001，只接 API。 |
+| 智能体运行 | `apps/agent-worker`、`packages/agent-runtime` | 前者接入 DeepSeek Harness 和房间工具；后者提供共用决策接口、替身及直连模型联调。身份、上下文和工具按职责隔离。 |
 | 玩家与记忆 | `packages/agent-player`、`packages/agent-memory` | 自主策略、依据、承诺和可见事件压缩。 |
-| 主持 | `packages/agent-storyteller` | 公开调度与秘密规则裁定隔离；后者仅通过领域工具提出带依据的魔典事务。 |
+| 主持 | `packages/agent-storyteller`、`apps/agent-worker` | 公开调度与私密裁定隔离。当前公开侧只读；私密裁定通过领域工具提交，不能直接写魔典。 |
+| 本机开发者调试 | `apps/server`、`apps/web`、`apps/agent-worker` | 明确开启后可观察同房间的模型步骤和完整魔典，确认后可强制结束；不对玩家或外网开放。 |
 | 模拟与评测 | `packages/simulation` | 用权威入口运行试局。跟踪规则与行为指标。 |
 | 通信与语音 | `packages/communication`、`packages/voice` | Server 当前承担文字投递。保留后续音频位置，语音暂停。 |
 

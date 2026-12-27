@@ -1,5 +1,7 @@
 # PLAY-001 玩家与主持策略
 
+**当前状态：**已有玩家对话和私密裁定，公开主持目前只读。先补当次授权的本桌规则资料，再独立评估真人可感知的策略差异。[里程碑验收](../milestones/local-text-table.md#验收结果)
+
 玩家侧验收主动试探、隐藏或交换线索与可被反制的行动，主持侧验收查证机会、难度与节制。用真实局面及合法候选评估，保留真人评审。[发言和策略](../../07-decisions/agent-design.md#发言机会和策略差异) · [主持案例](../../07-decisions/agent-design.md#主持人的裁量案例)
 
 **前置** RUN-001 与 MEM-001。只修改 `packages/agent-player`、`packages/agent-storyteller` 及本任务测试。先用 [玩家策略](../../02-architecture/agents/player-policy.md) 与 [主持裁量](../../02-architecture/agents/moderator-policy.md) 生成固定输入与候选。候选模型通过 RUN-001 的 API 调用验证，记录隔离上下文中的合法动作、主动试探、修正承诺和对相同信息的不同策略，不预定具体模型或订阅通道。

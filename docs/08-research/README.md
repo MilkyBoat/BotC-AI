@@ -15,6 +15,8 @@
 
 第三轮总计 45 个 GPT-6-Luna high 隔离子会话。其中发言与投票 24 个、证据修正 9 个、多数压力 4 个、主持题组 8 个。Luna 是候选，试局结果不能外推为长期胜率或主持体验。模型实验使用 ChatGPT 额度。
 
+本机可玩版的回放、真实模型首夜及四席交流是后续联调，证据范围见[里程碑验收](../06-delivery/milestones/local-text-table.md#验收结果)，不与以下早期采样合计。
+
 ## 可复核材料
 
 报告与原始数据固定在实验提交 `a40ac9898bc37a1a06865727512451b7b4fcb1f5`。无需切换工作分支。
@@ -26,4 +28,4 @@ git show a40ac989:reports/third-round.md
 git show a40ac989:reports/third-criteria.md
 ```
 
-同一提交的 `reports/replay.html` 是历史回放。`reports/pilot.json`、`reports/round2.json`、`reports/luna.json`、`reports/third.json` 和 `reports/diagnostics.json` 保存实际实验数据。早期 Codex 空载和模拟请求探测来自本项目会话内的本机试验，未上传为可复跑的性能基准。相关测量值和限度记在[运行层取舍](../07-decisions/agent-design.md#轻量运行层)。
+同一提交的 `reports/replay.html` 是历史回放。`reports/pilot.json`、`reports/round2.json`、`reports/luna.json`、`reports/third.json` 和 `reports/diagnostics.json` 保存实际实验数据。早期 Codex 空载和模拟请求探测来自本项目会话内的本机试验，未上传为可复跑的性能基准。相关测量值和限度记在[运行层取舍](../07-decisions/agent-design.md#deepseek-harness-与直连对照)。
