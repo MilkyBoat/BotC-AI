@@ -76,8 +76,7 @@ function Grimoire({ value }: { value: Json }) {
 
 function DeveloperWindow() {
   const [room, setRoom] = useState('')
-  const [credential, setCredential] = useState('')
-  const [connection, setConnection] = useState<{ room: string; token: string } | null>(null)
+  const [connectedRoom, setConnectedRoom] = useState('')
   const [view, setView] = useState<DeveloperRoomView | null>(null)
   const [actor, setActor] = useState<RuleViewer>('moderator')
   const [decision, setDecision] = useState('')
@@ -85,22 +84,21 @@ function DeveloperWindow() {
   const [issue, setIssue] = useState('')
 
   useEffect(() => {
-    if (!connection) return
+    if (!connectedRoom) return
     const controller = new AbortController()
     let timer: number | undefined
-    const { room, token } = connection
     async function refresh() {
       try {
-        const response = await fetch(`/api/developer/rooms/${room}?actor=${actor}`, {
-          headers: { Authorization: `Bearer ${token}` }, credentials: 'omit', cache: 'no-store',
+        const response = await fetch(`/api/developer/rooms/${connectedRoom}?actor=${actor}`, {
+          credentials: 'omit', cache: 'no-store',
           signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]),
         })
         if (controller.signal.aborted) return
-        if ([401, 403, 404].includes(response.status)) {
+        if (response.status === 403 || response.status === 404) {
           const body = await response.json() as { message: string }
           if (!controller.signal.aborted) {
             setView(null)
-            setConnection(null)
+            setConnectedRoom('')
             setIssue(body.message)
           }
           return
@@ -118,7 +116,7 @@ function DeveloperWindow() {
     }
     void refresh()
     return () => { controller.abort(); window.clearTimeout(timer) }
-  }, [connection, actor])
+  }, [connectedRoom, actor])
 
   const agent = view?.agents.find(item => item.actor === actor)
   const sessions = new Map<string, DeveloperEvent>()
@@ -129,22 +127,20 @@ function DeveloperWindow() {
   return <div className="developer">
     <header className="topbar">
       <div><h1>开发者窗口</h1>{view && <span className="room-label">{view.title} · {view.roomId}</span>}</div>
-      {connection && <div className="connection"><span role="status">{issue || (view ? `已更新 ${time(view.capturedAt)}` : '连接中')}</span>
-        <button onClick={() => { setConnection(null); setView(null); setIssue('') }}>断开</button></div>}
+      {connectedRoom && <div className="connection"><span role="status">{issue || (view ? `已更新 ${time(view.capturedAt)}` : '连接中')}</span>
+        <button onClick={() => { setConnectedRoom(''); setView(null); setIssue('') }}>断开</button></div>}
     </header>
-    {!connection && <main className="access">
+    {!connectedRoom && <main className="access">
       <form className="panel" onSubmit={event => {
         event.preventDefault()
         const id = room.trim().toUpperCase()
         if (!/^[0-9A-F]{6}$/.test(id)) { setIssue('请输入六位房间号。'); return }
         setIssue(''); setActor('moderator'); setDecision('')
-        setConnection({ room: id, token: credential.trim() }); setCredential('')
+        setConnectedRoom(id)
       }}>
         <h2>观察本机对局</h2>
         <label htmlFor="developer-room">房间号</label>
         <input id="developer-room" value={room} onChange={event => setRoom(event.target.value)} autoComplete="off" required />
-        <label htmlFor="developer-token">开发者凭据</label>
-        <input id="developer-token" type="password" value={credential} onChange={event => setCredential(event.target.value)} autoComplete="off" required />
         <button className="primary" type="submit">连接</button>
         {issue && <p role="alert" className="error">{issue}</p>}
       </form>

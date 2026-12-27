@@ -22,12 +22,8 @@ try {
   } else {
     const port = Number(values.port)
     if (!Number.isInteger(port) || port < 1 || port > 65_535) throw new Error('端口需要是 1 到 65535 的整数')
-    const developerToken = values.developer ? process.env.BOTC_DEVELOPER_TOKEN?.trim() : undefined
-    if (values.developer && (!values.dsh || !developerToken || developerToken.length < 32 ||
-        developerToken === process.env.BOTC_MODEL_API_KEY?.trim())) {
-      throw new Error('--developer 需要 --dsh 和单独的 BOTC_DEVELOPER_TOKEN，至少 32 个字符')
-    }
-    const developer = developerToken ? createDeveloperRooms() : undefined
+    if (values.developer && !values.dsh) throw new Error('--developer 需要本机 --dsh 模式')
+    const developer = values.developer ? createDeveloperRooms() : undefined
     const trial = values.dsh ? createLocalTrial({ host: values.host, port, developer }) : undefined
     const profile = await readLocalTableProfile(script, values.rules, values)
     const roomOptions = trial ? {
@@ -39,7 +35,7 @@ try {
     }
     const { server, close: closeApi } = createTableApi({
       profile, ...roomOptions, publicHostToken: process.env.BOTC_PUBLIC_HOST_TOKEN,
-      ...(developer && developerToken ? { developer: { token: developerToken, rooms: developer } } : {}),
+      ...(developer ? { developer } : {}),
     })
     const close = () => {
       trial?.close()
