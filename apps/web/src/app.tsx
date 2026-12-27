@@ -148,7 +148,7 @@ function Table({ view, link, leave }: {
           <button className="quiet back" onClick={leave}>返回大厅</button>
           <h1>{view.title}</h1>
           <span className="room-code">房间 {view.roomId}</span>
-          {view.phase === 'playing' && <span className="room-phase">{phaseLabel(view)}</span>}
+          {view.phase !== 'lobby' && <span className="room-phase">{phaseLabel(view)}</span>}
         </div>
         <div className="top-actions">
           <span className={link === 'online' ? 'link-state online' : 'link-state'} role="status">
@@ -162,7 +162,7 @@ function Table({ view, link, leave }: {
     </header>
 
     <main className={view.phase === 'lobby' ? 'workspace waiting' : 'workspace'}>
-      <Participants view={view} submit={submit} disabled={busy} />
+      <Participants view={view} submit={submit} disabled={busy || view.phase === 'ended'} />
       {view.phase === 'lobby'
         ? <section className="panel lobby">
             <h2>等候开局</h2>
@@ -177,7 +177,7 @@ function Table({ view, link, leave }: {
             {feedback && <p role="status" className={feedback.ok ? 'feedback' : 'error'}>{feedback.message}</p>}
           </section>
         : <>
-            <Conversation view={view} submit={submit} disabled={busy} />
+            <Conversation view={view} submit={submit} disabled={busy || view.phase === 'ended'} />
             <RulePanel view={view} submit={submit} disabled={busy} />
             {feedback && <p role="status" className={feedback.ok ? 'feedback table-feedback' : 'error table-feedback'}
               >{feedback.message}</p>}

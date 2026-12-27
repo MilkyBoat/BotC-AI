@@ -54,7 +54,7 @@ export interface TableView {
   roomId: string
   title: string
   seatLimit: number
-  phase: 'lobby' | 'playing'
+  phase: 'lobby' | 'playing' | 'ended'
   viewer: number
   host: number
   epoch: number

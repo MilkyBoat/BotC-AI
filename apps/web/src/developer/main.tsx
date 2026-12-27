@@ -101,6 +101,8 @@ function DeveloperWindow() {
   const [decision, setDecision] = useState('')
   const [filter, setFilter] = useState<keyof typeof filters>('全部')
   const [issue, setIssue] = useState('')
+  const [ending, setEnding] = useState(false)
+  const [endIssue, setEndIssue] = useState('')
 
   useEffect(() => {
     if (!connectedRoom) return
@@ -143,12 +145,37 @@ function DeveloperWindow() {
   const current = sessions.has(decision) ? decision : [...sessions.keys()].at(-1)
   const timeline = agent?.events.filter(event => event.decisionId === current && filters[filter](event.event)) ?? []
 
+  async function endGame(roomId: string) {
+    if (!window.confirm(`结束房间 ${roomId} 的对局？本局会立即停止，并保留会话与魔典。`)) return
+    setEnding(true)
+    setEndIssue('')
+    try {
+      const response = await fetch(`/api/developer/rooms/${roomId}/end`, {
+        method: 'POST', credentials: 'omit', signal: AbortSignal.timeout(5000),
+      })
+      if (!response.ok) {
+        const body = await response.json() as { message: string }
+        setEndIssue(body.message)
+        return
+      }
+      setView(current => current?.roomId === roomId ? { ...current, phase: 'ended', worker: 'stopped' } : current)
+    } catch {
+      setEndIssue('结束请求未收到回执，请查看房间状态。')
+    } finally {
+      setEnding(false)
+    }
+  }
+
   return <div className="developer">
     <header className="topbar">
       <div><h1>开发者窗口</h1>{view && <span className="room-label">{view.title} · {view.roomId}</span>}</div>
       {connectedRoom && <div className="connection"><span role="status">{issue || (view ? `已更新 ${time(view.capturedAt)}` : '连接中')}</span>
-        <button onClick={() => { setConnectedRoom(''); setView(null); setIssue('') }}>断开</button></div>}
+        {view?.phase === 'playing' && <button className="error" disabled={ending}
+          onClick={() => void endGame(view.roomId)}>强制结束对局</button>}
+        {view?.phase === 'ended' && <span role="status">对局已结束</span>}
+        <button disabled={ending} onClick={() => { setConnectedRoom(''); setView(null); setIssue(''); setEndIssue('') }}>断开</button></div>}
     </header>
+    {endIssue && <p className="error" role="alert">{endIssue}</p>}
     {!connectedRoom && <main className="access">
       <form className="panel" onSubmit={event => {
         event.preventDefault()

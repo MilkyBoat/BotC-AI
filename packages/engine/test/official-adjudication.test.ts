@@ -40,7 +40,7 @@ function fixture(file: string, deal: string[], start: Step[]) {
   let now = 0
   const view = (viewer: RuleViewer = 'moderator', after = 0) => match.view(viewer, now, after)
   const effects = (viewer: RuleViewer = 'moderator', after = 0) => view(viewer, after).events.flatMap(event => event.data.type === 'rule.effect' ? [event.data] : [])
-  const effect = (kind: string) => effects().findLast(event => event.kind === kind)?.data
+  const effect = (kind: string, viewer: RuleViewer = 'moderator') => effects(viewer).findLast(event => event.kind === kind)?.data
   const ruling = (id: string, phase: string, tools: GrimoireTool[], reason: string, mode: RuleRuling['mode'] = 'normal') => {
     const current = view().windows[0]
     assert(current?.adjudication, `缺少 ${id} ${phase} 裁定窗口`)
@@ -69,6 +69,32 @@ function fixture(file: string, deal: string[], start: Step[]) {
 const bmr = '#黯月初升.json'
 const sav = '#梦殒春宵.json'
 const tb = '#暗流涌动.json'
+
+test('疯子首夜按感知恶魔决定是否选人，目标只告知真恶魔', () => {
+  const play = (perceived: string) => {
+    const game = fixture(bmr, ['2_31', '2_25', '2_37', '2_40', '2_43'], [
+      set('phase', 'night'), hook('firstNight', [1, 2]), wait(),
+    ])
+    game.ruling('2_31', 'setup', [{ op: 'perceived', target: 1, roleId: perceived, alignment: 'evil' }], '配置疯子的感知身份。')
+    game.ruling('2_31', 'firstNight', [{ op: 'message', audience: [2, 'moderator'], text: '1号是疯子。' }], '私下让真恶魔知道疯子是谁。')
+    return game
+  }
+  const looksLikePukka = play('2_25')
+  assert.equal(looksLikePukka.view(1).windows[0]?.prompt, '选择一名玩家')
+  assert.equal(looksLikePukka.view().windows.length, 0)
+  looksLikePukka.choose(1, '3')
+  assert.equal(looksLikePukka.view().windows[0]?.adjudication?.roleId, '2_25')
+  assert.deepEqual(looksLikePukka.effect('adjudicated-message', 2), { text: '1 号疯子今晚选择了 3 号玩家。' })
+  assert.equal(looksLikePukka.effect('adjudicated-message', 3), undefined)
+  assert.equal(looksLikePukka.effect('adjudicated-message', 1), undefined)
+  assert(!JSON.stringify(looksLikePukka.view().grimoire).includes('"poisoned"'))
+  assert.deepEqual((looksLikePukka.view().grimoire as { context: { woke: number[] } }).context.woke, [1])
+
+  const looksLikeShabaloth = play('2_24')
+  assert.equal(looksLikeShabaloth.view(1).windows.length, 0)
+  assert.equal(looksLikeShabaloth.view().windows[0]?.adjudication?.roleId, '2_25')
+  assert.deepEqual(looksLikeShabaloth.effect('adjudicated-message', 2), { text: '1号是疯子。' })
+})
 
 test('官方僵怖首次死亡保留真实存活及假死，第二次死亡结束对局', () => {
   const game = fixture(bmr, ['2_26', '2_43', '2_40', '2_45', '2_34'], [

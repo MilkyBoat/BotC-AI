@@ -77,6 +77,14 @@ export class RuleMatch<State> {
     return this.#earliestWindow()?.expiresAt ?? null
   }
 
+  stop(now: number): boolean {
+    if (this.#windows.size === 0 || !Number.isSafeInteger(now) || now < this.#lastTime) return false
+    this.#windows.clear()
+    this.#lastTime = now
+    this.#events.push({ audience: 'public', data: { type: 'rule.effect', kind: 'game-stopped', data: null } })
+    return true
+  }
+
   #resolveWindow(resolution: RuleResolution, now: number) {
     const transition = structuredClone(this.#resolve(structuredClone(this.#state), structuredClone(resolution), now))
     this.#commit(transition, now, resolution)

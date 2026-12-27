@@ -109,12 +109,14 @@ test('同一服务内默认逐局抽牌，指定种子时保留固定角色与�
   assert.deepEqual(await startRoom(fixedApi), await startRoom(fixedApi))
 })
 
-test('启用后本机只读开发者接口可凭房号查看会话与完整魔典', async t => {
+test('本机开发者可查看会话与魔典，并仅结束选中的对局', async t => {
   const rooms = createDeveloperRooms()
   const adjudicatorToken = 'fixture-moderator'
   const playerAgentToken = 'fixture-ai-player'
+  const stopped: string[] = []
   const api = await startApi({ profile: createFixtureProfile(true), developer: rooms, adjudicatorToken,
-    playerAgentToken, onRoomStarted: (room, seats) => rooms.start(room, seats) })
+    playerAgentToken, onRoomStarted: (room, seats) => rooms.start(room, seats),
+    onRoomEnded: room => { stopped.push(room); rooms.status(room, 'stopped') } })
   t.after(api.close)
   const { roomId, cookie } = await api.member('/api/rooms', '开发者入口测试')
   const url = `${api.base}/api/developer/rooms/${roomId}`
@@ -123,6 +125,7 @@ test('启用后本机只读开发者接口可凭房号查看会话与完整魔�
   assert.equal(differentHost.statusCode, 404)
   differentHost.resume()
   assert.equal((await fetch(url, { method: 'POST' })).status, 405)
+  assert.equal((await fetch(url + '/end', { method: 'POST' })).status, 409)
   assert.equal((await (await fetch(url)).json() as DeveloperRoomView).grimoire, null)
   assert((await api.command(roomId, cookie, 'ready', { type: 'room.ready', ready: true })).ok)
   assert((await api.command(roomId, cookie, 'start', { type: 'room.start' })).ok)
@@ -145,6 +148,26 @@ test('启用后本机只读开发者接口可凭房号查看会话与完整魔�
   assert.doesNotMatch(JSON.stringify(await api.view(roomId, cookie)), /grimoire|仅开发者可见的会话|裁定专属测试材料/)
   const { roomId: another } = await api.member('/api/rooms', '独立房间')
   assert.doesNotMatch(await (await fetch(`${api.base}/api/developer/rooms/${another}?actor=2`)).text(), /仅开发者可见的会话/)
+  const active = stream(api.base, roomId, cookie)
+  t.after(() => active.socket.terminate())
+  await until(() => active.frames.at(-1)?.phase === 'playing')
+  assert.equal((await fetch(url + '/end', { method: 'POST', headers: { Origin: 'https://unrelated.invalid' } })).status, 403)
+  assert.equal((await fetch(url + '/end')).status, 405)
+  assert.equal((await fetch(url + '/end', { method: 'POST' })).status, 200)
+  assert.equal((await fetch(url + '/end', { method: 'POST' })).status, 200)
+  assert.deepEqual(stopped, [roomId])
+  await until(() => active.frames.at(-1)?.phase === 'ended')
+  const player = active.frames.at(-1)
+  assert.deepEqual(player?.rule?.windows, [])
+  assert(player?.rule?.events.some(({ data }) => data.type === 'rule.effect' && data.kind === 'game-stopped'))
+  assert(!player?.rule?.events.some(({ data }) => data.type === 'rule.effect' && data.kind === 'game-over'))
+  assert.deepEqual(await api.command(roomId, cookie, 'later', { type: 'chat.public', text: '对局后的发送' }),
+    { ok: false, code: 'WRONG_PHASE', requestId: 'later' })
+  const ended = await (await fetch(`${url}?actor=2`)).json() as DeveloperRoomView
+  assert.equal(ended.phase, 'ended')
+  assert.equal(ended.worker, 'stopped')
+  assert.deepEqual(ended.grimoire, selected.grimoire)
+  assert.deepEqual(ended.agents[1]?.events, selected.agents[1]?.events)
 })
 
 test('两席各自收取房间投影，第三席替身行动，私聊与重连保留正确历史', async t => {

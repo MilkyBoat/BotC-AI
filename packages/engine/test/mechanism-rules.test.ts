@@ -228,6 +228,40 @@ test('half the living count puts a candidate on the block and dead voters spend 
   assert.deepEqual(game.effect('player-executed'), { player: 3 })
 })
 
+test('白天按公开存活人数设置提名截止，过期禁止新提名并结算已开始的投票', () => {
+  const definitions = [{ id: 'a' }, { id: 'b' }, { id: 'c' }, { id: 'dead' }, { id: 'demon', team: 'demon' }]
+  const newMatch = () => fixture(definitions, definitions.map(({ id }) => role(id)), undefined, [
+    set('alive', [1, 2, 3, 5]), set('apparentDead', [5]), set('phase', 'day'), call('day'),
+  ]).match
+  const match = newMatch()
+  const discussionDeadline = 120_000
+  const nominationDeadline = 180_000
+  const before = match.view(2, 0)
+  assert.deepEqual(before.events.find(({ data }) => data.type === 'rule.effect' && data.kind === 'phase')?.data,
+    { type: 'rule.effect', kind: 'phase', data: { day: 0, phase: 'day',
+      discussionEndsAt: discussionDeadline, nominationsEndAt: nominationDeadline } })
+  assert.equal(match.view(1, 0).windows[0]?.expiresAt, discussionDeadline)
+  const turn = match.view(1, discussionDeadline).windows[0]!
+  assert.equal(turn.expiresAt, nominationDeadline)
+  assert(match.dispatch(1, { epoch: 0, requestId: 'last-nomination',
+    action: { type: 'rule.choose', windowId: turn.id, candidateId: '3' } }, nominationDeadline - 1).ok)
+  for (const player of [1, 2, 3, 4, 5]) {
+    const at = nominationDeadline + player
+    const vote = match.view(player, at).windows[0]!
+    assert(match.dispatch(player, { epoch: 0, requestId: `vote-${player}`,
+      action: { type: 'rule.choose', windowId: vote.id, candidateId: '反对' } }, at).ok)
+  }
+  const publicEvents = match.publicView(nominationDeadline + 5).events
+  assert(publicEvents.some(({ data }) => data.type === 'rule.effect' && data.kind === 'ballot-result'))
+  assert.equal(publicEvents.filter(({ data }) => data.type === 'rule.effect' && data.kind === 'nomination-turn').length, 1)
+
+  const late = newMatch()
+  const lateTurn = late.view(1, discussionDeadline).windows[0]!
+  assert.deepEqual(late.dispatch(1, { epoch: 0, requestId: 'late',
+    action: { type: 'rule.choose', windowId: lateTurn.id, candidateId: '3' } }, nominationDeadline),
+  { ok: false, requestId: 'late', code: 'EXPIRED' })
+})
+
 test('nomination and after-vote hooks expose nominators and adjust valid votes', () => {
   const definitions = [{ id: 'a' }, { id: 'b' }, { id: 'c' }, { id: 'demon', team: 'demon' }]
   const game = fixture(definitions, [role('a', { nomination: [emit('nomination-data', [get('nominationActor'), get('nominationTarget')])],

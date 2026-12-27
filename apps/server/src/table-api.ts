@@ -34,6 +34,7 @@ interface ApiOptions {
   schedule?(run: () => void, delay: number): () => void
   attachAi?(seat: AiSeatInput): AiSeat
   onRoomStarted?(roomId: string, aiSeats: readonly number[]): void
+  onRoomEnded?(roomId: string): void
 }
 
 interface RoomEntry {
@@ -126,7 +127,7 @@ function invalidate(requestId: string): Receipt {
 
 export function createTableApi({
   profile, adjudicatorToken, playerAgentToken, publicHostToken, developer,
-  now = Date.now, schedule = defaultSchedule, attachAi, onRoomStarted,
+  now = Date.now, schedule = defaultSchedule, attachAi, onRoomStarted, onRoomEnded,
 }: ApiOptions) {
   if (playerAgentToken && playerAgentToken === adjudicatorToken) throw new Error('玩家和裁定凭据必须不同')
   if (publicHostToken && (publicHostToken === playerAgentToken || publicHostToken === adjudicatorToken)) {
@@ -267,19 +268,34 @@ export function createTableApi({
   async function handle(request: IncomingMessage, response: ServerResponse) {
     if (!sameOrigin(request)) throw new RequestFailure(403, 'CROSS_ORIGIN', '请从房间页面提交')
     const path = pathOf(request)
-    const developerRoute = /^\/api\/developer\/rooms\/([0-9A-F]{6})$/.exec(path)
+    const developerRoute = /^\/api\/developer\/rooms\/([0-9A-F]{6})(\/end)?$/.exec(path)
     if (developerRoute) {
       if (!developer || !isLoopback(request) || !/^(127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i.test(request.headers.host ?? '')) {
         throw new RequestFailure(404, 'NOT_FOUND', '本机服务未开放开发者接口')
       }
-      if (request.method !== 'GET') throw new RequestFailure(405, 'METHOD_NOT_ALLOWED', '开发者窗口只允许读取')
+      const end = developerRoute[2] !== undefined
+      if (request.method !== (end ? 'POST' : 'GET')) throw new RequestFailure(405, 'METHOD_NOT_ALLOWED', '此操作不支持请求方法')
       const roomId = developerRoute[1]!
       const entry = rooms.get(roomId)
       if (!entry) throw new RequestFailure(404, 'ROOM_NOT_FOUND', '未找到房间，请检查房号')
+      if (end) {
+        const alreadyEnded = entry.room.phase === 'ended'
+        if (!entry.room.forceEnd(now())) throw new RequestFailure(409, 'ROOM_NOT_ACTIVE', '只能结束正在进行的对局')
+        if (!alreadyEnded) {
+          arm(entry)
+          for (const ai of entry.ai) ai.stop()
+          entry.ai = []
+          onRoomEnded?.(roomId)
+          publish(entry)
+        }
+        send(response, 200, { phase: 'ended' })
+        return
+      }
       const observation = developer.get(roomId)
       const actor = new URL(request.url ?? '/', 'http://localhost').searchParams.get('actor') ?? 'moderator'
       send(response, 200, {
         roomId, title: profile.title, capturedAt: now(), worker: observation?.worker ?? 'waiting',
+        phase: entry.room.playing && entry.room.deadline === null ? 'ended' : entry.room.phase,
         ...(profile.roleNames ? { roleNames: profile.roleNames } : {}),
         agents: observation?.agents.map(agent => ({
           ...agent, events: String(agent.actor) === actor ? agent.events : [],

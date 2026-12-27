@@ -3,8 +3,8 @@ type Scalar = string | number | boolean | null
 export type Value = Scalar | Value[] | { [key: string]: Value }
 export type Expression = Scalar | Expression[] | { fn: Operation; args: Expression[] }
 export const operations = [
-  'get', 'actor', 'players', 'role', 'team', 'name', 'hasHook',
-  'eq', 'not', 'and', 'or', 'gt', 'gte', 'lt', 'lte', 'add', 'sub', 'mul', 'mod',
+  'get', 'actor', 'players', 'role', 'team', 'name', 'hasHook', 'now', 'roleActsFirstNight',
+  'eq', 'not', 'and', 'or', 'gt', 'gte', 'lt', 'lte', 'add', 'sub', 'mul', 'mod', 'min',
   'includes', 'append', 'remove', 'unique', 'take', 'count', 'at', 'record', 'field',
   'concat', 'indexOf', 'neighbors', 'distance', 'roleIds', 'roleTeam', 'roleName', 'alignment', 'active',
 ] as const
@@ -17,7 +17,7 @@ export type Hook = typeof hooks[number]
 export type Step =
   | { op: 'set'; key: Expression; value: Expression }
   | { op: 'emit'; audience: Expression; kind: string; data: Expression }
-  | { op: 'choose'; actor: Expression; candidates: Expression; save: string; timeoutMs: number; prompt?: Expression }
+  | { op: 'choose'; actor: Expression; candidates: Expression; save: string; timeoutMs: Expression; prompt?: Expression }
   | { op: 'if'; test: Expression; yes: Step[]; no: Step[] }
   | { op: 'loop'; test: Expression; steps: Step[] }
   | { op: 'each'; items: Expression; save: string; steps: Step[] }
@@ -32,7 +32,7 @@ export interface RoleMechanism {
   sources: string[]
   assumptions: string[]
   gaps: string[]
-  adjudication?: { rules: string; hooks: Hook[]; reminders: string[] }
+  adjudication?: { rules: string; hooks: Hook[]; reminders: string[]; playerFollowup?: Partial<Record<Hook, Step[]>> }
 }
 export interface BaseMechanisms {
   version: string
@@ -57,7 +57,7 @@ const ref = (name: string) => ({ $ref: `#/$defs/${name}` })
 const expression = ref('expression')
 const steps = arr(ref('step'))
 const step = (op: Step['op'], fields: Record<string, object> = {}) => obj({ op: enm([op]), ...fields })
-const choice = step('choose', { actor: expression, candidates: expression, save: str, timeoutMs: { type: 'integer' } })
+const choice = step('choose', { actor: expression, candidates: expression, save: str, timeoutMs: expression })
 
 const definitions = {
   expression: { anyOf: [
@@ -84,7 +84,13 @@ const roleSchema = (id: object, source: object) => ({
     sources: arr(source), assumptions: arr(str), gaps: arr(str) }),
   properties: { id, steps: obj(Object.fromEntries(hooks.map(hook => [hook, steps]))),
     sources: arr(source), assumptions: arr(str), gaps: arr(str),
-    adjudication: obj({ rules: { type: 'string', minLength: 1 }, hooks: { ...arr(enm(hooks)), minItems: 1, uniqueItems: true }, reminders: arr(str) }) },
+    adjudication: {
+      type: 'object', additionalProperties: false, required: ['rules', 'hooks', 'reminders'],
+      properties: {
+        rules: { type: 'string', minLength: 1 }, hooks: { ...arr(enm(hooks)), minItems: 1, uniqueItems: true }, reminders: arr(str),
+        playerFollowup: { type: 'object', additionalProperties: false, properties: Object.fromEntries(hooks.map(hook => [hook, steps])) },
+      },
+    } },
 })
 const gameSchema = obj({ version: str, contract: str, flows: arr(obj({ id: str, steps })) })
 

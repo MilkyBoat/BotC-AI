@@ -10,7 +10,7 @@
 | [NET-001 联机房间](tasks/NET-001.md) | 可领取 | `apps/server`、`packages/room` | FOUNDATION |
 | [WEB-001 玩家工作区](tasks/WEB-001.md) | 可领取 | `apps/web`、`packages/ui` | FOUNDATION。可先用替身。 |
 | [RUN-001 运行层](tasks/RUN-001.md) | 可领取；模型接入在本任务完善 Agent 时实现，仅 API | `apps/agent-worker`、`packages/agent-runtime` | FOUNDATION。三个职责共享运行代码、隔离权限；先直接用引擎替身测试。 |
-| [DEV-001 开发者窗口](tasks/NET-001.md#本机开发者窗口) | 本机只读入口 | `apps/server`、`apps/web`、`apps/agent-worker` | 本机 DSH。观察说书人、AI 玩家和规则引擎魔典。 |
+| [DEV-001 开发者窗口](tasks/NET-001.md#本机开发者窗口) | 本机调试入口 | `apps/server`、`apps/web`、`apps/agent-worker` | 本机 DSH。观察说书人、AI 玩家与魔典，支持结束试局。 |
 | [MEM-001 记忆](tasks/MEM-001.md) | 可领取 | `packages/agent-memory` | FOUNDATION。用可见事件 fixture。 |
 | [PLAY-001 玩家与主持](tasks/PLAY-001.md) | 待前置 | `packages/agent-player`、`packages/agent-storyteller` | RUN-001、MEM-001 |
 | [E2E-001 联机验收](tasks/E2E-001.md) | 待前置 | 浏览器联调与真人测试 | NET-001、WEB-001、RUN-001、RULE-001。真人 AI 体验验收另需 PLAY-001。 |

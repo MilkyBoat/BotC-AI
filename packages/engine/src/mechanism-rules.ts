@@ -29,9 +29,9 @@ export function readMechanismRules(value: unknown): MechanismRules {
     if (Array.isArray(expr)) { for (const item of expr) checkExpression(item); return }
     if (typeof expr !== 'object' || expr === null) return
     const { fn, args } = expr
-    const variadic = ['add', 'mul', 'and', 'or', 'concat']
-    const zero = ['actor', 'players', 'roleIds']
-    const unary = ['get', 'role', 'team', 'name', 'roleTeam', 'roleName', 'alignment', 'active', 'not', 'unique', 'count', 'record']
+    const variadic = ['add', 'mul', 'min', 'and', 'or', 'concat']
+    const zero = ['actor', 'players', 'roleIds', 'now']
+    const unary = ['get', 'role', 'team', 'name', 'roleTeam', 'roleName', 'alignment', 'active', 'not', 'unique', 'count', 'record', 'roleActsFirstNight']
     if ((!variadic.includes(fn) && args.length !== (zero.includes(fn) ? 0 : unary.includes(fn) ? 1 : 2)) ||
         (variadic.includes(fn) && !args.length)) throw new Error(`表达式 ${fn} 的参数数量无效`)
     for (const arg of args) checkExpression(arg)
@@ -39,14 +39,14 @@ export function readMechanismRules(value: unknown): MechanismRules {
   function check(steps: Step[]) {
     for (const step of steps) {
       for (const [key, expr] of Object.entries(step)) {
-        if (['value', 'audience', 'data', 'actor', 'candidates', 'prompt', 'test', 'items', 'players', 'player', 'role', 'alignment'].includes(key) ||
+        if (['value', 'audience', 'data', 'actor', 'candidates', 'prompt', 'test', 'items', 'players', 'player', 'role', 'alignment', 'timeoutMs'].includes(key) ||
             (step.op === 'set' && key === 'key')) checkExpression(expr as Expression)
       }
       if (step.op === 'set' && (typeof step.key !== 'string' && (typeof step.key !== 'object' || step.key === null || Array.isArray(step.key)) ||
           typeof step.key === 'string' && !step.key.trim())) throw new Error('状态变量键需要非空字符串或表达式')
       if (step.op === 'call' && !flows.has(step.flow)) throw new Error(`未定义流程 ${step.flow}`)
-      if (step.op === 'choose' && (step.timeoutMs <= 0 || step.timeoutMs > 86_400_000)) {
-        throw new Error('行动期限需要在 1 毫秒与 24 小时之间')
+      if (step.op === 'choose' && (step.timeoutMs === null || typeof step.timeoutMs !== 'object' || Array.isArray(step.timeoutMs))) {
+        assertChoiceDuration(step.timeoutMs)
       }
       if (step.op === 'each' || step.op === 'loop') check(step.steps)
       if (step.op === 'if') { check(step.yes); check(step.no) }
@@ -59,6 +59,10 @@ export function readMechanismRules(value: unknown): MechanismRules {
     }
     if (role.adjudication && !role.adjudication.rules.trim()) throw new Error(`角色 ${role.id} 缺少裁定资料`)
     for (const steps of Object.values(role.steps)) check(steps)
+    for (const [hook, steps] of Object.entries(role.adjudication?.playerFollowup ?? {})) {
+      if (!role.adjudication!.hooks.includes(hook as Hook)) throw new Error(`角色 ${role.id} 的玩家后续行动缺少 ${hook} 裁定`)
+      check(steps)
+    }
   }
   return value
 }
@@ -96,7 +100,7 @@ interface State {
   definitions: Map<string, { name: Value; team: Value; ability: string; firstNight: number; night: number }>
   frames: Frame[]
   nextWindow: number
-  choice: { window: RuleWindow; save: string; candidates: Map<string, Value> } | null
+  choice: { window: RuleWindow; save: string; candidates: Map<string, Value>; keepDeadline?: true } | null
   tokens: Map<string, { sourceSeat: number; roleId: string; target: number; label: string; value: Json; expires: EffectExpiry }>
   effects: Map<string, { sourceSeat: number; roleId: string; target: number; status: string; expires: EffectExpiry; policy: EffectPolicy }>
   winHolds: Map<number, string>
@@ -117,6 +121,11 @@ const list = (value: Value) => {
 const number = (value: Value) => {
   if (typeof value !== 'number' || !Number.isFinite(value)) throw new Error('规则表达式需要数字')
   return value
+}
+function assertChoiceDuration(value: Value): asserts value is number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0 || value > 86_400_000) {
+    throw new Error('行动期限需要在 1 毫秒与 24 小时之间')
+  }
 }
 
 export function createMechanismModule(input: unknown, deal: readonly string[]): RuleModule<State> {
@@ -169,16 +178,24 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
       }
     }
   }
-  function value(state: State, actor: number | null, expr: Expression): Value {
-    if (Array.isArray(expr)) return expr.map(item => value(state, actor, item))
+  function actsFirstNight(state: State, roleId: Value) {
+    const definition = typeof roleId === 'string' ? state.definitions.get(roleId) : undefined
+    return Boolean(definition && definition.firstNight > 0 && !readRoleTiming(definition.ability).skipGlobalFirstNight)
+  }
+
+  function value(state: State, actor: number | null, expr: Expression, now: number): Value {
+    if (Array.isArray(expr)) return expr.map(item => value(state, actor, item, now))
     if (typeof expr !== 'object' || expr === null) return expr
-    const args = expr.args.map(item => value(state, actor, item))
+    const args = expr.args.map(item => value(state, actor, item, now))
     const [a = null, b = null] = args
     switch (expr.fn) {
       case 'get': return a === 'publicAlive' ? list(state.variables.get('alive') ?? []).filter(seat => !statuses(state, 'apparentDead').includes(seat))
         : a === 'winHeld' ? state.winHolds.size > 0 : ['poisoned', 'drunken', 'disabled', 'protected', 'suppressed', 'abilityAfterDeath', 'apparentDead'].includes(String(a))
         ? statuses(state, String(a)) : state.variables.get(String(a)) ?? null
       case 'actor': return actor
+      case 'now': return now
+      case 'roleActsFirstNight': return actsFirstNight(state, a)
+      case 'min': return Math.min(...args.map(number))
       case 'players': return [...state.roster.keys()]
       case 'role': return typeof a === 'number' ? state.roster.get(a) ?? null : null
       case 'team': return typeof a === 'number' ? state.definitions.get(state.roster.get(a) ?? '')?.team ?? null : null
@@ -275,12 +292,17 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
     const copy = state.abilities.get(seat)
     const copied = copy ? roles.get(copy) : undefined
     const definition = copy ? state.definitions.get(copy) : undefined
+    const perceivedId = state.variables.get(`perceived:${seat}`)
+    const perceived = typeof perceivedId === 'string' && perceivedId !== roleId ? state.definitions.get(perceivedId) : undefined
+    const playerFollowup = role.adjudication?.playerFollowup?.[hook as Hook]
     return { id: `mechanism-${++state.nextWindow}`, actor: 'moderator', expiresAt: now + 600_000,
       candidates: [{ id: 'adjudicate', label: '提交工具裁定' }],
       adjudication: { seat, roleId, hook, sources: rulingSources(state, seat), rules: [role.adjudication?.rules ??
         `${String(state.definitions.get(roleId)?.name)}：${state.definitions.get(roleId)?.ability ?? ''}\n${role.assumptions.join('\n')}`,
-        ...(copied ? [`获得能力 ${copy}：${String(definition?.name)}。`, copied.adjudication?.rules ?? `${state.definitions.get(copy!)?.ability ?? ''}\n${copied.assumptions.join('\n')}`] : [])].join('\n'),
+        ...(copied ? [`获得能力 ${copy}：${String(definition?.name)}。`, copied.adjudication?.rules ?? `${state.definitions.get(copy!)?.ability ?? ''}\n${copied.assumptions.join('\n')}`] : []),
+        ...(perceived ? [`本人感知角色 ${perceived.name}（${perceivedId}）：${perceived.ability}；首夜顺位 ${perceived.firstNight}，后续夜晚顺位 ${perceived.night}。`] : [])].join('\n'),
         reminders: [...(role.adjudication?.reminders ?? []), ...role.gaps,
+          ...(playerFollowup ? ['本阶段由引擎在裁定后安排规则指定的本人选择。先提交本阶段通知，无需使用 ask。'] : []),
           ...(copied ? [...(copied.adjudication?.reminders ?? []), ...copied.gaps] : [])] } }
   }
   function pause(state: State, window: RuleWindow) {
@@ -310,6 +332,8 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
     const sources = rulingSources(state, context.seat)
     if (ruling.sources.some(source => !sources.includes(source))) return { issue: 'source' }
     if (ruling.tools.some(tool => tool.op === 'ask') && ruling.tools.length !== 1) return { issue: 'ask_alone' }
+    if (roles.get(context.roleId)?.adjudication?.playerFollowup?.[context.hook as Hook] &&
+        ruling.tools.some(tool => tool.op === 'ask')) return { issue: 'hook' }
     const owned = new Map([...state.tokens, ...state.effects].map(([id, token]) => [id, token.sourceSeat]))
     for (const [index, tool] of ruling.tools.entries()) {
       const operation = index + 1
@@ -495,7 +519,7 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
         state.frames.pop()
         continue
       }
-      const evaluate = (expr: Expression) => value(state, frame.actor, expr)
+      const evaluate = (expr: Expression) => value(state, frame.actor, expr, now)
       const push = (steps: Step[]) => state.frames.push({ steps, at: 0, actor: frame.actor })
       switch (step.op) {
         case 'grimoire': applyTool(state, step.tool, step.sourceSeat, step.roleId, events); break
@@ -550,11 +574,14 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
             candidates.set(String(option), option)
           }
           const prompt = step.prompt === undefined ? null : evaluate(step.prompt)
-          const window = { id: `mechanism-${++state.nextWindow}`, actor: actor as RuleViewer, expiresAt: now + step.timeoutMs,
+          const timeout = evaluate(step.timeoutMs)
+          assertChoiceDuration(timeout)
+          const window = { id: `mechanism-${++state.nextWindow}`, actor: actor as RuleViewer, expiresAt: now + timeout,
             ...(typeof prompt === 'string' ? { prompt } : {}), candidates: [...candidates].map(([id, option]) => ({
               id, label: typeof option === 'number' ? `${option} 号位` : String(state.definitions.get(id)?.name ?? id),
             })) }
-          state.choice = { window, save: step.save, candidates }
+          state.choice = { window, save: step.save, candidates,
+            ...(typeof step.timeoutMs === 'object' ? { keepDeadline: true } : {}) }
           break
         }
         case 'if':
@@ -634,7 +661,8 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
         const closedDay = state.variables.get('dayOpen') === false && suspended.dayOpen !== false
         const changedOwner = typeof owner === 'number' &&
           (suspended.ownerAlive && !alive(state, owner) || suspended.ownerRole !== state.roster.get(owner))
-        if (closedDay || changedOwner) {
+        const expiresAt = suspended.choice.keepDeadline ? suspended.window.expiresAt : now + 600_000
+        if (closedDay || changedOwner || expiresAt <= now) {
           state.variables.set(suspended.choice.save, null)
           if (closedDay) {
             const day = state.frames.findLastIndex(frame => frame.flow === 'day')
@@ -643,7 +671,7 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
           return advance(state, now, events)
         }
         state.choice = { ...suspended.choice, window: { ...suspended.window,
-          id: `mechanism-${++state.nextWindow}`, expiresAt: now + 600_000 } }
+          id: `mechanism-${++state.nextWindow}`, expiresAt } }
       }
     }
     let delivered = events
@@ -749,6 +777,7 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
         state.toolDepth++
         steps.push({ op: 'settled', check: !['setup', 'checkWin', 'beforeDeath', 'afterVote', 'nomination'].includes(context.hook) })
       }
+      steps.push(...(roles.get(context.roleId)?.adjudication?.playerFollowup?.[context.hook as Hook] ?? []))
       state.frames.push({ steps, at: 0, actor: context.seat })
       return advance(state, now, events)
     },

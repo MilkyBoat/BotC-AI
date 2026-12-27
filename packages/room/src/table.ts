@@ -12,7 +12,7 @@ export interface TableProfile {
   title: string
   roleNames?: Readonly<Record<string, string>>
   seats: readonly number[]
-  start(now: number): Pick<RuleMatch<never>, 'dispatch' | 'view' | 'publicView' | 'nextDeadline' | 'grimoireSnapshot'> | null
+  start(now: number): Pick<RuleMatch<never>, 'dispatch' | 'view' | 'publicView' | 'nextDeadline' | 'grimoireSnapshot' | 'stop'> | null
 }
 
 type ChatState = { invitedBy: number } | { active: true }
@@ -40,6 +40,7 @@ export class TableRoom {
   #externalAi: boolean
   #conversations = new Map<number, PendingConversation>()
   #publicSpeakerIndex = 0
+  #stopped = false
 
   constructor(id: string, name: string, profile: TableProfile, externalAi = false) {
     if (profile.seats.length === 0 || new Set(profile.seats).size !== profile.seats.length ||
@@ -55,6 +56,15 @@ export class TableRoom {
 
   get playing(): boolean { return this.#match !== null }
   get deadline(): number | null { return this.#match?.nextDeadline ?? null }
+  get phase(): TableView['phase'] { return this.#stopped ? 'ended' : this.playing ? 'playing' : 'lobby' }
+
+  forceEnd(now: number): boolean {
+    if (this.#stopped) return true
+    if (!this.#match?.stop(now)) return false
+    this.#stopped = true
+    this.#conversations.clear()
+    return true
+  }
 
   get aiSeats(): number[] {
     return [...this.#members.values()].filter(member => member.controller === 'ai').map(member => member.seat)
@@ -94,6 +104,7 @@ export class TableRoom {
     if (previous !== undefined) {
       return previous === payload ? { ok: true, requestId, replayed: true } : reject('REQUEST_CONFLICT')
     }
+    if (this.#stopped) return reject('WRONG_PHASE')
     if (action.type === 'rule.choose') {
       if (!this.#match) return reject('WRONG_PHASE')
       const receipt = this.#match.dispatch(seat, { ...command, action }, now)
@@ -154,7 +165,7 @@ export class TableRoom {
     return {
       roomId: this.id,
       title: this.#profile.title,
-      phase: this.playing ? 'playing' : 'lobby',
+      phase: this.phase,
       members: [...this.#members.values()].map(member => ({ ...member })),
       rule: this.#match?.publicView(now) ?? { cursor: 0, events: [] },
       messages: this.#events.flatMap(({ audience, data }) =>
@@ -223,7 +234,7 @@ export class TableRoom {
 
   #conversationPhase(now: number): number | null {
     const latest = this.#match?.publicView(now).events.findLast(({ data }) =>
-      data.type === 'rule.effect' && ['phase', 'day-start', 'night-start', 'game-over'].includes(data.kind))
+      data.type === 'rule.effect' && ['phase', 'day-start', 'night-start', 'game-over', 'game-stopped'].includes(data.kind))
     if (!latest || latest.data.type !== 'rule.effect') return null
     const { kind, data } = latest.data
     if (kind === 'day-start') return latest.cursor
@@ -317,7 +328,7 @@ export class TableRoom {
     const aiChatAvailable = this.#externalAi && this.#conversationPhase(now) !== null
     return {
       roomId: this.id, title: this.#profile.title, seatLimit: this.#profile.seats.length,
-      phase: this.playing ? 'playing' : 'lobby', viewer: seat, host: this.host, epoch: rule?.epoch ?? 0,
+      phase: this.phase, viewer: seat, host: this.host, epoch: rule?.epoch ?? 0,
       ...(this.#profile.roleNames ? { roleNames: this.#profile.roleNames } : {}),
       members: this.#profile.seats.flatMap(id => {
         const member = this.#members.get(id)

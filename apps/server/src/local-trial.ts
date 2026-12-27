@@ -48,16 +48,20 @@ export function createLocalTrial({ host, port, env = process.env, workerPath = d
       workers.set(roomId, worker)
       if (developer) {
         worker.on('message', message => developer.record(roomId, message))
-        worker.once('spawn', () => developer.status(roomId, 'running'))
+        worker.once('spawn', () => {
+          if (workers.get(roomId) === worker) developer.status(roomId, 'running')
+        })
       }
       worker.once('error', () => {
-        developer?.status(roomId, 'failed')
-        if (workers.delete(roomId) && !closing) console.error(`房间 ${roomId} 的 DSH 进程启动失败`)
+        if (workers.delete(roomId)) {
+          developer?.status(roomId, 'failed')
+          if (!closing) console.error(`房间 ${roomId} 的 DSH 进程启动失败`)
+        }
       })
       worker.once('exit', (code, signal) => {
-        developer?.status(roomId, code === 0 || closing ? 'stopped' : 'failed')
-        if (workers.delete(roomId) && !closing && code !== 0) {
-          console.error(`房间 ${roomId} 的 DSH 进程已退出（${code ?? signal}）`)
+        if (workers.delete(roomId)) {
+          developer?.status(roomId, code === 0 || closing ? 'stopped' : 'failed')
+          if (!closing && code !== 0) console.error(`房间 ${roomId} 的 DSH 进程已退出（${code ?? signal}）`)
         }
       })
     } catch {
@@ -66,16 +70,22 @@ export function createLocalTrial({ host, port, env = process.env, workerPath = d
     }
   }
 
+  function onRoomEnded(roomId: string) {
+    const worker = workers.get(roomId)
+    if (!worker) return
+    workers.delete(roomId)
+    developer?.status(roomId, 'stopped')
+    const timeout = setTimeout(() => worker.kill('SIGKILL'), 1500)
+    timeout.unref()
+    worker.once('exit', () => clearTimeout(timeout))
+    worker.kill('SIGTERM')
+  }
+
   function close() {
     if (closing) return
     closing = true
-    for (const worker of workers.values()) {
-      const timeout = setTimeout(() => worker.kill('SIGKILL'), 1500)
-      timeout.unref()
-      worker.once('exit', () => clearTimeout(timeout))
-      worker.kill('SIGTERM')
-    }
+    for (const roomId of workers.keys()) onRoomEnded(roomId)
   }
 
-  return { playerAgentToken, adjudicatorToken, onRoomStarted, close }
+  return { playerAgentToken, adjudicatorToken, onRoomStarted, onRoomEnded, close }
 }

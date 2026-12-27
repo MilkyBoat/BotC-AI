@@ -18,6 +18,19 @@ const actor = fn('actor')
 const append = (key: string, item: Expression) => set(key, fn('append', get(key), item))
 const present = (key: string) => fn('not', fn('eq', get(key), null))
 
+const lunaticFirstNight: Step[] = [when(fn('roleActsFirstNight', fn('get', fn('concat', 'perceived:', actor))), [
+  append('woke', actor),
+  { op: 'choose', actor, candidates: fn('players'), save: '2_31:simulated-target', timeoutMs: 120000, prompt: '选择一名玩家' },
+  when(present('2_31:simulated-target'), [
+    each(fn('players'), '2_31:notification-seat', [
+      when(fn('eq', fn('team', get('2_31:notification-seat')), 'demon'), [
+        { op: 'emit', audience: [get('2_31:notification-seat'), 'moderator'], kind: 'adjudicated-message',
+          data: fn('record', [['text', fn('concat', actor, ' 号疯子今晚选择了 ', get('2_31:simulated-target'), ' 号玩家。')]]) },
+      ]),
+    ]),
+  ]),
+])]
+
 function openingInformation(id: string, team: string): RoleMechanism['steps'] {
   const p = `${id}:p`, candidates = `${id}:candidates`, a = `${id}:a`, b = `${id}:b`, r = `${id}:role`
   const real = `${id}:real`, fake = `${id}:fake`, other = `${id}:other`, options = `${id}:roles`
@@ -154,8 +167,8 @@ const adjudicatedRoles: Record<string, { hooks: Hook[]; reminders: string[] }> =
   ] },
   '2_31': { hooks: ['setup', 'firstNight', 'night'], reminders: [
     'setup 用 perceived 指定本桌恶魔身份及感知 evil 阵营，保留真实疯子身份与真实阵营；先于本人身份投递，不把真实善良阵营泄露给本人。',
-    '首夜私下给疯子符合人数的假爪牙和任意三个善良伪装，并向真恶魔私下告知疯子身份。',
-    '按感知恶魔的夜序、目标数和蓄力条件取得疯子本人的选择，无真实伤害；真恶魔行动前私下收到疯子选择，可自行不同选择。',
+    '首夜按人数私下发放假爪牙和善良伪装，并向真恶魔私下告知疯子身份。首夜选人由引擎按感知恶魔的时机安排，选择无实际效果。',
+    '后续夜晚按感知恶魔的夜序、目标数和蓄力条件取得疯子本人的选择，无真实伤害；真恶魔行动前私下收到疯子选择，可自行不同选择。',
     '醉酒中毒不解除认知覆盖；不能把感知阵营写入真实 alignment，不能向公共投影泄露疯子。',
   ] },
   '2_30': { hooks: ['firstNight', 'afterDeath', 'night'], reminders: [
@@ -363,6 +376,7 @@ async function addOfficialAdjudication(library: RoleLibrary) {
         ...(definition.otherNightReminder ? [`其它夜晚原文：${String(definition.otherNightReminder)}`] : []),
         ...guidance.reminders, ...rulingReminders,
       ],
+      ...(mechanism.id === '2_31' ? { playerFollowup: { firstNight: lunaticFirstNight } } : {}),
     }
   }
 }

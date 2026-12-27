@@ -154,6 +154,7 @@ function phaseName(data: RuleData) {
 
 export function phaseLabel(view: TableView) {
   if (view.phase === 'lobby') return '等候开局'
+  if (view.phase === 'ended') return '对局已强制结束'
   const latest = view.rule?.events.findLast(({ data }) =>
     data.type === 'rule.effect' && (data.kind === 'phase' || data.kind === 'game-over'))?.data
   if (latest?.type !== 'rule.effect') return '对局进行中'
@@ -167,6 +168,7 @@ const effectTitles: Record<string, string> = {
   'day-start': '进入白天',
   'evil-bluffs': '诈称角色',
   'game-over': '对局结束',
+  'game-stopped': '对局已强制结束',
   identity: '身份更新',
   'night-start': '进入夜晚',
   'player-died': '玩家死亡',
@@ -206,6 +208,23 @@ function ruleLine(event: RuleEvent, view: TableView) {
   return detail ? `${effectTitles[event.kind] ?? event.kind}：${detail}` : effectTitles[event.kind] ?? event.kind
 }
 
+function DayCountdown({ discussionEndsAt, nominationsEndAt }: { discussionEndsAt?: number; nominationsEndAt: number }) {
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [])
+  const timeLeft = (deadline: number) => {
+    const seconds = Math.max(0, Math.ceil((deadline - now) / 1000))
+    return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
+  }
+  if (now >= nominationsEndAt) return <p className="seat-status">提名已截止</p>
+  return <p className="seat-status">
+    {discussionEndsAt !== undefined && now < discussionEndsAt && <>自动开始提名 {timeLeft(discussionEndsAt)} · </>}
+    提名截止 {timeLeft(nominationsEndAt)}
+  </p>
+}
+
 export function RulePanel({ view, disabled, submit }: PanelProps) {
   const log = view.rule?.events ?? []
   const identity = log.findLast(({ data }) => data.type === 'rule.effect' && data.kind === 'identity' &&
@@ -219,9 +238,11 @@ export function RulePanel({ view, disabled, submit }: PanelProps) {
   const bluffEvent = log.findLast(({ data }) => data.type === 'rule.effect' && data.kind === 'evil-bluffs')?.data
   const dayEvent = log.findLast(({ data }) => data.type === 'rule.effect' &&
     ['phase', 'game-over', 'nomination-turn', 'ballot-opened', 'ballot-result'].includes(data.kind))?.data
-  const dayStart = log.findLast(({ data }) => data.type === 'rule.effect' && data.kind === 'phase' && fields(data.data).phase === 'day')?.cursor ?? 0
+  const dayPhase = log.findLast(({ data }) => data.type === 'rule.effect' && data.kind === 'phase' && fields(data.data).phase === 'day')
+  const dayStart = dayPhase?.cursor ?? 0
+  const dayTiming = dayPhase?.data.type === 'rule.effect' ? fields(dayPhase.data.data) : {}
   const lastBallot = log.findLast(({ cursor, data }) => cursor > dayStart && data.type === 'rule.effect' && data.kind === 'ballot-result')?.data
-  const dayStatus = dayEvent?.type === 'rule.effect' && (dayEvent.kind === 'phase' && fields(dayEvent.data).phase === 'day'
+  const dayStatus = view.phase !== 'ended' && dayEvent?.type === 'rule.effect' && (dayEvent.kind === 'phase' && fields(dayEvent.data).phase === 'day'
     ? '自由讨论，等待房主开启提名。'
     : ['nomination-turn', 'ballot-opened', 'ballot-result'].includes(dayEvent.kind) ? ruleLine(dayEvent, view) : '')
   const messages = view.events.filter(isMessage)
@@ -240,6 +261,10 @@ export function RulePanel({ view, disabled, submit }: PanelProps) {
     <section className="panel inset" aria-labelledby="actions-title">
       <h2 id="actions-title">待处理动作</h2>
       {dayStatus && <p className="seat-status" role="status">{dayStatus}</p>}
+      {dayStatus && typeof dayTiming.nominationsEndAt === 'number' &&
+        <DayCountdown nominationsEndAt={dayTiming.nominationsEndAt}
+          {...(dayEvent?.type === 'rule.effect' && dayEvent.kind === 'phase' && typeof dayTiming.discussionEndsAt === 'number'
+            ? { discussionEndsAt: dayTiming.discussionEndsAt } : {})} />}
       {dayStatus && lastBallot && lastBallot !== dayEvent && <p className="seat-status">上轮投票 · {ruleLine(lastBallot, view)}</p>}
       {windows.length === 0 && <p className="empty">当前没有待提交的动作。</p>}
       {windows.map(window => <div className="rule-window" key={window.id}>

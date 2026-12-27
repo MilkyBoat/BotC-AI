@@ -1,4 +1,5 @@
 import type { Json, RuleViewer } from './rules.ts'
+import type { TableView } from './table.ts'
 
 export type DeveloperContent = {
   kind: 'input' | 'assistant' | 'arguments' | 'result'
@@ -25,6 +26,7 @@ export interface DeveloperAgent {
 export interface DeveloperRoomView {
   roomId: string
   title: string
+  phase: TableView['phase']
   capturedAt: number
   roleNames?: Readonly<Record<string, string>>
   worker: 'waiting' | 'running' | 'stopped' | 'failed'

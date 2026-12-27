@@ -9,7 +9,7 @@ referenceRoles 若存在，是本批剧本角色的 ID、名称、类别、技�
 目标信息技能不要枚举玩家所有二元组合×角色池，这会在15人超过解释器5000步骤限制。先确定可用真实目标，再由主持依次选目标、另一个不同玩家和合适角色，最后给玩家私有结构化信息；合法错误信息也分段选，不能把合法选项拼成组合字符串穷举。真实角色登记需要处理间谍和陌客（池内存在才判断），每个角色整个阶段的自动步骤应在15人下低于5000步。
 set.key 可为表达式。get 读取共享变量，缺失为 null。每席持久状态用 concat(角色ID,冒号,actor(),冒号,状态名) 作为 key；临时变量也用角色 ID 前缀，避免角色间冲突。each 的 save 是临时变量名。基础共享状态严格按 gameContract，不自创其他角色未读取的全局状态。steps 中不能使用普通对象作为表达式，必须用 record。
 
-choose 的 actor 是 actor() 或字符串 moderator；candidates 只能唯一数字或非空字符串列表，不能含对象/数组/null。结果存入 save，超时是 null，空候选跳过，后续必须处理 null。默认 timeoutMs 120000。玩家收到私密信息受众 [actor(),"moderator"]，公开行为用 public；身份、个人投票、夜间目标不得作为公开事件。hook 对玩家列表触发阶段，track 通常 null。
+choose 的 actor 是 actor() 或字符串 moderator；candidates 只能唯一数字或非空字符串列表，不能含对象/数组/null。结果存入 save，超时是 null，空候选跳过，后续必须处理 null。默认 timeoutMs 120000，可用表达式计算剩余时间，now() 读取服务端当前时间。玩家收到私密信息受众 [actor(),"moderator"]，公开行为用 public；身份、个人投票、夜间目标不得作为公开事件。hook 对玩家列表触发阶段，track 通常 null。
 
 team 是角色类别，alignment 是独立善恶阵营。所有镇民信息技能必须检查 get("vortox")：涡流在场并生效时信息强制错误，即使该镇民醉酒中毒，也不能给正确答案；涡流 setup/阶段检查设置该共享布尔值，死亡或能力失效时撤销。爪牙互认不是镇民信息，不受影响。
 assign{player,role}只变角色不改阵营，setAlignment{player,alignment}明确改阵营。酒鬼/疯子的感知角色在 setup 设置 perceived:<席位>；真实身份不能发给本人。active 检查存活、poisoned/drunken/disabled；酒鬼在 setup 加入 disabled，不能把感知技能当真实技能执行。信息技能失效仍须有由主持选择的合法信息候选；非信息技能必须检查 active。suppressed 是当夜不醒来，不等于醉酒中毒。玩家不能收到自身醉酒中毒的真相。

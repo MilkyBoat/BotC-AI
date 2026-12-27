@@ -28,7 +28,7 @@ try {
     const profile = await readLocalTableProfile(script, values.rules, values)
     const roomOptions = trial ? {
       adjudicatorToken: trial.adjudicatorToken, playerAgentToken: trial.playerAgentToken,
-      onRoomStarted: trial.onRoomStarted,
+      onRoomStarted: trial.onRoomStarted, onRoomEnded: trial.onRoomEnded,
     } : {
       attachAi: createSimulatedPlayer, adjudicatorToken: process.env.BOTC_ADJUDICATOR_TOKEN,
       playerAgentToken: process.env.BOTC_PLAYER_AGENT_TOKEN,
