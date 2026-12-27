@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { DeveloperEvent, DeveloperRoomView } from '../../../../packages/contracts/src/developer.ts'
 import type { Json, RuleViewer } from '../../../../packages/contracts/src/rules.ts'
+import { buildTimeline, mergeDeveloperViews } from './timeline.ts'
+import type { TimelineCategory, TimelineItem } from './timeline.ts'
 import './styles.css'
 
 const labels: Record<string, string> = {
@@ -93,6 +95,57 @@ function Grimoire({ value, roleNames }: { value: Json; roleNames: DeveloperRoomV
   </section>
 }
 
+const timelineFilters: { key: 'all' | TimelineCategory; label: string }[] = [
+  { key: 'all', label: '全部' },
+  { key: 'chat', label: '对话' },
+  { key: 'ruling', label: '说书人' },
+  { key: 'skill', label: '技能与结算' },
+  { key: 'system', label: '规则结算' },
+]
+
+function timeLabel(item: TimelineItem): string {
+  if (item.timeKind === 'snapshot') return `读取于 ${time(item.at)}`
+  if (item.timeKind === 'message') return `消息时间 ${time(item.at)}`
+  if (item.timeKind === 'receipt') return `回执时间 ${time(item.at)}`
+  return `事件时间 ${time(item.at)}`
+}
+
+function TimelineRow({ item }: { item: TimelineItem }) {
+  return <article className={`timeline-item ${item.category}`}>
+    <header>
+      <time dateTime={new Date(item.at).toISOString()}>{timeLabel(item)}</time>
+      <span className="timeline-source">{item.source}</span>
+      {item.round && <span className="timeline-round">{item.round}</span>}
+      {item.status && <span className="timeline-status">{item.status}</span>}
+    </header>
+    <strong>{item.title}</strong>
+    {item.text && <p className="timeline-text">{item.text}</p>}
+    {item.note && <p className="timeline-note">{item.note}</p>}
+    {item.detail && <pre className="timeline-detail">{item.detail}</pre>}
+  </article>
+}
+
+function Timeline({ view }: { view: DeveloperRoomView | null }) {
+  const [category, setCategory] = useState<'all' | TimelineCategory>('all')
+  const items = buildTimeline(view)
+  const visible = category === 'all' ? items : items.filter(item => item.category === category)
+  return <section className="panel timeline" aria-labelledby="timeline-title">
+    <header className="panel-heading"><h2 id="timeline-title">对局时间线</h2>
+      <span>{items.length ? `共 ${items.length} 条` : ''}</span>
+    </header>
+    <p className="note timeline-scope" role="note">开发者会话可见范围：只显示已开启本机开发者记录后收集到的会话和动作，每个角色最多保留最近 180 条，可能缺早期记录；这不是完整房间回放，也不会显示没有进入会话的真人对话。</p>
+    <nav className="filters timeline-filters" aria-label="对局时间线筛选">
+      {timelineFilters.map(item => <button key={item.key} aria-pressed={category === item.key}
+        onClick={() => setCategory(item.key)}>{item.label}</button>)}
+    </nav>
+    {visible.length === 0 && <p className="empty">{items.length
+      ? '这个分类暂无记录。'
+      : view ? '暂未收到可读的对话、技能或规则记录；连接后页面会继续刷新。' : '连接房间后显示。'}</p>}
+    <div className="timeline-list">{visible.map(item => <TimelineRow key={item.id} item={item} />)}</div>
+    <p className="note timeline-footnote">只展示页面已收到的授权记录。已受理内容取自模型提交参数，受理状态取自服务端回执。“玩家自述”仅是发言，不代表事实；“会话快照”是模型当时收到的资料，时间按读取时记录，可能不完整。</p>
+  </section>
+}
+
 function DeveloperWindow() {
   const [room, setRoom] = useState('')
   const [connectedRoom, setConnectedRoom] = useState('')
@@ -110,13 +163,12 @@ function DeveloperWindow() {
     let timer: number | undefined
     async function refresh() {
       try {
-        const response = await fetch(`/api/developer/rooms/${connectedRoom}?actor=${actor}`, {
-          credentials: 'omit', cache: 'no-store',
-          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]),
-        })
+        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(5000)])
+        const base = `/api/developer/rooms/${connectedRoom}`
+        const first = await fetch(`${base}?actor=moderator`, { credentials: 'omit', cache: 'no-store', signal })
         if (controller.signal.aborted) return
-        if (response.status === 403 || response.status === 404) {
-          const body = await response.json() as { message: string }
+        if (first.status === 403 || first.status === 404) {
+          const body = await first.json() as { message: string }
           if (!controller.signal.aborted) {
             setView(null)
             setConnectedRoom('')
@@ -124,12 +176,20 @@ function DeveloperWindow() {
           }
           return
         }
-        if (!response.ok) throw new Error()
-        const next = await response.json() as DeveloperRoomView
-        if (!controller.signal.aborted) {
-          setView(next)
-          setIssue('')
-        }
+        if (!first.ok) throw new Error()
+        const initial = await first.json() as DeveloperRoomView
+        const actors = initial.agents.map(item => item.actor).filter(item => item !== 'moderator')
+        const responses = await Promise.allSettled(actors.map(item =>
+          fetch(`${base}?actor=${encodeURIComponent(String(item))}`, { credentials: 'omit', cache: 'no-store', signal })))
+        const extras = await Promise.all(responses.map(async result => {
+          if (result.status !== 'fulfilled' || !result.value.ok) return null
+          return await result.value.json() as DeveloperRoomView
+        }))
+        if (controller.signal.aborted) return
+        const merged = mergeDeveloperViews([initial, ...extras.filter((item): item is DeveloperRoomView => item !== null)])
+        if (!merged) throw new Error()
+        setView(merged)
+        setIssue('')
       } catch {
         if (!controller.signal.aborted) setIssue('连接暂时中断，正在重连。')
       }
@@ -137,7 +197,7 @@ function DeveloperWindow() {
     }
     void refresh()
     return () => { controller.abort(); window.clearTimeout(timer) }
-  }, [connectedRoom, actor])
+  }, [connectedRoom])
 
   const agent = view?.agents.find(item => item.actor === actor)
   const sessions = new Map<string, DeveloperEvent>()
@@ -191,30 +251,37 @@ function DeveloperWindow() {
         {issue && <p role="alert" className="error">{issue}</p>}
       </form>
     </main>}
-    {view && <main className="workspace">
-      <aside className="panel agents" aria-label="说书人与 AI 玩家">
-        <header className="panel-heading"><h2>说书人与 AI</h2><span>{workerLabel[view.worker]}</span></header>
-        {view.agents.length === 0 && <p className="empty">开局后显示会话。</p>}
-        {view.agents.map(item => <button key={item.actor} aria-pressed={actor === item.actor} onClick={() => { setActor(item.actor); setDecision('') }}>
-          {actorLabel(item.actor)}<span>{view.worker !== 'running' ? workerLabel[view.worker] : item.active ? '行动中' : '等待行动'}</span>
-        </button>)}
-      </aside>
-      <section className="panel session" aria-labelledby="session-title">
-        <header className="panel-heading"><h2 id="session-title">{actorLabel(actor)}的会话</h2>
-          <select aria-label="行动窗口" value={sessions.has(decision) ? decision : ''} onChange={event => setDecision(event.target.value)}>
-            <option value="">跟随最新窗口</option>
-            {[...sessions.values()].reverse().map(event => <option key={event.decisionId} value={event.decisionId}>
-              {event.windowId} · {time(event.at)}
-            </option>)}
-          </select>
-        </header>
-        <nav className="filters" aria-label="会话记录筛选">
-          {(Object.keys(filters) as (keyof typeof filters)[]).map(label => <button key={label} aria-pressed={filter === label} onClick={() => setFilter(label)}>{label}</button>)}
-        </nav>
-        {timeline.length === 0 && <p className="empty">{sessions.size ? '这个窗口暂无此类记录。' : '暂未收到该角色的会话记录。'}</p>}
-        {timeline.map((event, index) => <Observation key={`${event.decisionId}-${event.at}-${event.event}-${index}`} event={event} />)}
-        {!!agent?.discarded && <p className="note archive-note">保留最近 180 条记录，较早的 {agent.discarded} 条已清理。</p>}
-      </section>
+
+    {view && <main className="developer-main">
+      <section className="timeline-section"><Timeline view={view} /></section>
+      <details className="panel raw-log">
+        <summary>底层会话与工具日志（按角色与窗口查看）</summary>
+        <div className="raw-grid">
+          <aside className="panel agents" aria-label="说书人与 AI 玩家">
+            <header className="panel-heading"><h2>说书人与 AI</h2><span>{workerLabel[view.worker]}</span></header>
+            {view.agents.length === 0 && <p className="empty">开局后显示会话。</p>}
+            {view.agents.map(item => <button key={item.actor} aria-pressed={actor === item.actor} onClick={() => { setActor(item.actor); setDecision('') }}>
+              {actorLabel(item.actor)}<span>{view.worker !== 'running' ? workerLabel[view.worker] : item.active ? '行动中' : '等待行动'}</span>
+            </button>)}
+          </aside>
+          <section className="panel session" aria-labelledby="session-title">
+            <header className="panel-heading"><h2 id="session-title">{actorLabel(actor)}的会话</h2>
+              <select aria-label="行动窗口" value={sessions.has(decision) ? decision : ''} onChange={event => setDecision(event.target.value)}>
+                <option value="">跟随最新窗口</option>
+                {[...sessions.values()].reverse().map(event => <option key={event.decisionId} value={event.decisionId}>
+                  {event.windowId} · {time(event.at)}
+                </option>)}
+              </select>
+            </header>
+            <nav className="filters" aria-label="会话记录筛选">
+              {(Object.keys(filters) as (keyof typeof filters)[]).map(label => <button key={label} aria-pressed={filter === label} onClick={() => setFilter(label)}>{label}</button>)}
+            </nav>
+            {timeline.length === 0 && <p className="empty">{sessions.size ? '这个窗口暂无此类记录。' : '暂未收到该角色的会话记录。'}</p>}
+            {timeline.map((event, index) => <Observation key={`${event.decisionId}-${event.at}-${event.event}-${index}`} event={event} />)}
+            {!!agent?.discarded && <p className="note archive-note">保留最近 180 条记录，较早的 {agent.discarded} 条已清理。</p>}
+          </section>
+        </div>
+      </details>
       <Grimoire value={view.grimoire} roleNames={view.roleNames} />
     </main>}
   </div>
