@@ -323,9 +323,10 @@ const adjudicatedRoles: Record<string, { hooks: Hook[]; reminders: string[] }> =
   ] },
   '3_50': { hooks: ['afterDeath'], reminders: [
     '配置 -1 外来者已由开局抽签处理（无外来者可减时不补镇民），本角色没有 setup 裁定窗口，发牌后不得再调整角色或阵营。每晚击杀目标由亡骨魔本人自动窗口选择，随后由引擎按同一目标执行 kill，原因 demon；未作答或超时则不产生死亡。',
-    '真正杀死爪牙时建立该死爪牙的 abilityAfterDeath effect，并使该爪牙一侧最近的镇民中毒，可选死镇民，跳过非镇民；逐个独立记录来源。',
-    '死爪牙保留原能力和正式夜序，schedule 重入队；爪牙自己醉酒中毒暂停能力，变非爪牙撤销其保留及对应毒。',
-    '亡骨魔死亡、换角色或失能时暂停或撤销相应毒与保留能力，恢复后复核；不能只对最后一个死爪牙生效。',
+    '真正杀死爪牙时由引擎自动为该死爪牙建立 abilityAfterDeath 和来源为本次亡骨魔的保留效果；按真实角色类别计算该死爪牙顺、逆方向最近的镇民（可含死者、跳过非镇民），唯一候选自动中毒，两名候选由主持从该列表选择，禁止改选其它座位。',
+    '死爪牙保留原能力；死亡后的夜间能力仍由主持按原角色规则裁定。',
+    '死爪牙保留原能力和正式夜序；爪牙自己醉酒中毒时暂停保留与对应毒，变非镇民撤销其保留及对应毒。',
+    '亡骨魔失能时暂停相应毒与保留能力，恢复后复核；变角色后撤销。每个死爪牙独立维护，不影响其它来源的效果。',
   ] },
   '3_49': { hooks: ['setup', 'night', 'afterDeath', 'checkWin'], reminders: [
     'setup 和每次角色变化后，按诺-达鲺位置两侧最近镇民施加独立毒源，死镇民也算，跳过非镇民；目标变非镇民立即重新计算。',
@@ -468,16 +469,56 @@ export function applySnakeCharmerFirstNight(library: RoleLibrary) {
   snake.adjudication.reminders.splice(3, 0, '首夜由引擎提供本人座位选择并结算；以下主持提示仅供后续夜晚。')
 }
 
-/** 亡骨魔每夜目标改由本人自动窗口选择，引擎按同一目标结算；仅 afterDeath 仍走主持。 */
+/** 亡骨魔每夜目标由本人自动选择；真正杀死爪牙后的保留和邻近镇民中毒由引擎结算。 */
 function applyVigormortisAuto(library: RoleLibrary) {
   const role = library.roles.find(item => item.mechanism.id === '3_50')
   if (!role?.mechanism.adjudication) return
-  role.mechanism.adjudication.autoHooks = ['night']
-  role.mechanism.adjudication.hooks = role.mechanism.adjudication.hooks.filter(hook => hook !== 'night')
+  role.mechanism.adjudication.autoHooks = ['night', 'afterDeath']
+  role.mechanism.adjudication.hooks = role.mechanism.adjudication.hooks.filter(hook => hook !== 'night' && hook !== 'afterDeath')
   const choose = role.mechanism.steps.night.find(step => step.op === 'choose')
   if (choose?.op === 'choose') {
     choose.prompt = '亡骨魔，请选择今晚要杀死的玩家（可选任意玩家，包括自己；不行动可等待超时）'
   }
+  const minion = get('3_50:vigor-minion')
+  const townsfolk = get('3_50:vigor-townsfolk')
+  const left = get('3_50:vigor-left')
+  const right = get('3_50:vigor-right')
+  const candidates = get('3_50:vigor-candidates')
+  const chosen = get('3_50:vigor-chosen')
+  const poison = (side: 'ccw' | 'cw'): Step => ({ op: 'effect',
+    id: fn('concat', '3_50:vigor-poison:', minion, side === 'ccw' ? ':ccw' : ':cw'), target: chosen,
+    status: 'poisoned', expires: null, policy: 'source-active' })
+  role.mechanism.steps.afterDeath = [
+    when(fn('and', fn('eq', get('deathCause'), 'demon'), fn('eq', get('deathActor'), actor),
+      fn('not', fn('includes', get('alive'), get('victim'))), fn('eq', fn('team', get('victim')), 'minion'),
+      fn('not', fn('includes', get('suppressed'), actor))), [
+      set('3_50:vigor-minion', get('victim')),
+      { op: 'effect', id: fn('concat', '3_50:retain:', minion), target: minion,
+        status: 'abilityAfterDeath', expires: null, policy: 'source-active' },
+      set('3_50:vigor-townsfolk', []),
+      each(fn('players'), '3_50:vigor-p', [
+        when(fn('eq', fn('team', get('3_50:vigor-p')), 'townsfolk'), [append('3_50:vigor-townsfolk', get('3_50:vigor-p'))]),
+      ]),
+      set('3_50:vigor-left', fn('nearest', minion, townsfolk, -1)),
+      set('3_50:vigor-right', fn('nearest', minion, townsfolk, 1)),
+      set('3_50:vigor-candidates', fn('unique', fn('remove', fn('remove', [left, right], null), null))),
+      set('3_50:vigor-chosen', null),
+      when(fn('eq', fn('count', candidates), 1), [set('3_50:vigor-chosen', fn('at', candidates, 0))]),
+      when(fn('gt', fn('count', candidates), 1), [
+        { op: 'choose', actor: 'moderator', candidates, save: '3_50:vigor-chosen', timeoutMs: 120000,
+          prompt: '亡骨魔杀死了爪牙。请从该爪牙顺、逆方向最近的镇民中选择一名使其中毒。' },
+      ]),
+      when(fn('not', fn('eq', chosen, null)), [
+        when(fn('eq', chosen, left), [poison('ccw')]),
+        when(fn('not', fn('eq', chosen, left)), [poison('cw')]),
+      ]),
+    ]),
+  ]
+  role.mechanism.assumptions = [
+    '初始外来者减少一名且不低于零由发牌配置处理。',
+    '每晚击杀目标由本人自动窗口选择；真正杀死存活爪牙后建立该死爪牙的保留能力效果，并按真实角色类别从顺、逆方向最近的镇民中结算一名中毒目标。',
+  ]
+  role.mechanism.gaps = []
 }
 
 const pithagPrompts = [

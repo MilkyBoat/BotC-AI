@@ -955,13 +955,106 @@ test('亡骨魔只对本次真正杀死的存活爪牙发保留待办，已死�
     }
   }
   liveMinion.choose(1, '2')
-  while (liveMinion.view('moderator').windows[0]?.adjudication && guard++ < 40) {
+  while (liveMinion.view('moderator').windows[0] && guard++ < 60) {
     const window = liveMinion.view('moderator').windows[0]!
-    liveMinion.ruling(window.adjudication!.roleId, window.adjudication!.hook, [], '无操作')
+    if (window.adjudication) liveMinion.ruling(window.adjudication.roleId, window.adjudication.hook, [], '无操作')
+    else liveMinion.choose('moderator', window.candidates[0]!.id)
   }
   const emitted = liveMinion.effects().filter(event => event.kind === 'vigormortis-pending')
   assert.equal(emitted.length, 1, '活着的爪牙被杀死仍应发出保留能力待办')
   assert.deepEqual(emitted[0]?.data, { minion: 2 })
+})
+
+function settleDeaths(game: ReturnType<typeof fixture>, limit = 12) {
+  for (let guard = 0; guard < limit; guard++) {
+    const window = game.view('moderator').windows[0]
+    if (!window?.adjudication) return
+    game.ruling(window.adjudication.roleId, window.adjudication.hook, [], '照常结算本次死亡。')
+  }
+}
+
+test('亡骨魔杀死爪牙后只允许从顺逆最近镇民中选择：相邻贤者可中毒，非镇民不在候选且提交被拒', () => {
+  // 1 亡骨魔，2 爪牙，3 贤者（顺时针相邻镇民），4 非镇民，5 另一名镇民（逆时针绕过 1 号恶魔）。
+  const game = fixture(sav, ['3_50', '3_52', '3_60', '3_56', '3_65'], [
+    set('dayNumber', 2), set('phase', 'night'), hook('night', [1]), emit('retained-active', fn('active', 2)), wait(),
+  ])
+  game.choose(1, '2')
+  settleDeaths(game)
+  const choice = game.view('moderator').windows[0]!
+  assert.equal(choice.actor, 'moderator')
+  assert.deepEqual(choice.candidates.map(candidate => candidate.id), ['5', '3'],
+    '候选只有该爪牙顺、逆方向最近的镇民，跳过 4 号非镇民和 1 号恶魔')
+  const rejected = game.match.dispatch('moderator', { requestId: 'vigor-non-townsfolk', epoch: 0,
+    action: { type: 'rule.choose', windowId: choice.id, candidateId: '4' } }, game.now())
+  assert.equal(rejected.ok, false, '非镇民不能作为中毒目标')
+  game.choose('moderator', '3')
+  assert.equal(game.effect('retained-active'), true, '死亡爪牙保留能力并真实处于可用状态')
+  const grimoire = game.view().grimoire as {
+    players: { seat: number; statuses: string[] }[]
+    effects: { id: string; sourceSeat: number; roleId: string; target: number; status: string; policy: string }[]
+  }
+  assert(grimoire.players.find(player => player.seat === 2)?.statuses.includes('abilityAfterDeath'), '死爪牙继续拥有能力')
+  assert(grimoire.players.find(player => player.seat === 3)?.statuses.includes('poisoned'), '选中的相邻贤者中毒')
+  assert.equal(grimoire.players.find(player => player.seat === 5)?.statuses.includes('poisoned'), false, '另一侧镇民不中毒')
+  const retain = grimoire.effects.find(effect => effect.id === '3_50:retain:2')!
+  assert.equal(retain.sourceSeat, 1, '保留能力来源是本次亡骨魔')
+  assert.equal(retain.policy, 'source-active', '亡骨魔失能时暂停保留')
+  const poison = grimoire.effects.find(effect => effect.status === 'poisoned' && effect.target === 3)!
+  assert.equal(poison.id, '3_50:vigor-poison:2:cw')
+  assert.equal(poison.sourceSeat, 1, '中毒效果来源仍是本次亡骨魔')
+})
+
+test('亡骨魔杀死爪牙且只有一名合法镇民时自动中毒，不打开候选窗口', () => {
+  const game = fixture(sav, ['3_50', '3_52', '3_60', '3_56', '3_59'], [
+    set('dayNumber', 2), set('phase', 'night'), hook('night', [1]), emit('night-end', true), wait(),
+  ])
+  game.choose(1, '2')
+  settleDeaths(game)
+  assert.equal(game.view('moderator').windows.some(window => window.candidates.length > 1 && !window.adjudication), false,
+    '唯一合法镇民自动结算，不等待选择')
+  const grimoire = game.view().grimoire as { players: { seat: number; statuses: string[] }[]; effects: { id: string }[] }
+  assert(grimoire.players.find(player => player.seat === 3)?.statuses.includes('poisoned'), '唯一最近镇民自动中毒')
+  assert(grimoire.effects.some(effect => effect.id === '3_50:vigor-poison:2:ccw'))
+})
+
+test('死爪牙变非爪牙撤销保留与毒；邻近角色变化或来源失能时动态维护本来源', () => {
+  const changeRole = fixture(sav, ['3_50', '3_52', '3_60', '3_56', '3_65'], [
+    set('dayNumber', 2), set('phase', 'night'), hook('night', [1]),
+    { op: 'assign', player: 2, role: '3_65' }, emit('minion-role', fn('role', 2)), wait(),
+  ])
+  changeRole.choose(1, '2')
+  settleDeaths(changeRole)
+  changeRole.choose('moderator', '3')
+  const afterMinionChange = changeRole.view().grimoire as { effects: { id: string }[]; players: { seat: number; statuses: string[] }[] }
+  assert.deepEqual(afterMinionChange.effects.filter(effect => effect.id.startsWith('3_50:')).map(effect => effect.id), [],
+    '死爪牙变成非爪牙后不再保留能力或使镇民中毒')
+  assert.equal(afterMinionChange.players.find(player => player.seat === 3)?.statuses.includes('poisoned'), false)
+
+  const movePoison = fixture(sav, ['3_50', '3_52', '3_60', '3_56', '3_65'], [
+    set('dayNumber', 2), set('phase', 'night'), hook('night', [1]),
+    { op: 'assign', player: 3, role: '3_56' }, emit('moved-poison', get('poisoned')), wait(),
+  ])
+  movePoison.choose(1, '2')
+  settleDeaths(movePoison)
+  movePoison.choose('moderator', '3')
+  // 3 号原为顺时针最近镇民，变成非镇民后同一侧最近的镇民是 5 号；不会换到另一侧。
+  assert.deepEqual(movePoison.effect('moved-poison'), [5], '同侧最近镇民动态更新')
+
+  const sourceLost = fixture(sav, ['3_50', '3_52', '3_60', '3_56', '3_65'], [
+    set('dayNumber', 2), set('phase', 'night'), hook('night', [1]),
+    { op: 'effect', id: 'snake-self-poison', target: 5, status: 'poisoned', expires: null, policy: 'source-alive' },
+    { op: 'effect', id: 'vigor-source-drunken', target: 1, status: 'drunken', expires: null, policy: 'persistent' },
+    emit('after-source-lost', fn('active', 2)), wait(),
+  ])
+  sourceLost.choose(1, '2')
+  settleDeaths(sourceLost)
+  sourceLost.choose('moderator', '3')
+  assert.equal(sourceLost.effect('after-source-lost'), false, '亡骨魔失能后死爪牙不再有效保留能力')
+  const sourceState = sourceLost.view().grimoire as { players: { seat: number; statuses: string[] }[] }
+  assert.equal(sourceState.players.find(player => player.seat === 3)?.statuses.includes('poisoned'), false,
+    '亡骨魔失能时其来源毒暂停')
+  assert.equal(sourceState.players.find(player => player.seat === 5)?.statuses.includes('poisoned'), true,
+    '不影响舞蛇人等其它来源的中毒')
 })
 
 test('亡骨魔夜间窗口有明确题干，选自己仍是合法候选', () => {

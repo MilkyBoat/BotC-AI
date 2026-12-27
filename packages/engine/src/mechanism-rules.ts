@@ -32,7 +32,8 @@ export function readMechanismRules(value: unknown): MechanismRules {
     const variadic = ['add', 'mul', 'min', 'and', 'or', 'concat']
     const zero = ['actor', 'players', 'roleIds', 'now']
     const unary = ['get', 'role', 'team', 'name', 'roleTeam', 'roleName', 'assignable', 'roleActsNight', 'alignment', 'active', 'not', 'unique', 'count', 'record', 'roleActsFirstNight']
-    if ((!variadic.includes(fn) && args.length !== (zero.includes(fn) ? 0 : unary.includes(fn) ? 1 : 2)) ||
+    const ternary = ['nearest']
+    if ((!variadic.includes(fn) && args.length !== (zero.includes(fn) ? 0 : unary.includes(fn) ? 1 : ternary.includes(fn) ? 3 : 2)) ||
         (variadic.includes(fn) && !args.length)) throw new Error(`表达式 ${fn} 的参数数量无效`)
     for (const arg of args) checkExpression(arg)
   }
@@ -185,22 +186,39 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
     return selfChoiceCount(list)
   }
 
+  const incapacity = ['poisoned', 'drunken', 'disabled']
   function statuses(state: State, key: string): Value[] {
-    const enabled = (id: string, visiting: Set<string>): boolean => {
-      if (visiting.has(id)) return false
-      const effect = state.effects.get(id)!
-      if (effect.policy !== 'source-active') return true
-      if (!alive(state, effect.sourceSeat)) return false
-      const next = new Set([...visiting, id])
-      return !['poisoned', 'drunken', 'disabled'].some(status =>
-        list(state.variables.get(status) ?? []).includes(effect.sourceSeat) || [...state.effects].some(([otherId, other]) =>
-          otherId !== id && other.target === effect.sourceSeat && other.status === status && enabled(otherId, next)))
-    }
     return [...new Set([...list(state.variables.get(key) ?? []),
-      ...[...state.effects].filter(([id, effect]) => effect.status === key && enabled(id, new Set())).map(([, effect]) => effect.target)])]
+      ...[...state.effects].filter(([id, effect]) => effect.status === key && enabled(state, id, new Set())).map(([, effect]) => effect.target)])]
+  }
+  function enabled(state: State, id: string, visiting: Set<string>): boolean {
+    if (visiting.has(id)) return false
+    const effect = state.effects.get(id)!
+    if (effect.policy !== 'source-active') return true
+    if (!alive(state, effect.sourceSeat)) return false
+    const next = new Set([...visiting, id])
+    if (incapableFrom(state, effect.sourceSeat, next)) return false
+    const retain = vigorRetain.exec(id)
+    if (retain) {
+      const minion = Number(retain[1])
+      return teamOf(state, minion) === 'minion' && !incapableFrom(state, minion, next)
+    }
+    const poison = vigorPoison.exec(id)
+    if (poison) {
+      const minion = Number(poison[1])
+      const side = poison[2] === 'cw' ? 1 : -1
+      if (teamOf(state, minion) !== 'minion' || incapableFrom(state, minion, next)) return false
+      return nearestTownsfolk(state, minion, side) === effect.target
+    }
+    return true
+  }
+  function incapableFrom(state: State, seat: number, visiting: Set<string>): boolean {
+    return incapacity.some(status =>
+      list(state.variables.get(status) ?? []).includes(seat) || [...state.effects].some(([id, effect]) =>
+        !visiting.has(id) && effect.target === seat && effect.status === status && enabled(state, id, visiting)))
   }
   function capable(state: State, seat: number) {
-    return !['poisoned', 'drunken', 'disabled'].some(key => statuses(state, key).includes(seat))
+    return !incapableFrom(state, seat, new Set())
   }
   function alive(state: State, seat: number) {
     return list(state.variables.get('alive') ?? []).includes(seat)
@@ -208,6 +226,21 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
   /** 涡流约束按当前盘面即时求得：真实角色仍是涡流且存活、清醒健康，不看阵营。 */
   function vortoxActive(state: State) {
     return [...state.roster].some(([seat, roleId]) => roleId === '3_48' && alive(state, seat) && capable(state, seat))
+  }
+  /** 亡骨魔相关效果：死爪牙与本次亡骨魔共同决定是否仍生效。 */
+  const vigorRetain = /^3_50:retain:(\d+)$/
+  const vigorPoison = /^3_50:vigor-poison:(\d+):(ccw|cw)$/
+  function teamOf(state: State, seat: number): Value {
+    return state.definitions.get(state.roster.get(seat) ?? '')?.team ?? null
+  }
+  function nearestTownsfolk(state: State, from: number, direction: number): number | null {
+    const seats = [...state.roster.keys()]
+    const index = seats.indexOf(from)
+    for (let offset = 1; offset < seats.length; offset++) {
+      const seat = seats[(index + direction * offset + seats.length) % seats.length]!
+      if (teamOf(state, seat) === 'townsfolk') return seat
+    }
+    return null
   }
   function reconcile(state: State, boundary?: string) {
     const day = Number(state.variables.get('dayNumber'))
@@ -222,7 +255,16 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
         const expired = effect.expires && (day > effect.expires.day || day === effect.expires.day && boundary === effect.expires.phase)
         const lost = effect.policy !== 'persistent' && state.roster.get(effect.sourceSeat) !== effect.roleId ||
           effect.policy === 'source-alive' && !alive(state, effect.sourceSeat)
-        if (expired || lost) { state.effects.delete(id); changed = true }
+        const retain = vigorRetain.exec(id)
+        const poison = vigorPoison.exec(id)
+        const minion = retain ? Number(retain[1]) : poison ? Number(poison[1]) : null
+        const minionLost = minion !== null && teamOf(state, minion) !== 'minion'
+        if (expired || lost || minionLost) { state.effects.delete(id); changed = true; continue }
+        if (poison) {
+          const side = poison[2] === 'cw' ? 1 : -1
+          const nearest = nearestTownsfolk(state, minion!, side)
+          if (nearest !== null && effect.target !== nearest) { effect.target = nearest; changed = true }
+        }
       }
     }
     // 哲学家所选角色造成的醉酒随角色持有者变化：原持有者换角后撤销，后来成为该角色的人补上（与初次授予同一判据）。
@@ -267,7 +309,7 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
     if (Array.isArray(expr)) return expr.map(item => value(state, actor, item, now))
     if (typeof expr !== 'object' || expr === null) return expr
     const args = expr.args.map(item => value(state, actor, item, now))
-    const [a = null, b = null] = args
+    const [a = null, b = null, c = null] = args
     switch (expr.fn) {
       case 'get': return a === 'publicAlive' ? list(state.variables.get('alive') ?? []).filter(seat => !statuses(state, 'apparentDead').includes(seat))
         : a === 'vortox' ? vortoxActive(state)
@@ -304,6 +346,17 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
           return null
         }
         return [...new Set([nearest(-1), nearest(1)].filter(seat => seat !== null))]
+      }
+      case 'nearest': {
+        const seats = [...state.roster.keys()]
+        const index = seats.indexOf(number(a))
+        const candidates = list(b)
+        const direction = number(c)
+        for (let offset = 1; offset < seats.length; offset++) {
+          const seat = seats[(index + direction * offset + seats.length) % seats.length]!
+          if (candidates.includes(seat)) return seat
+        }
+        return null
       }
       case 'distance': {
         const seats = [...state.roster.keys()]
