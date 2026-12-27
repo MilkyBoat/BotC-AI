@@ -254,6 +254,11 @@ test('哲学家醉酒来源跟随所选角色的持有者：原持有者换角�
   game.choose(1, '3_64')
   const statuses = () => (game.view().grimoire as { players: { seat: number; roleId: string; statuses: string[] }[] }).players
   assert(statuses().find(player => player.seat === 3)?.statuses.includes('drunken'), '原持有者在场时醉酒')
+  // 复制到的女裁缝是裁定角色：当夜先给出一次带复制资料的裁定窗口，再继续本夜。
+  const copied = game.view().windows[0]!
+  assert.equal(copied.adjudication?.roleId, '3_63')
+  assert.match(copied.adjudication!.rules, /女裁缝/)
+  game.ruling('3_63', copied.adjudication!.hook, [], '当夜复制女裁缝按资料裁定，本次不改状态。')
   game.choose('moderator', '继续')
   // 麻脸巫婆把 3 号改成筑梦师：不再是该角色，来源醉酒随之撤销。
   const seatChoice = game.view(2).windows.find(w => w.candidates.some(c => c.id === '3'))!
@@ -264,6 +269,34 @@ test('哲学家醉酒来源跟随所选角色的持有者：原持有者换角�
   assert.equal(statuses().find(player => player.seat === 3)?.roleId, '3_71')
   assert.equal(statuses().find(player => player.seat === 3)?.statuses.includes('drunken'), false, '原持有者换角后不再醉酒')
   assert.equal(statuses().find(player => player.seat === 4)?.statuses.includes('drunken'), false, '无关席位不受影响')
+})
+
+test('哲学家夜间获得可自动执行的夜间能力时，当夜按该能力实际执行一次且不重复', () => {
+  const game = fixture(sav, ['3_63', '3_62', '3_71', '3_61', '3_51'], [
+    set('phase', 'night'), set('dayNumber', 2), hook('night', [1]), wait(),
+  ])
+  const pick = game.view(1).windows[0]!
+  assert.equal(pick.actor, 1)
+  game.choose(1, '3_71')
+  // 取得筑梦师能力后当夜立即进入筑梦师自己的行动：本人选目标（不能选自己），再按既有步骤发一次梦示。
+  const target = game.view(1).windows[0]!
+  assert.equal(target.actor, 1)
+  assert.notEqual(target.id, pick.id, '这是新能力的行动窗口，不是复用的旧窗口')
+  assert.equal(target.candidates.some(candidate => candidate.id === '1'), false, '筑梦师不能选自己')
+  game.choose(1, '2')
+  for (let step = 0; step < 4; step++) {
+    const window = game.view('moderator').windows[0]
+    if (!window || window.adjudication) break
+    game.choose('moderator', window.candidates[0]!.id)
+    if (game.effects(1).some(event => event.kind === 'dreamer')) break
+  }
+  const dream = game.effects(1).filter(event => event.kind === 'dreamer')
+  assert.equal(dream.length, 1, '当夜只发一次梦示')
+  assert.equal((dream[0]?.data as { player: number }).player, 2, '梦示针对本人这次选择的目标')
+  // 同一夜不再重复给出第二个同能力行动窗口。
+  const after = game.view(1).windows.filter(window => window.candidates.some(candidate => candidate.id === '3'))
+  assert.equal(after.length, 0, '同一夜不重复开同一次技能')
+  assert.equal(game.effects(1).filter(event => event.kind === 'ability-granted').length, 1, '能力只授予一次')
 })
 
 test('麻脸巫婆的选角候选只含可分配角色，旅行者等不可分配角色不出现在候选里', async () => {

@@ -38955,6 +38955,41 @@
                       "no": []
                     }
                   ]
+                },
+                {
+                  "op": "if",
+                  "test": {
+                    "fn": "roleActsNight",
+                    "args": [
+                      {
+                        "fn": "get",
+                        "args": [
+                          {
+                            "fn": "concat",
+                            "args": [
+                              "3_63:",
+                              {
+                                "fn": "actor",
+                                "args": []
+                              },
+                              ":selected"
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  "yes": [
+                    {
+                      "op": "schedule",
+                      "target": {
+                        "fn": "actor",
+                        "args": []
+                      },
+                      "hook": "night"
+                    }
+                  ],
+                  "no": []
                 }
               ],
               "no": []

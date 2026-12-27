@@ -31,7 +31,7 @@ export function readMechanismRules(value: unknown): MechanismRules {
     const { fn, args } = expr
     const variadic = ['add', 'mul', 'min', 'and', 'or', 'concat']
     const zero = ['actor', 'players', 'roleIds', 'now']
-    const unary = ['get', 'role', 'team', 'name', 'roleTeam', 'roleName', 'assignable', 'alignment', 'active', 'not', 'unique', 'count', 'record', 'roleActsFirstNight']
+    const unary = ['get', 'role', 'team', 'name', 'roleTeam', 'roleName', 'assignable', 'roleActsNight', 'alignment', 'active', 'not', 'unique', 'count', 'record', 'roleActsFirstNight']
     if ((!variadic.includes(fn) && args.length !== (zero.includes(fn) ? 0 : unary.includes(fn) ? 1 : 2)) ||
         (variadic.includes(fn) && !args.length)) throw new Error(`表达式 ${fn} 的参数数量无效`)
     for (const arg of args) checkExpression(arg)
@@ -84,6 +84,8 @@ interface Frame {
   actor: number | null
   bind?: { name: string; value: Value }
   role?: string
+  /** 本帧执行的是复制到的自动角色步骤，不再走本席的裁定窗口。 */
+  copied?: string
   hook?: Hook
   restore?: Map<string, Value>
   deathContext?: Map<string, Value>
@@ -278,6 +280,11 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
       case 'roleTeam': return state.definitions.get(String(a))?.team ?? null
       case 'roleName': return state.definitions.get(String(a))?.name ?? null
       case 'assignable': return typeof a === 'string' && assignableRole(a)
+      case 'roleActsNight': {
+        // 该角色是否有后续夜晚行动顺位（otherNight > 0），用于复制能力补当夜行动。
+        const definition = typeof a === 'string' ? state.definitions.get(a) : undefined
+        return Boolean(definition && Number(definition.night) > 0)
+      }
       case 'alignment': return typeof a === 'number' ? state.alignments.get(a) ?? null : null
       case 'active': return typeof a === 'number' && (alive(state, a) || statuses(state, 'abilityAfterDeath').includes(a)) && capable(state, a)
       case 'neighbors': {
@@ -586,8 +593,11 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
       case 'schedule': {
         const copy = state.abilities.get(tool.target)
         const mechanism = roles.get(copy ?? state.roster.get(tool.target)!)!
+        // 复制到自动角色时直接跑该角色自己的步骤；带裁定资料的复制角色仍由裁定处理。
+        const runCopied = Boolean(copy) && !mechanism.adjudication && mechanism.steps[tool.hook].length > 0
         state.frames.push({ actor: tool.target, at: 0, role: state.roster.get(tool.target)!, hook: tool.hook, allowDead: true,
-          steps: mechanism.adjudication || copy ? [] : mechanism.steps[tool.hook] })
+          steps: runCopied ? mechanism.steps[tool.hook] : mechanism.adjudication || copy ? [] : mechanism.steps[tool.hook],
+          ...(runCopied ? { copied: copy! } : {}) })
         break
       }
       case 'holdWin':
@@ -625,11 +635,11 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
         // 只有该阶段确实交给主持裁定的角色才暂停；角色自身的自动步骤（如哲学家的选角）照常执行。
         const auto = Boolean(adjudication?.autoHooks?.includes(frame.hook as Hook)) && !state.abilities.has(frame.actor!)
         // 自动夜间步骤也遵守受压制：被压制时不打开该席位的夜间窗口，不产生击杀或信息。
-        if (auto && night && statuses(state, 'suppressed').includes(frame.actor!)) {
+        if ((auto || frame.copied) && night && statuses(state, 'suppressed').includes(frame.actor!)) {
           state.frames.pop()
           continue
         }
-        const adjudicatedHook = !auto && Boolean(adjudication || state.abilities.has(frame.actor!))
+        const adjudicatedHook = !auto && !frame.copied && Boolean(adjudication || state.abilities.has(frame.actor!))
         if (adjudicatedHook && frame.hook && !frame.adjudicated) {
           frame.adjudicated = true
           pause(state, rulingWindow(state, frame.actor!, frame.hook, now))

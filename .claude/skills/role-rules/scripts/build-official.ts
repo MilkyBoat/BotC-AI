@@ -359,7 +359,7 @@ function applyPhilosopherAuto(library: RoleLibrary) {
   if (!role?.mechanism.adjudication) return
   const who = fn('actor')
   const selected = fn('get', fn('concat', '3_63:', who, ':selected'))
-  const grant: Step = when(fn('and', fn('active', who), fn('not', fn('eq', selected, null))), [
+  const grantSteps = (): Step[] => [
     { op: 'ability', target: who, role: selected },
     { op: 'emit', audience: [who, 'moderator'], kind: 'ability-granted',
       data: fn('record', [['roleId', selected], ['name', fn('roleName', selected)]]) },
@@ -370,10 +370,14 @@ function applyPhilosopherAuto(library: RoleLibrary) {
           target: fn('get', '3_63:p'), status: 'drunken', expires: null, policy: 'source-active' },
       ]),
     ]),
-  ])
-  for (const hook of ['firstNight', 'night'] as const) {
-    role.mechanism.steps[hook].push(grant)
-  }
+  ]
+  const granted = fn('and', fn('active', who), fn('not', fn('eq', selected, null)))
+  role.mechanism.steps.firstNight.push(when(granted, grantSteps()))
+  // 夜里获得能力后，当夜按新角色的夜序实际执行一次：自动角色直接跑它自己的步骤，裁定角色仍由其资料裁定处理。
+  role.mechanism.steps.night.push(when(granted, [
+    ...grantSteps(),
+    when(fn('roleActsNight', selected), [{ op: 'schedule', target: who, hook: 'night' }]),
+  ]))
   role.mechanism.assumptions = ['候选包含规则池中其他镇民和外来者，无论是否在场。暂不使用或超时均保留选择机会。选定后由引擎挂载能力并对在场同角色施加 source-active 醉酒；不改变真实角色和阵营。']
   role.mechanism.adjudication.autoHooks = ['firstNight', 'night']
   role.mechanism.gaps = role.mechanism.gaps.filter(message =>
