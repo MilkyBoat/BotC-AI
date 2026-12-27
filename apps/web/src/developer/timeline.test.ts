@@ -298,7 +298,7 @@ test('首个工具调用截断或无法解析时仍占队列，已受理回执�
   const items = buildTimeline(room)
   const unknown = items.find(item => item.title === '说书人指令（参数不可确认）')
   assert.ok(unknown)
-  assert.match(unknown?.text ?? '', /参数被截断或无法解析/)
+  assert.match(unknown?.text ?? '', /无法解析，或回执无法唯一对应/)
   assert.equal(items.filter(item => item.text?.includes('第二条不应获奖')).length, 0)
   assert.equal(items.filter(item => item.status === '指令已受理').length, 1)
 })
@@ -408,4 +408,53 @@ test('同票数等相同规则事件在不同游标时分别保留', () => {
   assert.match(results[0]!.detail ?? '', /规则游标 4/)
   assert.match(results[1]!.detail ?? '', /规则游标 9/)
   assert.ok(results.every(item => item.round === undefined))
+})
+
+test('同一决策先校验失败再提交成功，只把回执关联到实际提交的选择', () => {
+  const at = '2026-12-27T11:07:00.000Z'
+  const tool = 'botc_choose'
+  const args = (candidateId: string) => ({ kind: 'arguments' as const, text: JSON.stringify({ candidateId }), truncated: false })
+  for (const scenario of ['独立请求', '同一请求', '缺调用结束记录']) {
+    const sameRequest = scenario === '同一请求'
+    const first = { tool, modelRequest: 'first', turn: 1, step: 1 }
+    const second = sameRequest ? first : { tool, modelRequest: 'second', turn: 1, step: 2 }
+    const secondCall = event(2, 'model_tool', at, second, args('合法选项'))
+    const items = buildTimeline(view([{ actor: 2, discarded: 0, active: false, events: [
+      event(2, 'model_tool', at, first, args('非法选项')),
+      ...(sameRequest ? [secondCall] : []),
+      event(2, 'tool_dispatched', at, { ...first, toolIndex: 1 }),
+      event(2, 'command_validation', at, { ok: false, reason: 'invalid_rule_command' }),
+      ...(scenario === '缺调用结束记录' ? [] : [event(2, 'tool_result', at, { ...first, toolIndex: 1, toolError: true })]),
+      ...(!sameRequest ? [secondCall] : []),
+      event(2, 'tool_dispatched', at, { ...second, toolIndex: 2 }),
+      event(2, 'engine_submit', at, { action: 'rule.choose' }),
+      event(2, 'engine_receipt', at, { ok: true, replayed: false }),
+      event(2, 'tool_result', at, { ...second, toolIndex: 2, toolError: false }),
+    ] }]))
+    assert.equal(items.length, 1)
+    assert.equal(items[0]?.status, '服务端已受理')
+    assert.doesNotMatch(items[0]?.text ?? '', /非法选项/)
+    if (scenario !== '独立请求') {
+      assert.match(items[0]?.title ?? '', /参数不可确认/)
+      assert.doesNotMatch(items[0]?.text ?? '', /合法选项/)
+    } else {
+      assert.equal(items[0]?.text, '选择：合法选项')
+    }
+  }
+})
+
+
+test('缺提交记录时仍展示受理回执，不采用已分派调用的参数', () => {
+  const at = '2026-12-27T11:08:00.000Z'
+  const call = { tool: 'botc_choose', modelRequest: 'request', turn: 1, step: 1 }
+  const items = buildTimeline(view([{ actor: 2, discarded: 0, active: false, events: [
+    event(2, 'model_tool', at, call, { kind: 'arguments', text: '{"candidateId":"未确认选项"}', truncated: false }),
+    event(2, 'tool_dispatched', at, { ...call, toolIndex: 1 }),
+    event(2, 'engine_receipt', at, { ok: true, replayed: false }),
+  ] }]))
+  assert.equal(items.length, 1)
+  assert.equal(items[0]?.source, '服务端回执')
+  assert.equal(items[0]?.status, '服务端已受理')
+  assert.match(items[0]?.title ?? '', /参数不可确认/)
+  assert.doesNotMatch(items[0]?.text ?? '', /未确认选项/)
 })

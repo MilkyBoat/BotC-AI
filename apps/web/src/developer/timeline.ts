@@ -2,7 +2,7 @@ import type { DeveloperEvent, DeveloperRoomView } from '../../../../packages/con
 import type { RuleViewer } from '../../../../packages/contracts/src/rules.ts'
 
 export type TimelineCategory = 'chat' | 'ruling' | 'skill' | 'system'
-export type TimelineSource = '玩家自述' | '玩家动作' | '玩家选择' | '说书人裁定' | '规则记录' | '系统事实'
+export type TimelineSource = '玩家自述' | '玩家动作' | '玩家选择' | '说书人裁定' | '规则记录' | '系统事实' | '服务端回执'
 
 export interface TimelineItem {
   id: string
@@ -42,27 +42,13 @@ interface DecisionContext {
   snapshots: PromptSnapshot[]
 }
 
-interface Proposal {
-  tool: 'botc_chat' | 'botc_rule' | 'botc_choose'
-  args?: JsonObject
-  event: DeveloperEvent
-  decisionId: string
-  actionType?: string
-  modelKey?: string
-  dispatched: boolean
-  submitted: boolean
-  receipt?: DeveloperEvent
-  accepted: boolean
-  acceptedAt: number
-  order: number
-}
+type ActionTool = 'botc_chat' | 'botc_rule' | 'botc_choose'
 
-interface ToolSlot {
-  tool: string
-  event: DeveloperEvent
-  proposal?: Proposal
-  dispatched: boolean
-  submitted: boolean
+interface Proposal {
+  tool?: ActionTool
+  args?: JsonObject
+  receipt: DeveloperEvent
+  order: number
 }
 
 type ParsedChat =
@@ -331,15 +317,17 @@ function parseChatChoice(choice: string): ParsedChat | undefined {
   return undefined
 }
 
-function actionTypeFor(tool: Proposal['tool'], args: JsonObject): string | undefined {
+function actionTypeFor(tool: ActionTool, args: JsonObject): string | undefined {
   if (tool === 'botc_chat') return typeof args.choice === 'string' ? parseChatChoice(args.choice)?.kind : undefined
   if (tool === 'botc_choose') return textOf(args.candidateId) ? 'rule.choose' : undefined
   return Array.isArray(args.tools) ? 'rule.adjudicate' : undefined
 }
 
-function modelKey(details: Record<string, unknown>, tool?: unknown): string {
-  return [details.modelRequest, details.turn, details.step, tool ?? details.tool]
-    .map(value => value === undefined ? '' : String(value)).join('|')
+function modelKey({ details }: DeveloperEvent): string | undefined {
+  const { modelRequest, turn, step, tool } = details
+  if ((typeof modelRequest !== 'string' && typeof modelRequest !== 'number') ||
+      typeof turn !== 'number' || typeof step !== 'number' || typeof tool !== 'string') return undefined
+  return JSON.stringify([modelRequest, turn, step, tool])
 }
 
 function decisionContexts(view: DeveloperRoomView): DecisionContext[] {
@@ -379,60 +367,61 @@ function actionToolFor(action: string): Proposal['tool'] | undefined {
 
 function acceptedProposals(context: DecisionContext): Proposal[] {
   const proposals: Proposal[] = []
-  const slots: ToolSlot[] = []
-  const byModel = new Map<string, ToolSlot[]>()
-  const keyOf = (event: DeveloperEvent, tool: string) =>
-    `${String(event.details.modelRequest ?? '')}|${String(event.details.turn ?? '')}|${String(event.details.step ?? '')}|${tool}`
-  for (const event of context.events) {
-    if (event.event === 'model_tool') {
-      const tool = typeof event.details.tool === 'string' ? event.details.tool : 'unknown'
-      const slot: ToolSlot = { tool, event, dispatched: false, submitted: false }
-      slots.push(slot)
-      const key = keyOf(event, tool)
-      const queue = byModel.get(key) ?? []
-      queue.push(slot)
-      byModel.set(key, queue)
-      if (tool === 'botc_chat' || tool === 'botc_rule' || tool === 'botc_choose') {
-        const args = event.content?.kind === 'arguments' && !event.content.truncated ? parseObject(event.content.text) : undefined
-        const actionType = args ? actionTypeFor(tool, args) : undefined
-        const proposal: Proposal = {
-          tool, ...(args ? { args } : {}), ...(actionType ? { actionType } : {}), event,
-          decisionId: event.decisionId, modelKey: key, dispatched: false, submitted: false,
-          accepted: false, acceptedAt: timestampOf(event.at), order: slots.length,
-        }
-        slot.proposal = proposal
-        proposals.push(proposal)
-      }
-    } else if (event.event === 'tool_dispatched') {
-      const tool = typeof event.details.tool === 'string' ? event.details.tool : undefined
-      if (!tool) continue
-      const slot = byModel.get(keyOf(event, tool))?.find(item => !item.dispatched)
-      if (!slot) continue
-      slot.dispatched = true
-      if (slot.proposal) slot.proposal.dispatched = true
+  const modelCalls = new Map<string, number | null>()
+  const dispatchCounts = new Map<string, number>()
+  for (const [index, event] of context.events.entries()) {
+    const key = modelKey(event)
+    if (!key) continue
+    if (event.event === 'model_tool') modelCalls.set(key, modelCalls.has(key) ? null : index)
+    if (event.event === 'tool_dispatched') dispatchCounts.set(key, (dispatchCounts.get(key) ?? 0) + 1)
+  }
+
+  const active = new Map<DeveloperEvent, number>()
+  const submitted = new Set<DeveloperEvent>()
+  let pendingCount = 0
+  let pending: Pick<Proposal, 'tool' | 'args'> | undefined
+  for (const [index, event] of context.events.entries()) {
+    if (event.event === 'tool_dispatched') {
+      active.set(event, index)
+    } else if (event.event === 'tool_result') {
+      const toolIndex = seatNumber(event.details.toolIndex)
+      if (toolIndex === undefined) continue
+      const key = modelKey(event)
+      if (!key) continue
+      const matches = [...active.keys()].filter(call => call.details.toolIndex === toolIndex && modelKey(call) === key)
+      if (matches.length === 1) active.delete(matches[0]!)
     } else if (event.event === 'engine_submit') {
-      const action = typeof event.details.action === 'string' ? event.details.action : undefined
+      pendingCount++
+      pending = undefined
+      if (pendingCount !== 1) continue
+      const action = textOf(event.details.action)
       const tool = action ? actionToolFor(action) : undefined
-      if (!action || !tool) continue
-      const slot = slots.find(item => item.dispatched && !item.submitted && item.proposal?.tool === tool &&
-        (item.proposal.actionType === undefined || item.proposal.actionType === action))
-      if (!slot?.proposal) continue
-      slot.submitted = true
-      slot.proposal.submitted = true
+      if (!tool) continue
+      pending = { tool }
+      // 回执只跟随实际提交；同类调用并存时，不能按分派顺序猜是哪一个提交。
+      const matching = [...active].filter(([call]) => call.details.tool === tool)
+      if (matching.length !== 1) continue
+      const [call, dispatchIndex] = matching[0]!
+      if (submitted.has(call)) continue
+      submitted.add(call)
+      const key = modelKey(call)
+      if (!key || dispatchCounts.get(key) !== 1) continue
+      const modelIndex = modelCalls.get(key)
+      if (modelIndex == null || modelIndex >= dispatchIndex) continue
+      const content = context.events[modelIndex]?.content
+      const args = content?.kind === 'arguments' && !content.truncated ? parseObject(content.text) : undefined
+      if (args && actionTypeFor(tool, args) === action) pending.args = args
     } else if (event.event === 'engine_receipt') {
-      const slot = slots.find(item => item.submitted && item.proposal && !item.proposal.receipt)
-      if (!slot?.proposal) continue
-      const proposal = slot.proposal
-      proposal.receipt = event
-      proposal.accepted = event.details.ok === true
-      proposal.acceptedAt = timestampOf(event.at)
+      if (event.details.ok === true) proposals.push({ ...pending, receipt: event, order: index })
+      pendingCount = Math.max(0, pendingCount - 1)
+      pending = undefined
     }
   }
-  return proposals.filter(proposal => proposal.accepted)
+  return proposals
 }
 
 function receiptStatus(proposal: Proposal): string {
-  const replayed = proposal.receipt?.details.replayed === true
+  const replayed = proposal.receipt.details.replayed === true
   if (proposal.tool === 'botc_rule') return replayed ? '指令已受理（重复确认）' : '指令已受理'
   return replayed ? '服务端已受理（重复确认）' : '服务端已受理'
 }
@@ -526,28 +515,21 @@ function proposalItems(proposal: Proposal, context: DecisionContext, view: Devel
   const round = [...context.snapshots].reverse().find(snapshot => snapshot.event.event === 'session_input' && snapshot.round)?.round
   const prompt = latest?.prompt
   const status = receiptStatus(proposal)
-  const at = proposal.acceptedAt || timestampOf(proposal.event.at)
-  const timeKind: TimelineItem['timeKind'] = proposal.acceptedAt ? 'receipt' : 'event'
-  const baseId = `proposal:${String(actor)}:${proposal.decisionId}:${timestampOf(proposal.event.at)}:${String(proposal.event.details.modelRequest ?? '')}:${String(proposal.event.details.step ?? '')}:${String(proposal.event.details.turn ?? '')}:${proposal.order}:${proposal.args ? JSON.stringify(proposal.args) : 'unknown'}`
-  if (!proposal.args || !proposal.actionType) {
-    const moderator = actor === 'moderator'
-    const category: TimelineCategory = proposal.tool === 'botc_chat' ? 'chat' : moderator ? 'ruling' : 'skill'
-    const title = proposal.tool === 'botc_chat'
-      ? `${seatLabel(actor as number)}的动作（参数不可确认）`
-      : proposal.tool === 'botc_choose'
-        ? (moderator ? '说书人选择（参数不可确认）' : `${seatLabel(actor as number)}技能选择（参数不可确认）`)
-        : '说书人指令（参数不可确认）'
-    const source: TimelineSource = proposal.tool === 'botc_chat'
-      ? '玩家动作'
-      : proposal.tool === 'botc_choose' && !moderator ? '玩家选择' : '说书人裁定'
+  const at = timestampOf(proposal.receipt.at)
+  const timeKind = 'receipt' as const
+  const baseId = `proposal:${String(actor)}:${proposal.receipt.decisionId}:${proposal.receipt.at}:${proposal.order}`
+  if (!proposal.args) {
+    const label = actor === 'moderator' ? '说书人' : seatLabel(actor)
+    const category: TimelineCategory = proposal.tool === 'botc_chat' ? 'chat' : actor === 'moderator' ? 'ruling' : 'skill'
+    const source: TimelineSource = proposal.tool === 'botc_chat' ? '玩家动作'
+      : proposal.tool === 'botc_choose' && actor !== 'moderator' ? '玩家选择' : '服务端回执'
+    const title = proposal.tool === 'botc_rule' ? '说书人指令' : `${label}的操作回执`
     return {
       items: [{
-        id: `${baseId}:unknown`, at, category, source, title,
-        text: '本次工具调用参数被截断或无法解析，页面不能确认其参数。',
-        note: proposal.tool === 'botc_rule'
-          ? '仅表示服务端受理该指令，不代表规则效果发生；实际结果以规则事件为准。'
-          : '仅表示服务端受理该动作，不代表技能效果或后续结算已完成。',
-        status, timeKind, ...(round ? { round } : {}),
+        id: `${baseId}:unknown`, at, category, source, title: `${title}（参数不可确认）`,
+        text: '参数缺失、无法解析，或回执无法唯一对应到工具调用。',
+        note: '只确认服务端已受理，实际效果以规则事件为准。',
+        status, timeKind,
       }],
     }
   }
