@@ -17,7 +17,7 @@ try {
   })
   const [script] = positionals
   if (values.help || !script || positionals.length !== 1 || !values.rules) {
-    console.log('用法：node apps/server/src/main.ts <剧本.json> --rules <规则或角色库.json> [--deal 角色ID,角色ID,... | --players 10 --seed 1] [--host 127.0.0.1] [--port 3000] [--dsh [--developer]]')
+    console.log('用法：node apps/server/src/main.ts <剧本.json> --rules <规则或角色库.json> [--deal 角色ID,角色ID,... | --players 10 [--seed 1]] [--host 127.0.0.1] [--port 3000] [--dsh [--developer]]')
     if (!values.help) process.exitCode = 2
   } else {
     const port = Number(values.port)

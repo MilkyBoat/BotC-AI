@@ -23,15 +23,16 @@ export async function readLocalTableProfile(scriptFile: string, ruleFile: string
   }
   const library = readRoleLibrary(input)
   const rules = rulesForScript(library, script)
-  let lineup: readonly string[]
   if (selected) {
     assertLineup(script, selected)
-    lineup = selected
-  } else {
-    const playerCount = Number(players)
-    const seedValue = seed === undefined ? randomInt(2_147_483_647) : Number(seed)
-    if (!Number.isInteger(playerCount) || !Number.isSafeInteger(seedValue)) throw new Error('人数与随机种子需要整数')
-    lineup = randomLineup(script, playerCount, seededRandom(seedValue)).deal
+    return createTableProfile(script, rules, selected, title)
   }
+  const playerCount = Number(players)
+  const seedValue = seed === undefined ? undefined : Number(seed)
+  if (!Number.isInteger(playerCount) || (seedValue !== undefined && !Number.isSafeInteger(seedValue))) {
+    throw new Error('人数与随机种子需要整数')
+  }
+  const draw = (value: number) => randomLineup(script, playerCount, seededRandom(value)).deal
+  const lineup = seedValue === undefined ? () => draw(randomInt(2 ** 32)) : draw(seedValue)
   return createTableProfile(script, rules, lineup, title)
 }

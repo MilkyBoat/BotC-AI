@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { get } from 'node:http'
 import { setTimeout as delay } from 'node:timers/promises'
+import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 import { WebSocket } from 'ws'
 import type { Receipt } from '../../../packages/contracts/src/index.ts'
@@ -11,6 +12,7 @@ import type { PublicHostView, TableAction, TableView } from '../../../packages/c
 import { createSimulatedPlayer } from '../../agent-worker/src/simulated-player.ts'
 import { createTableApi } from '../src/table-api.ts'
 import { createDeveloperRooms } from '../src/developer-room.ts'
+import { readLocalTableProfile } from '../src/profile-local.ts'
 import { createFixtureProfile } from './fixture.ts'
 
 const json = { 'Content-Type': 'application/json' }
@@ -71,6 +73,41 @@ function hasPhase(view: TableView | undefined, phase: string) {
 }
 
 const chooseOpening = { type: 'rule.choose', windowId: 'opening-1', candidateId: 'confirm' } as const
+
+test('同一服务内默认逐局抽牌，指定种子时保留固定角色与席位', async t => {
+  async function openApi(seed?: string) {
+    const script = new URL('../../../data/script/%23黯月初升.json', import.meta.url)
+    const library = new URL('../../../data/rule/roles.json', import.meta.url)
+    const profile = await readLocalTableProfile(fileURLToPath(script), fileURLToPath(library), {
+      players: '10', ...(seed === undefined ? {} : { seed }),
+    })
+    const api = await startApi({ profile, developer: createDeveloperRooms() })
+    t.after(api.close)
+    return api
+  }
+  async function startRoom(api: Awaited<ReturnType<typeof openApi>>) {
+    const { roomId, cookie } = await api.member('/api/rooms', '房主')
+    const url = `${api.base}/api/developer/rooms/${roomId}`
+    assert.equal((await (await fetch(url)).json() as DeveloperRoomView).grimoire, null)
+    assert((await api.command(roomId, cookie, 'ready', { type: 'room.ready', ready: true })).ok)
+    assert((await api.command(roomId, cookie, 'start', { type: 'room.start' })).ok)
+    const { grimoire } = await (await fetch(url)).json() as DeveloperRoomView
+    const { players } = grimoire as { players: { roleId: string }[] }
+    const deal = players.map(player => player.roleId)
+    assert.equal(deal.length, 10)
+    assert.equal(new Set(deal).size, 10)
+    return deal
+  }
+
+  const randomApi = await openApi()
+  const deals = []
+  for (let room = 0; room < 6; room++) deals.push(await startRoom(randomApi))
+  assert(new Set(deals.map(deal => [...deal].sort().join(','))).size > 1, '应重新抽取角色池')
+  assert(new Set(deals.map(deal => deal[0])).size > 1, '房主的角色应随各局发牌变化')
+
+  const fixedApi = await openApi('1')
+  assert.deepEqual(await startRoom(fixedApi), await startRoom(fixedApi))
+})
 
 test('启用后本机只读开发者接口可凭房号查看会话与完整魔典', async t => {
   const rooms = createDeveloperRooms()

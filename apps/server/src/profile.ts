@@ -16,11 +16,14 @@ export async function readTableFiles(scriptFile: string, ruleFile: string) {
   return { script: parsed.document, input: JSON.parse(ruleText) as unknown, title }
 }
 
-export function createTableProfile(script: ScriptDocument, rules: MechanismRules, deal: readonly string[], title: string): TableProfile {
-  const seats = deal.map((_, index) => index + 1)
-  const module = createMechanismModule(rules, deal)
-  const build = (at: number) => RuleMatch.start({ script, seats, binding: module.binding, module }, at)
-  const preflight = build(Date.now())
+export function createTableProfile(script: ScriptDocument, rules: MechanismRules,
+  lineup: readonly string[] | (() => readonly string[]), title: string): TableProfile {
+  const sample = typeof lineup === 'function' ? lineup() : lineup
+  const seats = sample.map((_, index) => index + 1)
+  const initialModule = createMechanismModule(rules, sample)
+  const build = (module: ReturnType<typeof createMechanismModule>, at: number) =>
+    RuleMatch.start({ script, seats, binding: module.binding, module }, at)
+  const preflight = build(initialModule, Date.now())
   if (!preflight.ok) throw new Error(preflight.coverage.issues.map(issue => issue.message).join('，'))
   return {
     title,
@@ -28,7 +31,8 @@ export function createTableProfile(script: ScriptDocument, rules: MechanismRules
     roleNames: Object.fromEntries(script.roles.flatMap(({ id, source }) =>
       typeof source === 'object' && typeof source.name === 'string' ? [[id, source.name]] : [])),
     start(at) {
-      const result = build(at)
+      const module = typeof lineup === 'function' ? createMechanismModule(rules, lineup()) : initialModule
+      const result = build(module, at)
       return result.ok ? result.match : null
     },
   }
