@@ -108,12 +108,31 @@ interface State {
   intervention: { window: RuleWindow; frames: Frame[]; choice: State['choice']; ownerAlive: boolean; ownerRole: string | null; dayOpen: Value } | null
   pendingEvents: RuleTransition<State>['events'][number][]
   dirtyIdentity: Set<number>
-  inquiry: RuleWindow | null
+  /** 正在等待玩家作答的询问窗口，记录所属技能与答案下标，避免角色之间串答。 */
+  inquiry: { window: RuleWindow; skillId: string; answerIndex: number } | null
   answers: { seat: number; roleId: string; target: number; question: string; answer: Value }[]
-  /** 每个答案对应的阶段、天数与是否已被本阶段裁定消费；不进入对外快照。 */
-  answerMeta: { hook: string; day: number; consumed: boolean; candidates: string[] }[]
+  /** 每个答案对应的阶段、天数、所属技能与是否已被本次裁定消费；不进入对外快照。 */
+  answerMeta: { hook: string; day: number; consumed: boolean; candidates: string[]; skillId: string }[]
+  /** 裁定继续窗口 → 所属技能会话 ID；首次提问的窗口 ID 即技能 ID。 */
+  skillWindows: Map<string, string>
   abilities: Map<number, string>
   toolDepth: number
+}
+
+const isSelfActor = (actor: unknown): boolean =>
+  typeof actor === 'object' && actor !== null && !Array.isArray(actor) &&
+  (actor as { fn?: unknown }).fn === 'actor' && Array.isArray((actor as { args?: unknown }).args) &&
+  ((actor as { args: unknown[] }).args).length === 0
+
+/** 机制步骤里该阶段由玩家本人 choose 的次数；用于要求裁定必须先得到对应选择。 */
+function selfChoiceCount(steps: readonly Step[] | undefined): number {
+  let count = 0
+  for (const step of steps ?? []) {
+    if (step.op === 'choose' && isSelfActor(step.actor)) count += 1
+    else if (step.op === 'if') count += selfChoiceCount(step.yes) + selfChoiceCount(step.no)
+    else if (step.op === 'each' || step.op === 'loop') count += selfChoiceCount(step.steps)
+  }
+  return count
 }
 
 const list = (value: Value) => {
@@ -155,6 +174,13 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
   const assigned = [...deal]
   function roleSteps(roleId: string): Partial<Record<Hook, readonly Step[]>> {
     return roles.get(roleId)?.steps ?? {}
+  }
+  /** 该角色在该阶段需要本人做几次选择；首夜通过转调夜晚流程时按被转调阶段计算。 */
+  function requiredChoices(roleId: string, hook: Hook): number {
+    const steps = roleSteps(roleId)
+    let list = steps[hook]
+    if (hook === 'firstNight' && list?.length === 1 && list[0]?.op === 'hook') list = steps[list[0].hook]
+    return selfChoiceCount(list)
   }
 
   function statuses(state: State, key: string): Value[] {
@@ -335,8 +361,10 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
           .filter(key => statuses(state, key).includes(seat)) })),
       answers: state.answers.filter((_, index) => {
         const meta = state.answerMeta[index]
-        const hook = state.choice?.window.adjudication?.hook
-        return meta && !meta.consumed && hook !== undefined && meta.hook === hook && meta.day === Number(state.variables.get('dayNumber'))
+        const current = state.choice?.window.adjudication ? state.choice.window.id : undefined
+        if (!meta || meta.consumed || current === undefined) return false
+        const skillId = state.skillWindows.get(current) ?? current
+        return meta.skillId === skillId && meta.day === Number(state.variables.get('dayNumber'))
       }),
       marks: [...state.tokens].map(([id, token]) => ({ id, ...token })),
       effects: [...state.effects].map(([id, effect]) => ({ id, ...effect })),
@@ -367,6 +395,17 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
     }
     if (roles.get(context.roleId)?.adjudication?.playerFollowup?.[context.hook as Hook] &&
         ruling.tools.some(tool => tool.op === 'ask')) return { issue: 'hook' }
+    if (!askTool) {
+      // 只有规则资料显式声明本阶段需要先取得本人选择的角色，才要求结算带对应答案。
+      const requiredHooks = roles.get(context.roleId)?.adjudication?.requiresChoice ?? []
+      if (requiredHooks.includes(context.hook as Hook)) {
+        const skillId = state.skillWindows.get(window.id) ?? window.id
+        const needed = Math.max(1, requiredChoices(context.roleId, context.hook as Hook))
+        const answered = state.answers.filter((answer, index) =>
+          state.answerMeta[index]?.skillId === skillId && answer.answer !== null).length
+        if (answered < needed) return { issue: 'choice_required' }
+      }
+    }
     const owned = new Map([...state.tokens, ...state.effects].map(([id, token]) => [id, token.sourceSeat]))
     for (const [index, tool] of ruling.tools.entries()) {
       const operation = index + 1
@@ -745,8 +784,12 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
           }
           return advance(state, now, events)
         }
+        const resumedId = `mechanism-${++state.nextWindow}`
         state.choice = { ...suspended.choice, window: { ...suspended.window,
-          id: `mechanism-${++state.nextWindow}`, expiresAt } }
+          id: resumedId, expiresAt } }
+        // 介入恢复的窗口沿用原技能会话，之前取得的答案仍属于同一次技能。
+        const suspendedSkill = state.skillWindows.get(suspended.choice.window.id)
+        if (suspendedSkill) state.skillWindows.set(resumedId, suspendedSkill)
       }
     }
     let delivered = events
@@ -807,7 +850,7 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
           { steps: [{ op: 'hook', hook: 'setup', players: { fn: 'players', args: [] }, track: null }],
             at: 0, actor: null, publishIdentity: true },
         ], nextWindow: 0, choice: null, tokens: new Map(), effects: new Map(), winHolds: new Map(),
-        adjudications: new Set(), intervention: null, inquiry: null, pendingEvents: [], dirtyIdentity: new Set(), answers: [], answerMeta: [], abilities: new Map(), toolDepth: 0,
+        adjudications: new Set(), intervention: null, inquiry: null, pendingEvents: [], dirtyIdentity: new Set(), answers: [], answerMeta: [], skillWindows: new Map(), abilities: new Map(), toolDepth: 0,
       }
       return advance(state, now, [])
     },
@@ -821,7 +864,9 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
         ownerRole: typeof window.actor === 'number' ? state.roster.get(window.actor)! : null,
         dayOpen: state.variables.get('dayOpen') ?? null }
       state.frames = []
+      const priorWindow = state.choice.window.id
       pause(state, rulingWindow(state, sourceSeat, 'intervention', now))
+      state.skillWindows.set(state.choice!.window.id, state.skillWindows.get(priorWindow) ?? priorWindow)
       return { state, windows: [state.choice!.window], events: [{ audience: ['moderator'],
         data: { type: 'rule.effect', kind: 'adjudication-intervention', data: { sourceSeat, roleId: role.id, reason } } }] }
     },
@@ -834,20 +879,23 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
       if (context.hook === 'intervention' && ruling.mode !== 'exception') return { issue: 'mode' }
       state.adjudications.add(window.id)
       state.choice = null
-      // 本阶段取得的玩家答案只供本阶段裁定使用；裁定提交后即消费，跨夜不再复用。
-      state.answerMeta.forEach((meta, index) => {
-        const answer = state.answers[index]!
-        if (!meta.consumed && meta.hook === context.hook && meta.day === Number(state.variables.get('dayNumber')) &&
-            answer.seat === context.seat && answer.roleId === context.roleId) meta.consumed = true
-      })
+      const skillId = state.skillWindows.get(window.id) ?? window.id
+      const ask = ruling.tools.find(tool => tool.op === 'ask')
+      if (!ask) {
+        // 本次技能裁定完成：仅消费同一技能的答案，不影响其它角色或其它技能。
+        state.answerMeta.forEach((meta, index) => {
+          if (!meta.consumed && meta.skillId === skillId) meta.consumed = true
+        })
+      }
       const events: RuleTransition<State>['events'][number][] = [{ audience: ['moderator'],
         data: { type: 'rule.effect', kind: 'adjudication-applied', data: { windowId: window.id,
           sourceSeat: context.seat, roleId: context.roleId, hook: context.hook, ...ruling } } }]
-      const ask = ruling.tools.find(tool => tool.op === 'ask')
       if (ask) {
-        state.inquiry = window
+        const index = state.answers.length
         state.answers.push({ seat: context.seat, roleId: context.roleId, target: ask.target, question: ask.question, answer: null })
-        state.answerMeta.push({ hook: context.hook, day: Number(state.variables.get('dayNumber')), consumed: false, candidates: [...ask.candidates] })
+        state.answerMeta.push({ hook: context.hook, day: Number(state.variables.get('dayNumber')), consumed: false,
+          candidates: [...ask.candidates], skillId })
+        state.inquiry = { window, skillId, answerIndex: index }
         const next: RuleWindow = { id: `mechanism-${++state.nextWindow}`, actor: ask.target, expiresAt: now + 120_000,
           prompt: ask.question, candidates: ask.candidates.map(id => ({ id, label: String(state.definitions.get(id)?.name ?? id) })) }
         state.choice = { window: next, save: '', candidates: new Map(ask.candidates.map(id => [id, id])) }
@@ -866,17 +914,22 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
     resolve(state, resolution, now) {
       const choice = state.choice!
       if (choice.window.adjudication) {
+        const previousSkill = state.skillWindows.get(choice.window.id) ?? choice.window.id
         const window = rulingWindow(state, choice.window.adjudication.seat, choice.window.adjudication.hook, now)
+        state.skillWindows.set(window.id, previousSkill)
         pause(state, window)
         return { state, windows: [window], events: [{ audience: ['moderator'],
           data: { type: 'rule.effect', kind: 'adjudication-timeout', data: { previousWindow: choice.window.id } } }] }
       }
       if (state.inquiry) {
-        const prior = state.inquiry.adjudication!
+        const inquiry = state.inquiry
+        const prior = inquiry.window.adjudication!
         const answer = resolution.type === 'choice' ? choice.candidates.get(resolution.candidateId)! : null
-        state.answers.at(-1)!.answer = answer
+        state.answers[inquiry.answerIndex]!.answer = answer
         state.inquiry = null
-        pause(state, rulingWindow(state, prior.seat, prior.hook, now))
+        const window = rulingWindow(state, prior.seat, prior.hook, now)
+        state.skillWindows.set(window.id, inquiry.skillId)
+        pause(state, window)
         return { state, windows: [state.choice!.window], events: [{ audience: [choice.window.actor, 'moderator'],
           data: { type: 'rule.effect', kind: 'ability-answer', data: { target: choice.window.actor, answer } } }] }
       }

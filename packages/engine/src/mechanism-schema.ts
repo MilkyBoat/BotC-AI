@@ -35,7 +35,7 @@ export interface RoleMechanism {
   sources: string[]
   assumptions: string[]
   gaps: string[]
-  adjudication?: { rules: string; hooks: Hook[]; reminders: string[]; playerFollowup?: Partial<Record<Hook, Step[]>>; autoHooks?: Hook[] }
+  adjudication?: { rules: string; hooks: Hook[]; reminders: string[]; playerFollowup?: Partial<Record<Hook, Step[]>>; autoHooks?: Hook[]; requiresChoice?: Hook[] }
 }
 export interface BaseMechanisms {
   version: string
@@ -97,6 +97,8 @@ const roleSchema = (id: object, source: object) => ({
         playerFollowup: { type: 'object', additionalProperties: false, properties: Object.fromEntries(hooks.map(hook => [hook, steps])) },
         // 本角色指定这些阶段改由自身自动步骤确定性执行，其余声明阶段仍走主持裁定。
         autoHooks: { ...arr(enm(hooks)), minItems: 1, uniqueItems: true },
+        // 声明这些阶段的裁定结算必须先取得本角色本人的选择答案，避免无选择结算。
+        requiresChoice: { ...arr(enm(hooks)), minItems: 1, uniqueItems: true },
       },
     } },
 })

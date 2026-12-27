@@ -422,6 +422,15 @@ function applyVigormortisAuto(library: RoleLibrary) {
   role.mechanism.adjudication.hooks = role.mechanism.adjudication.hooks.filter(hook => hook !== 'night')
 }
 
+/** 筑梦师和麻脸巫婆的夜间结算必须先取得本人本次技能的选择；其它阶段保持原样。 */
+function applyChoiceRequirements(library: RoleLibrary) {
+  const requirements: Record<string, ('firstNight' | 'night')[]> = { '3_71': ['firstNight', 'night'], '3_52': ['night'] }
+  for (const [id, hooks] of Object.entries(requirements)) {
+    const role = library.roles.find(item => item.mechanism.id === id)
+    if (role?.mechanism.adjudication) role.mechanism.adjudication.requiresChoice = hooks
+  }
+}
+
 export async function buildOfficialLibrary() {
   const game = readBaseMechanisms(JSON.parse(await readFile('./data/rule/game-mechanisms.json', 'utf8')))
   let library: RoleLibrary | null = null
@@ -485,6 +494,7 @@ export async function buildOfficialLibrary() {
   await addOfficialAdjudication(library)
   applyPhilosopherAuto(library)
   applyVigormortisAuto(library)
+  applyChoiceRequirements(library)
   await saveLibrary('./data/rule/roles.json', readRoleLibrary(library))
   const standard = library.roles.filter(role => role.definition.team !== 'traveler')
   const coverage = { libraryVersion: libraryVersion(library), roles: library.roles.length,

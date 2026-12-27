@@ -34486,6 +34486,10 @@
             "效果记录独立来源与期限，撤销只影响本来源；source-active 失能暂停需要保留恢复记录，source-alive 或 source-role 按规则撤销，persistent 仅用于确实跨来源死亡持续的效果。",
             "死亡用 kill 并沿用统一钩子，免死仅在 beforeDeath 用 death；复活用 revive，身份变更用 role 且不默认改变 alignment。特殊胜负先 holdWin 再明确 win，避免普通胜负提前结束。",
             "私有 message 仅发给规则允许的玩家与主持，公开只公布规则允许的事实；裁定理由和全局魔典不能混入公开主持发言。未验证交互保留为诊断，不宣称自动覆盖。"
+          ],
+          "requiresChoice": [
+            "firstNight",
+            "night"
           ]
         }
       }
@@ -44193,6 +44197,9 @@
             "效果记录独立来源与期限，撤销只影响本来源；source-active 失能暂停需要保留恢复记录，source-alive 或 source-role 按规则撤销，persistent 仅用于确实跨来源死亡持续的效果。",
             "死亡用 kill 并沿用统一钩子，免死仅在 beforeDeath 用 death；复活用 revive，身份变更用 role 且不默认改变 alignment。特殊胜负先 holdWin 再明确 win，避免普通胜负提前结束。",
             "私有 message 仅发给规则允许的玩家与主持，公开只公布规则允许的事实；裁定理由和全局魔典不能混入公开主持发言。未验证交互保留为诊断，不宣称自动覆盖。"
+          ],
+          "requiresChoice": [
+            "night"
           ]
         }
       }

@@ -50,6 +50,7 @@ const adjudicationFeedback: Record<AdjudicationRejection['issue'], string> = {
   already_asked: '本角色本阶段的玩家选择已经问过并作答，不能重复或替换询问。请用已取得的答案继续结算。',
   win_permission: '只有规则赋予特殊胜负或暂停胜负的角色才能使用 win 或 holdWin。',
   ability_required: '哲学家选择角色后必须在同一笔裁定里用 ability 挂载所选能力；该角色在场时还要对该玩家施加 drunken 效果。',
+  choice_required: '本次技能尚未取得玩家本人的选择。请先用 ask 向本人提问，得到答案后再提交结算。',
 }
 
 type ModelBinding = { model: string } & ({ adapter: LlmAdapter } | { baseUrl: string; maxTokens?: number })
