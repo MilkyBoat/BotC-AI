@@ -142,6 +142,17 @@ test('setup runs once before identity, hiding perceived roles and keeping alignm
   assert.equal(game.effect('alignment-after-change'), 'good')
 })
 
+test('普通换角重置该席旧角色与目标角色的本席变量（含已用限次），不影响其他席位', () => {
+  const game = fixture([{ id: 'seam' }, { id: 'other' }, { id: 'demon', team: 'demon' }],
+    [role('seam'), role('other'), role('demon')], ['other', 'seam', 'demon'], [
+      set('seam:1:used', true), set('other:1:used', true), set('seam:2:used', true),
+      { op: 'assign', player: 1, role: 'seam' },
+      emit('after', expr('record', [['seamUsed', get('seam:1:used')], ['otherUsed', get('other:1:used')],
+        ['otherSeatSeamUsed', get('seam:2:used')]])),
+    ])
+  assert.deepEqual(game.effect('after'), { seamUsed: null, otherUsed: null, otherSeatSeamUsed: true })
+})
+
 test('generic expressions support dynamic variables, neighbors, distance and role metadata', () => {
   const definitions = Array.from({ length: 5 }, (_, i) => ({ id: `role-${i + 1}` }))
   const game = fixture(definitions, definitions.map(({ id }) => role(id)), undefined, [

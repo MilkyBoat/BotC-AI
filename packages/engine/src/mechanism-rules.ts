@@ -777,8 +777,19 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
           const role = String(evaluate(step.role))
           if (!state.roster.has(player) || !roles.has(role)) throw new Error('规则试图分配规则池外的角色或玩家')
           if (!assignableRole(role)) throw new Error(`角色 ${role} 尚有未覆盖规则，不能分配`)
+          const oldRole = state.roster.get(player)!
           state.roster.set(player, role)
+          // 换角统一初始化：旧角色与目标角色在本席的变量（含已用限次）都清掉，该席旧的来源标记同样失效。
+          for (const key of [...state.variables.keys()]) {
+            if (key.startsWith(`${oldRole}:${player}:`) || key.startsWith(`${role}:${player}:`)) state.variables.delete(key)
+          }
+          for (const [id, token] of state.tokens) if (token.sourceSeat === player) state.tokens.delete(id)
+          for (const [id, effect] of state.effects) {
+            if (effect.sourceSeat === player && effect.roleId === oldRole && effect.policy !== 'persistent') state.effects.delete(id)
+          }
+          state.abilities.delete(player)
           state.variables.delete(`perceived:${player}`)
+          state.variables.delete(`perceivedAlignment:${player}`)
           identityChanged(state, player, events)
           break
         }
