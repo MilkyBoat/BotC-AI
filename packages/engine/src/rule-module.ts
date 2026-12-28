@@ -42,6 +42,7 @@ export interface RuleTransition<State> {
 
 export type RuleResolution =
   | { type: 'choice'; window: RuleWindow; candidateId: string }
+  | { type: 'speech'; window: RuleWindow; text: string }
   | { type: 'timeout'; window: RuleWindow }
 
 /** Trusted server-side rules for one module version. Methods must be deterministic over their inputs. */

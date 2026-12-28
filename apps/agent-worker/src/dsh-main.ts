@@ -4,7 +4,7 @@ import type { RuleViewer } from '../../../packages/contracts/src/rules.ts'
 import type { DeveloperEvent } from '../../../packages/contracts/src/developer.ts'
 import { loadRoomAgentPort } from '../../../packages/agent-runtime/src/room-agent-port.ts'
 import { createDshRoomRuntime } from './dsh-runtime.ts'
-import { readDshOutputBudget } from './dsh-model-budget.ts'
+import { readDshOutputBudget, readDshReasoning } from './dsh-model-budget.ts'
 import { DshSyntheticAdapter, selectFirstCandidate } from './dsh-stub.ts'
 
 async function main(): Promise<void> {
@@ -48,7 +48,8 @@ async function main(): Promise<void> {
   try {
     runtime = await createDshRoomRuntime(stub
       ? { model: 'botc-stub', adapter: new DshSyntheticAdapter(selectFirstCandidate) }
-      : { model: model!, baseUrl: baseUrl!, maxTokens: readDshOutputBudget(process.env.BOTC_MODEL_MAX_TOKENS) })
+      : { model: model!, baseUrl: baseUrl!, maxTokens: readDshOutputBudget(process.env.BOTC_MODEL_MAX_TOKENS),
+          reasoning: readDshReasoning(process.env.BOTC_MODEL_REASONING) })
     const actors = ports.map(port => runtime!.bind({
       port,
       ...(process.channel ? { onDeveloperEvent(event: DeveloperEvent) {

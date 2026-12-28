@@ -19,7 +19,7 @@ export interface TimelineItem {
 }
 
 type JsonObject = Record<string, unknown>
-type ChatKind = 'chat.public' | 'chat.private' | 'chat.invite' | 'chat.reply' | 'chat.leave'
+type ChatKind = 'chat.public' | 'chat.private' | 'chat.pass'
 
 interface ChatFact {
   kind: ChatKind
@@ -27,7 +27,6 @@ interface ChatFact {
   to?: number
   at: number
   text?: string
-  accept?: boolean
 }
 
 interface PromptSnapshot {
@@ -42,7 +41,7 @@ interface DecisionContext {
   snapshots: PromptSnapshot[]
 }
 
-type ActionTool = 'botc_chat' | 'botc_rule' | 'botc_choose'
+type ActionTool = 'botc_chat' | 'botc_rule' | 'botc_choose' | 'botc_speak'
 
 interface Proposal {
   tool?: ActionTool
@@ -54,9 +53,7 @@ interface Proposal {
 type ParsedChat =
   | { kind: 'chat.public' }
   | { kind: 'chat.private'; to: number }
-  | { kind: 'chat.invite'; to: number }
-  | { kind: 'chat.reply'; to: number; accept: boolean }
-  | { kind: 'chat.leave'; to: number }
+  | { kind: 'chat.pass' }
 
 const seatLabel = (seat: number) => `${seat} 号玩家`
 const agentSeatLabel = (seat: number) => seatLabel(seat)
@@ -90,6 +87,9 @@ const ruleEventTitles: Record<string, string> = {
   'player-died': '玩家死亡', 'player-executed': '玩家被处决', 'player-revived': '玩家复活',
   'game-over': '对局结束', nomination: '玩家提名', 'ballot-opened': '开始投票',
   'ballot-result': '投票结果', 'nomination-turn': '提名回合', execution: '处决结果',
+  'nomination-reason': '提名理由陈述', 'nomination-response': '被提名者回应',
+  'ballot-intent': '公开意向投票', 'ballot-confirm': '选票确认', 'ballot-confirmed': '选票确认',
+  'nomination.unsubmitted': '未提交提名环节', 'speech.unsubmitted': '未提交发言', 'chat.pass': '放弃私聊',
   'ability-question': '技能询问', 'ability-answer': '技能回答', 'ability-choice': '技能选择',
   privateQuestion: '私下询问', publicClaim: '公开发言', publicGuess: '公开猜测',
   publicChoice: '公开选择', clockmaker: '钟表匠信息', flowergirl: '卖花女信息',
@@ -99,6 +99,9 @@ const ruleEventTitles: Record<string, string> = {
 const systemFactKinds = new Set([
   'player-died', 'player-executed', 'player-revived', 'game-over', 'nomination',
   'ballot-opened', 'ballot-result', 'nomination-turn', 'execution',
+  'nomination-reason', 'nomination-response', 'ballot-intent', 'ballot-confirm', 'ballot-confirmed',
+  'nomination.unsubmitted', 'speech.unsubmitted', 'chat.pass', 'nomination.skip', 'nomination.timeout', 'speech.skip',
+  'speech.timeout',
 ])
 const skippedRuleKinds = new Set(['phase'])
 
@@ -239,8 +242,7 @@ function candidateLabel(prompt: JsonObject | undefined, id: string, view: Develo
 }
 
 function isChatKind(value: unknown): value is ChatKind {
-  return value === 'chat.public' || value === 'chat.private' || value === 'chat.invite' ||
-    value === 'chat.reply' || value === 'chat.leave'
+  return value === 'chat.public' || value === 'chat.private' || value === 'chat.pass'
 }
 
 function parseTableMessage(value: unknown): (ChatFact & { explicitAt: boolean }) | undefined {
@@ -254,16 +256,11 @@ function parseTableMessage(value: unknown): (ChatFact & { explicitAt: boolean })
     const text = textOf(value.text)
     return text ? withAt({ kind: value.kind, from, text }) : undefined
   }
+  if (value.kind === 'chat.pass') return withAt({ kind: value.kind, from })
   const to = seatNumber(value.to)
   if (to === undefined) return undefined
-  if (value.kind === 'chat.private') {
-    const text = textOf(value.text)
-    return text ? withAt({ kind: value.kind, from, to, text }) : undefined
-  }
-  if (value.kind === 'chat.reply') {
-    return typeof value.accept === 'boolean' ? withAt({ kind: value.kind, from, to, accept: value.accept }) : undefined
-  }
-  return withAt({ kind: value.kind, from, to })
+  const text = textOf(value.text)
+  return text ? withAt({ kind: value.kind, from, to, text }) : undefined
 }
 
 function parseEvidenceChat(value: unknown): (Omit<ChatFact, 'at'> & { ref?: string }) | undefined {
@@ -280,19 +277,15 @@ function parseEvidenceChat(value: unknown): (Omit<ChatFact, 'at'> & { ref?: stri
   return to === undefined ? undefined : { kind: 'chat.private', from, to, text, ...(ref ? { ref } : {}) }
 }
 
-function chatFingerprint(fact: { kind: ChatKind; from: number; to?: number; text?: string; accept?: boolean }): string {
-  // 只有公聊/私聊正文参与去重。邀请、接受和退出没有正文；不能因为同一句回复文本出现在多个快照里就丢弃动作。
-  const body = fact.kind === 'chat.public' || fact.kind === 'chat.private' ? fact.text ?? '' : ''
-  return [fact.kind, fact.from, fact.to ?? '', body, fact.accept === undefined ? '' : fact.accept ? '1' : '0'].join('|')
+function chatFingerprint(fact: { kind: ChatKind; from: number; to?: number; text?: string }): string {
+  return [fact.kind, fact.from, fact.to ?? '', fact.text ?? ''].join('|')
 }
 
 function chatItem(id: string, at: number, fact: ChatFact, fromLabel: string, extra: { status?: string; detail?: string; round?: string; timeKind?: TimelineItem['timeKind'] } = {}): TimelineItem {
   let title: string
   if (fact.kind === 'chat.public') title = `${fromLabel}公开发言`
   else if (fact.kind === 'chat.private') title = `${fromLabel} → ${seatLabel(fact.to!)}（私聊）`
-  else if (fact.kind === 'chat.invite') title = `${fromLabel}邀请 ${seatLabel(fact.to!)}私聊`
-  else if (fact.kind === 'chat.reply') title = `${fromLabel}${fact.accept ? '接受' : '拒绝'} ${seatLabel(fact.to!)}的私聊邀请`
-  else title = `${fromLabel}结束与 ${seatLabel(fact.to!)}的私聊`
+  else title = `${fromLabel}放弃本阶段私聊`
   const message = fact.kind === 'chat.public' || fact.kind === 'chat.private'
   return {
     id, at, category: 'chat', source: message ? '玩家自述' : '玩家动作', title,
@@ -306,20 +299,16 @@ function chatItem(id: string, at: number, fact: ChatFact, fromLabel: string, ext
 
 function parseChatChoice(choice: string): ParsedChat | undefined {
   if (choice === 'chat.public') return { kind: 'chat.public' }
+  if (choice === 'chat.pass') return { kind: 'chat.pass' }
   const privateMatch = /^chat\.private:([1-9]\d*)$/.exec(choice)
   if (privateMatch) return { kind: 'chat.private', to: Number(privateMatch[1]) }
-  const inviteMatch = /^chat\.invite:([1-9]\d*)$/.exec(choice)
-  if (inviteMatch) return { kind: 'chat.invite', to: Number(inviteMatch[1]) }
-  const replyMatch = /^chat\.reply:([1-9]\d*):(accept|decline)$/.exec(choice)
-  if (replyMatch) return { kind: 'chat.reply', to: Number(replyMatch[1]), accept: replyMatch[2] === 'accept' }
-  const leaveMatch = /^chat\.leave:([1-9]\d*)$/.exec(choice)
-  if (leaveMatch) return { kind: 'chat.leave', to: Number(leaveMatch[1]) }
   return undefined
 }
 
 function actionTypeFor(tool: ActionTool, args: JsonObject): string | undefined {
   if (tool === 'botc_chat') return typeof args.choice === 'string' ? parseChatChoice(args.choice)?.kind : undefined
   if (tool === 'botc_choose') return textOf(args.candidateId) ? 'rule.choose' : undefined
+  if (tool === 'botc_speak') return textOf(args.text) ? 'rule.speak' : undefined
   return Array.isArray(args.tools) ? 'rule.adjudicate' : undefined
 }
 
@@ -361,6 +350,7 @@ function decisionContexts(view: DeveloperRoomView): DecisionContext[] {
 function actionToolFor(action: string): Proposal['tool'] | undefined {
   if (action.startsWith('chat.')) return 'botc_chat'
   if (action === 'rule.choose') return 'botc_choose'
+  if (action === 'rule.speak') return 'botc_speak'
   if (action === 'rule.adjudicate') return 'botc_rule'
   return undefined
 }
@@ -548,6 +538,20 @@ function proposalItems(proposal: Proposal, context: DecisionContext, view: Devel
     }
     return { items: [chatItem(`${baseId}:chat`, at, fact, agentSeatLabel(actor), { status, timeKind, ...(round ? { round } : {}) })] }
   }
+  if (proposal.tool === 'botc_speak') {
+    if (typeof actor !== 'number') return { items: [] }
+    const content = textOf(argsNow.text)
+    if (!content) return { items: [] }
+    return {
+      items: [{
+        id: `${baseId}:speak`, at, category: 'skill', source: '玩家动作',
+        title: `${agentSeatLabel(actor)}提交公开陈述`,
+        text: content,
+        note: '规则引擎已受理该陈述，公开正文与实际效果以规则事件为准。',
+        status, timeKind, ...(round ? { round } : {}),
+      }],
+    }
+  }
   if (proposal.tool === 'botc_choose') {
     const candidateId = textOf(argsNow.candidateId)
     if (!candidateId) return { items: [] }
@@ -627,9 +631,112 @@ function ruleEventText(kind: string, payload: unknown, view: DeveloperRoomView):
       if (actor !== undefined && target !== undefined) return `${seatLabel(actor)}提名 ${seatLabel(target)}`
       break
     }
+    case 'nomination-reason':
+    case 'nomination-response': {
+      const actor = seatNumber(payload.actor)
+      const target = seatNumber(payload.target)
+      const text = textOf(payload.text)
+      if (actor !== undefined && target !== undefined) {
+        return kind === 'nomination-reason'
+          ? `${seatLabel(actor)}陈述提名 ${seatLabel(target)} 的理由：${text ?? ''}`
+          : `${seatLabel(actor)}回应 ${seatLabel(target)} 的提名：${text ?? ''}`
+      }
+      break
+    }
+    case 'ballot-intent': {
+      const seat = seatNumber(payload.seat) ?? seatNumber(payload.actor)
+      const target = seatNumber(payload.target)
+      const choice = textOf(payload.choice)
+      if (seat !== undefined) {
+        return `${seatLabel(seat)}公开意向${target === undefined ? '' : `对 ${seatLabel(target)}`}：${choice ?? '无'}（不等于有效票）`
+      }
+      break
+    }
+    case 'ballot-confirm':
+    case 'ballot-confirmed': {
+      const seat = seatNumber(payload.seat) ?? seatNumber(payload.actor)
+      const target = seatNumber(payload.target)
+      const choice = textOf(payload.choice)
+      if (seat !== undefined) {
+        if (payload.status === 'unsubmitted' || payload.choice === null) {
+          return `${seatLabel(seat)}${target === undefined ? '' : `对 ${seatLabel(target)}`}的选票确认未提交`
+        }
+        return `${seatLabel(seat)}确认${target === undefined ? '' : `对 ${seatLabel(target)}`}的有效票：${choice ?? '无'}`
+      }
+      break
+    }
+    case 'ballot-result': {
+      const player = seatNumber(payload.player)
+      if (player !== undefined && typeof payload.votes === 'number') {
+        return `${seatLabel(player)}获得 ${payload.votes} 张赞成票`
+      }
+      if (Array.isArray(payload.yesVotes)) {
+        return `投票结果：${payload.yesVotes.length} 张赞成票`
+      }
+      break
+    }
     case 'ballot-opened': {
       const player = seatNumber(payload.player)
       if (player !== undefined) return `开始对 ${seatLabel(player)} 投票`
+      break
+    }
+    case 'nomination-reason':
+    case 'nomination-response': {
+      const actor = seatNumber(payload.actor)
+      const target = seatNumber(payload.target)
+      const text = textOf(payload.text)
+      if (actor !== undefined && target !== undefined) {
+        return kind === 'nomination-reason'
+          ? `${seatLabel(actor)}陈述提名 ${seatLabel(target)} 的理由：${text ?? ''}`
+          : `${seatLabel(actor)}回应 ${seatLabel(target)} 的提名：${text ?? ''}`
+      }
+      break
+    }
+    case 'ballot-intent': {
+      const seat = seatNumber(payload.seat) ?? seatNumber(payload.actor)
+      const target = seatNumber(payload.target)
+      const choice = textOf(payload.choice)
+      if (seat !== undefined) {
+        return `${seatLabel(seat)}公开意向${target === undefined ? '' : `对 ${seatLabel(target)}`}：${choice ?? '无'}（不等于有效票）`
+      }
+      break
+    }
+    case 'ballot-confirm':
+    case 'ballot-confirmed': {
+      const seat = seatNumber(payload.seat) ?? seatNumber(payload.actor)
+      const target = seatNumber(payload.target)
+      const choice = textOf(payload.choice)
+      if (seat !== undefined) {
+        if (payload.status === 'unsubmitted' || payload.choice === null) {
+          return `${seatLabel(seat)}${target === undefined ? '' : `对 ${seatLabel(target)}`}的选票确认未提交`
+        }
+        return `${seatLabel(seat)}确认${target === undefined ? '' : `对 ${seatLabel(target)}`}的有效票：${choice ?? '无'}`
+      }
+      break
+    }
+    case 'ballot-result': {
+      const player = seatNumber(payload.player)
+      if (player !== undefined && typeof payload.votes === 'number') {
+        return `${seatLabel(player)}获得 ${payload.votes} 张赞成票`
+      }
+      if (Array.isArray(payload.yesVotes)) {
+        return `投票结果：${payload.yesVotes.length} 张赞成票`
+      }
+      break
+    }
+    case 'nomination.unsubmitted': {
+      const seat = seatNumber(payload.seat)
+      const phase = textOf(payload.phase)
+      if (seat !== undefined) {
+        if (phase === 'reason') return `${seatLabel(seat)}未提交提名理由`
+        if (phase === 'response') return `${seatLabel(seat)}未提交回应`
+        return `${seatLabel(seat)}未完成提名`
+      }
+      break
+    }
+    case 'speech.unsubmitted': {
+      const seat = seatNumber(payload.seat)
+      if (seat !== undefined) return `${seatLabel(seat)}未提交发言`
       break
     }
     case 'ability-question': {

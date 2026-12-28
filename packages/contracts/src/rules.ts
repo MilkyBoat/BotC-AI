@@ -45,7 +45,13 @@ export interface RuleWindow {
   expiresAt: number
   prompt?: string
   /** 机制步骤的可选结构化用途，避免房间层依赖展示文案判断窗口职责。 */
-  intent?: 'open-nominations' | 'nomination-turn'
+  intent?: 'open-nominations' | 'nomination-turn' | 'nomination-reason' | 'nomination-response' | 'ballot-intent' | 'ballot-confirm'
+  /** 同一次正常提名投票的稳定标识；意向和按座次确认窗口共用。 */
+  ballotId?: string
+  /** 本窗接受 rule.speak 公开陈述（另有 skip 候选），不接受普通选择作为投票。 */
+  speech?: true
+  /** 陈述正文长度上限（按 Unicode 字符计）。 */
+  maxLength?: number
   candidates: readonly RuleCandidate[]
   adjudication?: {
     seat: number
@@ -59,6 +65,7 @@ export interface RuleWindow {
 
 export type RuleAction =
   | { type: 'rule.choose'; windowId: string; candidateId: string }
+  | { type: 'rule.speak'; windowId: string; text: string }
   | { type: 'rule.adjudicate'; windowId: string; ruling: RuleRuling }
   | { type: 'rule.intervene'; windowId: string; sourceSeat: number; reason: string }
   | { type: 'tick' }
@@ -82,6 +89,8 @@ export type RuleEvent = RuleEffectEvent | {
   window: RuleWindow
   candidateId: string | null
   at: number
+  /** 仅陈述窗口的本人回执携带正文；公开正文由规则模块的公开事件发布。 */
+  text?: string
 }
 
 export interface RuleView {
@@ -122,6 +131,10 @@ export function parseRuleCommand(value: unknown): RuleCommand | null {
   if (action.type === 'rule.choose' && hasOnly(action, 'type', 'windowId', 'candidateId') &&
       isRuleId(action.windowId) && isRuleId(action.candidateId)) {
     return { requestId, epoch, action: { type: 'rule.choose', windowId: action.windowId, candidateId: action.candidateId } }
+  }
+  if (action.type === 'rule.speak' && hasOnly(action, 'type', 'windowId', 'text') &&
+      isRuleId(action.windowId) && text(action.text)) {
+    return { requestId, epoch, action: { type: 'rule.speak', windowId: action.windowId, text: action.text.trim() } }
   }
   if (action.type === 'rule.intervene' && hasOnly(action, 'type', 'windowId', 'sourceSeat', 'reason') &&
       isRuleId(action.windowId) && seat(action.sourceSeat) && text(action.reason)) {

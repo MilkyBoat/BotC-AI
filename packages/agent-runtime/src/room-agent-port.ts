@@ -1,7 +1,7 @@
 import type { Receipt } from '../../contracts/src/index.ts'
 import type { RuleCommand, RuleView, RuleViewer } from '../../contracts/src/rules.ts'
 import type { AdjudicatorMaterials, SeatMaterials } from '../../contracts/src/materials.ts'
-import type { AgentConversationCommand, AgentConversationOpportunity, DayStatus, TableEvent, TableView } from '../../contracts/src/table.ts'
+import type { AgentConversationCommand, AgentConversationOpportunity, DayStatus, NoSubmissionCommand, TableEvent, TableView } from '../../contracts/src/table.ts'
 
 export interface AgentRoomSnapshot {
   rule: RuleView
@@ -19,6 +19,8 @@ export interface RoomAgentPort {
   read(signal?: AbortSignal): Promise<AgentRoomSnapshot | null>
   submit(command: RuleCommand, signal?: AbortSignal): Promise<Receipt>
   submitConversation?(command: AgentConversationCommand, signal?: AbortSignal): Promise<Receipt>
+  /** 模型重试耗尽后报告本窗口未提交，由服务端按窗口规则超时推进；不等于主动跳过。 */
+  failDecision?(command: NoSubmissionCommand, signal?: AbortSignal): Promise<Receipt>
 }
 
 interface RoomAgentPortOptions {
@@ -69,7 +71,7 @@ export function createRoomAgentPort({ baseUrl, roomId, viewer, token }: RoomAgen
   const path = new URL(`/internal/rooms/${roomId}/${role}/`, base)
   const authorization = `Bearer ${token}`
 
-  async function submit(endpoint: string, command: RuleCommand | AgentConversationCommand, signal?: AbortSignal) {
+  async function submit(endpoint: string, command: RuleCommand | AgentConversationCommand | NoSubmissionCommand, signal?: AbortSignal) {
     const headers = { Authorization: authorization, 'Content-Type': 'application/json' }
     const body = JSON.stringify(command)
     async function send(): Promise<Receipt> {
@@ -136,6 +138,7 @@ export function createRoomAgentPort({ baseUrl, roomId, viewer, token }: RoomAgen
     ...(viewer !== 'moderator' ? {
       submitConversation: (command: AgentConversationCommand, signal?: AbortSignal) =>
         submit('social-commands', command, signal),
+      failDecision: (command, signal) => submit('decision-failed', command, signal),
     } : {}),
   }
 }

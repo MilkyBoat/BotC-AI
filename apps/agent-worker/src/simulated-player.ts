@@ -5,7 +5,6 @@ import type { VisibleMessage } from '../../../packages/agent-memory/src/seat-mem
 type PlayerChatEvent = { from: number } & (
   | { kind: 'chat.public'; text: string }
   | { kind: 'chat.private'; to: number; text: string }
-  | { kind: 'chat.invite' | 'chat.reply' | 'chat.leave' }
 )
 
 type SimulatedPlayerOptions = Pick<RuleAgentOptions, 'view' | 'submit' | 'now'> & {

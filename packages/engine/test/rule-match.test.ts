@@ -51,6 +51,7 @@ function stub(): RuleModule<State> {
         }
         case 'select': {
           if (resolution.type === 'timeout') return { state, windows: [], events: [effect([1], 'selection-skipped')] }
+          if (resolution.type !== 'choice') throw new Error('Expected choice')
           state.target = resolution.candidateId
           return {
             state, windows: [window('review', 'moderator', now + 5, 'confirm', 'replace')],
@@ -184,6 +185,37 @@ test('commits guarded targets, a second-stage replacement, and timed state clean
     type: 'rule.choice', window: window('cleanup', 7, 7, 'close'), candidateId: null, at: 7,
   })
   assert.deepEqual(final.events.at(-1)?.data, closed)
+})
+
+test('failWindow 只把本人的当前窗口按未提交结算，不代选、不推进其它窗口或全局时钟', () => {
+  const module = stub()
+  const resolve = module.resolve
+  const resolved: string[] = []
+  module.resolve = (state, resolution, now) => {
+    resolved.push(`${resolution.window.id}:${resolution.type}`)
+    if (resolution.type === 'timeout' && resolution.window.id === 'select') {
+      return { state, windows: [state.guard], events: [effect([1], 'selection-skipped', { timedOut: true })] }
+    }
+    return resolve(state, resolution, now)
+  }
+  const { match } = start(module)
+  assert.equal(match.failWindow(7, 'select', 1), false, '不能替控制其他席位的窗口失败')
+  assert.equal(match.failWindow(1, 'unknown', 1), false)
+  assert.equal(match.failWindow(1, 'select', 10), false, '已到期的窗口不走失败接口重复结算')
+  assert(match.view(1, 1).windows.some(window => window.id === 'select'))
+  assert.equal(match.failWindow(1, 'select', 7), true)
+  assert.equal(match.failWindow(1, 'select', 7), false, '已完成窗口不可再次失败结算')
+  assert.deepEqual(resolved, ['select:timeout'], '失败接口只结算目标窗口')
+  assert.deepEqual(match.view(1, 7).events.filter(event => event.data.type === 'rule.effect').map(event =>
+    event.data.type === 'rule.effect' ? event.data.kind : ''), ['private-setup', 'open', 'selection-skipped'])
+  assert.deepEqual(match.view(2, 7).windows.map(window => window.id), ['guard'], '其它本人窗口保持不变')
+  const own = match.view(1, 7).events.findLast(event => event.data.type === 'rule.choice')
+  assert(own && own.data.type === 'rule.choice' && own.data.candidateId === null, '未提交记录没有代选候选')
+
+  // 若目标本人窗口已过期，仅拒绝；不替其它同时过期的席位窗口推进全局时钟。
+  const late = start(stub()).match
+  assert.equal(late.failWindow(1, 'select', 10), false)
+  assert.equal(late.failWindow(2, 'guard', 10), false)
 })
 
 test('new controllers get the remaining window and authorized replay under a fresh epoch', () => {

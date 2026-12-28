@@ -49,6 +49,8 @@ export function createLocalTrial({ host, port, env = process.env, workerPath = d
     BOTC_PLAYER_AGENT_TOKEN: playerAgentToken,
     BOTC_ADJUDICATOR_TOKEN: adjudicatorToken,
     ...modelEnv,
+    // 试局推理档位由玩家/裁定共用 worker 按角色应用；独立公开主持不继承。
+    ...(env.BOTC_MODEL_REASONING === undefined ? {} : { BOTC_MODEL_REASONING: env.BOTC_MODEL_REASONING }),
   }
   const publicHostEnv = {
     BOTC_ROOM_URL: roomUrl,

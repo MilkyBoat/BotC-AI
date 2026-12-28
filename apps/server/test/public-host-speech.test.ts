@@ -177,7 +177,7 @@ test('公开主持写需要真实公开投影的当前白天阶段指纹，去�
   assert.equal(after.hostSpeech?.filter(speech => speech.text === '公开主持提醒').length, 1)
 
   // 时间推进使发言人的轮次变化；旧阶段指纹必须失效，聊天本身不影响阶段指纹。
-  time += 12_000
+  time += 120_000
   const nextTurn = await current()
   assert(nextTurn.day)
   assert.equal(nextTurn.day.stage, 'speech')

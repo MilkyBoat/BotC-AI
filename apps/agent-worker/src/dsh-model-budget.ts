@@ -6,3 +6,13 @@ export function readDshOutputBudget(value: string | undefined): number {
   }
   return maxTokens
 }
+
+export type DshReasoning = 'off' | 'low'
+
+/** 玩家试局可选 low 思考档；未设置或 off 时沿用禁用思考。 */
+export function readDshReasoning(value: string | undefined): DshReasoning {
+  const normalized = value?.trim().toLowerCase()
+  if (!normalized || normalized === 'off') return 'off'
+  if (normalized === 'low') return 'low'
+  throw new Error('BOTC_MODEL_REASONING 仅支持 off 或 low')
+}

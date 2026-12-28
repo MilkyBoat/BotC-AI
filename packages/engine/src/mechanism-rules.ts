@@ -29,7 +29,7 @@ export function readMechanismRules(value: unknown): MechanismRules {
     if (Array.isArray(expr)) { for (const item of expr) checkExpression(item); return }
     if (typeof expr !== 'object' || expr === null) return
     const { fn, args } = expr
-    const variadic = ['add', 'mul', 'min', 'and', 'or', 'concat']
+    const variadic = ['add', 'mul', 'min', 'and', 'or', 'concat', 'union']
     const zero = ['actor', 'players', 'roleIds', 'now']
     const unary = ['get', 'role', 'team', 'name', 'roleTeam', 'roleName', 'assignable', 'roleActsNight', 'alignment', 'active', 'not', 'unique', 'count', 'record', 'roleActsFirstNight']
     const ternary = ['nearest']
@@ -40,13 +40,16 @@ export function readMechanismRules(value: unknown): MechanismRules {
   function check(steps: Step[]) {
     for (const step of steps) {
       for (const [key, expr] of Object.entries(step)) {
-        if (['value', 'audience', 'data', 'actor', 'candidates', 'prompt', 'test', 'items', 'players', 'player', 'role', 'alignment', 'timeoutMs', 'target', 'id', 'status', 'expires', 'policy'].includes(key) ||
+        if (['value', 'audience', 'data', 'actor', 'candidates', 'prompt', 'test', 'items', 'players', 'player', 'role', 'alignment', 'timeoutMs', 'target', 'id', 'status', 'expires', 'policy', 'maxLength', 'voters'].includes(key) ||
             (step.op === 'set' && key === 'key')) checkExpression(expr as Expression)
       }
       if (step.op === 'set' && (typeof step.key !== 'string' && (typeof step.key !== 'object' || step.key === null || Array.isArray(step.key)) ||
           typeof step.key === 'string' && !step.key.trim())) throw new Error('状态变量键需要非空字符串或表达式')
       if (step.op === 'call' && !flows.has(step.flow)) throw new Error(`未定义流程 ${step.flow}`)
       if (step.op === 'choose' && (step.timeoutMs === null || typeof step.timeoutMs !== 'object' || Array.isArray(step.timeoutMs))) {
+        assertChoiceDuration(step.timeoutMs)
+      }
+      if (step.op === 'say' && (step.timeoutMs === null || typeof step.timeoutMs !== 'object' || Array.isArray(step.timeoutMs))) {
         assertChoiceDuration(step.timeoutMs)
       }
       if (step.op === 'each' || step.op === 'loop') check(step.steps)
@@ -103,7 +106,18 @@ interface State {
   definitions: Map<string, { name: Value; team: Value; ability: string; firstNight: number; night: number }>
   frames: Frame[]
   nextWindow: number
-  choice: { window: RuleWindow; save: string; candidates: Map<string, Value>; keepDeadline?: true } | null
+  choice: { window: RuleWindow; save: string; candidates: Map<string, Value>; keepDeadline?: true; maxLength?: number } | null
+  /** 一次正常提名的并发意向票与有序确认状态；由同一机制解释器推进，不另起投票引擎。 */
+  ballot: {
+    id: string
+    target: number
+    voters: number[]
+    cursor: number
+    intents: Map<number, '赞成' | '反对'>
+    confirmed: Map<number, '赞成' | '反对' | null>
+    intentWindows: Map<number, RuleWindow>
+    announced?: boolean
+  } | null
   tokens: Map<string, { sourceSeat: number; roleId: string; target: number; label: string; value: Json; expires: EffectExpiry }>
   effects: Map<string, { sourceSeat: number; roleId: string; target: number; status: string; expires: EffectExpiry; policy: EffectPolicy }>
   winHolds: Map<number, string>
@@ -386,6 +400,7 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
       case 'append': return [...list(a), b]
       case 'remove': return list(a).filter(item => item !== b)
       case 'unique': return [...new Set(list(a))]
+      case 'union': return [...new Set(args.flatMap(item => list(item)))]
       case 'take': return list(a).slice(0, number(b))
       case 'count': return list(a).length
       case 'at': return list(a)[number(b)] ?? null
@@ -447,6 +462,35 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
   }
   function pause(state: State, window: RuleWindow) {
     state.choice = { window, save: '', candidates: new Map() }
+  }
+  /** 当前对外的行动窗口：主窗口（陈述/确认/裁定）加上同时开放的本轮意向窗。 */
+  function currentWindows(state: State): RuleWindow[] {
+    const windows: RuleWindow[] = []
+    if (state.choice) windows.push(state.choice.window)
+    if (state.ballot) for (const window of state.ballot.intentWindows.values()) windows.push(window)
+    return windows
+  }
+  function freshBallotId(state: State): string {
+    state.variables.set('ballotSerial', number(state.variables.get('ballotSerial') ?? 0) + 1)
+    return `ballot-${String(state.variables.get('dayNumber') ?? 0)}-${String(state.variables.get('ballotSerial'))}`
+  }
+  function orderedVoters(state: State, target: number, voters: number[]): number[] {
+    const seats = [...state.roster.keys()]
+    const start = seats.indexOf(target)
+    const result: number[] = []
+    for (let offset = 1; offset <= seats.length; offset++) {
+      const seat = seats[(start + offset) % seats.length]!
+      if (voters.includes(seat)) result.push(seat)
+    }
+    return result
+  }
+  function recordYes(state: State, seat: number) {
+    const votes = list(state.variables.get('yesVotes') ?? [])
+    state.variables.set('yesVotes', [...votes, seat])
+    const publicAlive = list(state.variables.get('alive') ?? []).filter(item => !statuses(state, 'apparentDead').includes(item))
+    if (!publicAlive.includes(seat)) {
+      state.variables.set('ghostVotes', list(state.variables.get('ghostVotes') ?? []).filter(item => item !== seat))
+    }
   }
   function snapshot(state: State): Json {
     return { phase: state.variables.get('phase') ?? null, day: state.variables.get('dayNumber') ?? 0,
@@ -824,6 +868,108 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
             ...(typeof step.timeoutMs === 'object' ? { keepDeadline: true } : {}) }
           break
         }
+        case 'say': {
+          const actor = evaluate(step.actor)
+          if (actor === null) { state.variables.set(step.save, null); break }
+          if (actor !== 'moderator' && (typeof actor !== 'number' || !state.roster.has(actor))) {
+            throw new Error('规则陈述没有合法的操作者')
+          }
+          const timeout = evaluate(step.timeoutMs)
+          assertChoiceDuration(timeout)
+          const prompt = step.prompt === undefined ? null : evaluate(step.prompt)
+          const maxLength = step.maxLength === undefined ? 300 : number(evaluate(step.maxLength))
+          if (!Number.isSafeInteger(maxLength) || maxLength <= 0 || maxLength > 100_000) {
+            throw new Error('规则陈述的长度上限无效')
+          }
+          const intent = step.intent ?? (step.save === 'nominationReason' ? 'nomination-reason' as const
+            : step.save === 'nominationResponse' ? 'nomination-response' as const : undefined)
+          const skipId = intent === 'nomination-reason' ? '跳过陈述' : intent === 'nomination-response' ? '跳过回应' : '跳过'
+          const window: RuleWindow = { id: `mechanism-${++state.nextWindow}`, actor: actor as RuleViewer,
+            expiresAt: now + timeout, speech: true, maxLength,
+            ...(intent ? { intent } : {}),
+            ...(step.ballotId ? { ballotId: step.ballotId } : {}),
+            ...(typeof prompt === 'string' ? { prompt } : {}),
+            candidates: [{ id: skipId, label: skipId }] }
+          state.choice = { window, save: step.save, candidates: new Map([[skipId, null]]), maxLength,
+            ...(typeof step.timeoutMs === 'object' ? { keepDeadline: true } : {}) }
+          break
+        }
+        case 'open-ballot': {
+          const target = number(evaluate(step.target))
+          if (!state.roster.has(target)) throw new Error('规则投票的目标席位无效')
+          const voters = list(evaluate(step.voters)).map(number)
+          if (!voters.length || new Set(voters).size !== voters.length || voters.some(seat => !state.roster.has(seat))) {
+            throw new Error('规则投票的合法席位无效')
+          }
+          const timeout = evaluate(step.timeoutMs)
+          assertChoiceDuration(timeout)
+          if (state.ballot && state.ballot.target === target) break
+          const id = freshBallotId(state)
+          const order = orderedVoters(state, target, voters)
+          const intentWindows = new Map<number, RuleWindow>()
+          for (const seat of order) {
+            intentWindows.set(seat, { id: `ballot-${String(state.variables.get('ballotSerial'))}-intent-${seat}`,
+              actor: seat, expiresAt: now + timeout, intent: 'ballot-intent', ballotId: id,
+              prompt: `为 ${target} 号玩家投票（确认前不计入有效票）`,
+              candidates: [{ id: '赞成', label: '赞成' }, { id: '反对', label: '反对' }] })
+          }
+          state.ballot = { id, target, voters: order, cursor: 0, intents: new Map(), confirmed: new Map(), intentWindows }
+          state.variables.set('ballotId', id)
+          state.variables.set('ballotTarget', target)
+          state.variables.set('yesVotes', [])
+          state.variables.set('demonVotes', [])
+          state.variables.set('voteCount', 0)
+          state.variables.set('ballotRawYes', [])
+          state.variables.set('ballotEffectiveYes', [])
+          const publicAliveCount = list(state.variables.get('alive') ?? []).filter(item => !statuses(state, 'apparentDead').includes(item)).length
+          state.variables.set('ballotThreshold', Math.ceil(publicAliveCount / 2))
+          break
+        }
+        case 'vote': {
+          const ballot = state.ballot
+          if (!ballot) break
+          if (!ballot.announced) {
+            ballot.announced = true
+            events.push({ audience: 'public', data: { type: 'rule.effect', kind: 'ballot-opened',
+              data: { player: ballot.target, ballotId: ballot.id, voters: [...ballot.voters] } } })
+          }
+          const timeout = evaluate(step.timeoutMs)
+          assertChoiceDuration(timeout)
+          while (ballot.cursor < ballot.voters.length) {
+            const seat = ballot.voters[ballot.cursor]!
+            if (ballot.confirmed.has(seat)) { ballot.cursor++; continue }
+            const intent = ballot.intents.get(seat)
+            if (intent !== undefined) {
+              ballot.intents.delete(seat)
+              ballot.intentWindows.delete(seat)
+              ballot.confirmed.set(seat, intent)
+              if (intent === '赞成') recordYes(state, seat)
+              events.push({ audience: 'public', data: { type: 'rule.effect', kind: 'ballot-confirm', data: {
+                ballotId: ballot.id, seat, target: ballot.target, choice: intent, status: 'chosen',
+                source: 'ballot-intent',
+              } } })
+              ballot.cursor++
+              continue
+            }
+            // 尚未作答的席位才等其本人一次合法二选一；保留其它席位提前提交的意向窗。
+            ballot.intentWindows.delete(seat)
+            const window: RuleWindow = { id: `ballot-${String(state.variables.get('ballotSerial'))}-confirm-${seat}`,
+              actor: seat, expiresAt: now + timeout, intent: 'ballot-confirm', ballotId: ballot.id,
+              prompt: `按座次确认对 ${ballot.target} 号玩家的投票`,
+              candidates: [{ id: '赞成', label: '赞成' }, { id: '反对', label: '反对' }] }
+            state.choice = { window, save: '', candidates: new Map([['赞成', '赞成'], ['反对', '反对']]) }
+            frame.at--
+            break
+          }
+          if (ballot.cursor >= ballot.voters.length) {
+            ballot.intentWindows.clear()
+            state.variables.set('ballotRawYes', [...list(state.variables.get('yesVotes') ?? [])])
+            const publicAlive = list(state.variables.get('alive') ?? []).filter(item => !statuses(state, 'apparentDead').includes(item))
+            state.variables.set('ballotThreshold', Math.ceil(publicAlive.length / 2))
+            state.ballot = null
+          }
+          break
+        }
         case 'if':
           push(evaluate(step.test) ? step.yes : step.no)
           break
@@ -982,7 +1128,7 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
       delivered = [...state.pendingEvents, ...events]
       state.pendingEvents = []
     }
-    return { state, windows: state.choice ? [state.choice.window] : [], events: delivered }
+    return { state, windows: currentWindows(state), events: delivered }
   }
 
   return {
@@ -1016,6 +1162,7 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
         ['poisoned', []], ['drunken', []], ['suppressed', []], ['disabled', []],
         ['protected', []], ['woke', []], ['nightDeaths', []], ['voteHistory', []],
         ['nominationHistory', []], ['nominated', []], ['nominators', []], ['daySkillsUsed', []],
+        ['ballotSerial', 0], ['ballotId', null], ['ballotRawYes', []], ['ballotEffectiveYes', []], ['ballotThreshold', 0],
         ['executed', false], ['executedPlayer', null], ['lastExecutedRole', null],
         ['victim', null], ['deathCause', null], ['deathActor', null], ['preventDeath', false],
         ['deathRole', null], ['aliveBeforeDeath', seats.length], ['winBlocked', false],
@@ -1029,7 +1176,7 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
           { steps: [{ op: 'hook', hook: 'setup', players: { fn: 'players', args: [] }, track: null }],
             at: 0, actor: null, publishIdentity: true },
         ], nextWindow: 0, choice: null, tokens: new Map(), effects: new Map(), winHolds: new Map(),
-        adjudications: new Set(), intervention: null, inquiry: null, pendingEvents: [], dirtyIdentity: new Set(), answers: [], answerMeta: [], skillWindows: new Map(), abilities: new Map(), toolDepth: 0,
+        adjudications: new Set(), intervention: null, inquiry: null, ballot: null, pendingEvents: [], dirtyIdentity: new Set(), answers: [], answerMeta: [], skillWindows: new Map(), abilities: new Map(), toolDepth: 0,
       }
       return advance(state, now, [])
     },
@@ -1114,7 +1261,42 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
       return advance(state, now, events)
     },
     resolve(state, resolution, now) {
+      const resolutionWindow = resolution.window
+      if (state.ballot && resolutionWindow.ballotId === state.ballot.id && resolutionWindow.intent === 'ballot-intent') {
+        const seat = resolutionWindow.actor
+        if (typeof seat !== 'number' || state.ballot.intentWindows.get(seat)?.id !== resolutionWindow.id) {
+          throw new Error('规则投票意向窗口无效')
+        }
+        state.ballot.intentWindows.delete(seat)
+        const value = resolution.type === 'choice' ? resolution.candidateId : null
+        const events: RuleTransition<State>['events'][number][] = []
+        if (value === '赞成' || value === '反对') {
+          state.ballot.intents.set(seat, value)
+          events.push({ audience: 'public', data: { type: 'rule.effect', kind: 'ballot-intent', data: {
+            ballotId: state.ballot.id, seat, target: state.ballot.target, choice: value,
+          } } })
+        }
+        return { state, windows: currentWindows(state), events }
+      }
+      if (state.ballot && state.choice && resolutionWindow.id === state.choice.window.id &&
+          resolutionWindow.ballotId === state.ballot.id && resolutionWindow.intent === 'ballot-confirm') {
+        const seat = resolutionWindow.actor
+        if (typeof seat !== 'number' || !state.ballot.voters.includes(seat)) throw new Error('规则确认投票席位无效')
+        const value = resolution.type === 'choice' ? resolution.candidateId : null
+        if (value !== null && value !== '赞成' && value !== '反对') throw new Error('规则确认投票候选无效')
+        state.ballot.confirmed.set(seat, value)
+        if (value === '赞成') recordYes(state, seat)
+        state.choice = null
+        const events: RuleTransition<State>['events'][number][] = [{ audience: 'public', data: {
+          type: 'rule.effect', kind: 'ballot-confirm', data: {
+            ballotId: state.ballot.id, seat, target: state.ballot.target, choice: value,
+            status: resolution.type === 'choice' ? 'chosen' : 'unsubmitted',
+          },
+        } }]
+        return advance(state, now, events)
+      }
       const choice = state.choice!
+      if (!choice) throw new Error('规则没有待解决窗口')
       if (choice.window.adjudication) {
         const previousSkill = state.skillWindows.get(choice.window.id) ?? choice.window.id
         const window = rulingWindow(state, choice.window.adjudication.seat, choice.window.adjudication.hook, now)
@@ -1134,6 +1316,20 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
         pause(state, window)
         return { state, windows: [state.choice!.window], events: [{ audience: [choice.window.actor, 'moderator'],
           data: { type: 'rule.effect', kind: 'ability-answer', data: { target: choice.window.actor, answer } } }] }
+      }
+      if (choice.window.speech) {
+        if (resolution.type === 'speech') {
+          state.variables.set(choice.save, resolution.text)
+          state.variables.set(`${choice.save}Status`, 'spoken')
+        } else if (resolution.type === 'choice') {
+          state.variables.set(choice.save, null)
+          state.variables.set(`${choice.save}Status`, 'skipped')
+        } else {
+          state.variables.set(choice.save, null)
+          state.variables.set(`${choice.save}Status`, 'unsubmitted')
+        }
+        state.choice = null
+        return advance(state, now, [])
       }
       state.variables.set(choice.save, resolution.type === 'choice' ? choice.candidates.get(resolution.candidateId)! : null)
       state.choice = null

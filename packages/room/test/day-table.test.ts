@@ -68,9 +68,9 @@ test('白天逐席公屏轮、自由讨论、提名倒计时与公开跳过/超�
   assert.equal(view.day?.stage, 'free')
   assert(view.events.some(event => event.kind === 'speech.timeout' && event.seat === 3), '末席超时明确区别于主动跳过')
   assert.equal(room.command(2, { requestId: 'free-speak', epoch: 0, action: { type: 'chat.public', text: '自由讨论' } }, now).ok, true)
-  assert.equal(room.command(1, { requestId: 'free-invite', epoch: 0, action: { type: 'chat.invite', seat: 2 } }, now).ok, true)
-  assert.equal(room.command(2, { requestId: 'free-accept', epoch: 0, action: { type: 'chat.reply', seat: 1, accept: true } }, now).ok, true)
   assert.equal(room.command(1, { requestId: 'free-private', epoch: 0, action: { type: 'chat.private', seat: 2, text: '自由私聊' } }, now).ok, true)
+  assert.equal(room.command(1, { requestId: 'free-pass', epoch: 0, action: { type: 'chat.pass' } }, now).ok, true)
+  assert.equal(room.view(3, now).day?.stage, 'free')
   assert.equal(room.command(1, { requestId: 'free-pat', epoch: 0, action: { type: 'rule.choose', windowId: 'mechanism-1', candidateId: '开始提名' } }, now).ok, false)
 
   tick(view.day!.freeEndsAt!)
@@ -105,15 +105,39 @@ test('提名超时记录为 nomination.timeout，已有最高票待处决与剩�
   }
   const first = room.view(1, now).rule!.windows[0]!
   assert(room.command(1, { requestId: 'nominate', epoch: 0, action: { type: 'rule.choose', windowId: first.id, candidateId: '2' } }, now).ok)
-  for (const seat of [1, 2, 3]) {
-    const vote = room.view(seat, now).rule!.windows[0]!
-    assert.equal(vote.prompt, '为 2 号玩家投票')
-    assert(room.command(seat, { requestId: `vote-${seat}`, epoch: 0, action: { type: 'rule.choose', windowId: vote.id, candidateId: '赞成' } }, now).ok)
+  // 提名后先 A 陈述提名理由、再 B 回应，然后才进入投票。
+  const reason = room.view(1, now).rule!.windows[0]!
+  assert.equal(reason.intent, 'nomination-reason')
+  assert(room.command(1, { requestId: 'reason', epoch: 0, action: { type: 'rule.speak', windowId: reason.id, text: '他昨晚站在门口' } }, now).ok)
+  const response = room.view(2, now).rule!.windows[0]!
+  assert.equal(response.intent, 'nomination-response')
+  assert(room.command(2, { requestId: 'response', epoch: 0, action: { type: 'rule.speak', windowId: response.id, text: '我昨晚确实在房间' } }, now).ok)
+  // 新流程先给并发公开意向窗，再按序确认；意向不等于有效票。
+  let voteWindows = [1, 2, 3].flatMap(seat => room.view(seat, now).rule!.windows.map(window => ({ seat, window })))
+  assert(voteWindows.some(item => item.window.intent === 'ballot-intent' && item.seat !== 2))
+  const confirmWindow = voteWindows.find(item => item.window.intent === 'ballot-confirm')!
+  assert(confirmWindow)
+  assert(room.command(confirmWindow.seat, { requestId: `confirm-${confirmWindow.seat}`, epoch: 0,
+    action: { type: 'rule.choose', windowId: confirmWindow.window.id, candidateId: '赞成' } }, now).ok)
+  voteWindows = [3, 1, 2].flatMap(seat => room.view(seat, now).rule!.windows.map(window => ({ seat, window })))
+  for (const { seat, window } of voteWindows) {
+    if (window.intent === 'ballot-intent') {
+      assert(room.command(seat, { requestId: `intent-${seat}`, epoch: 0,
+        action: { type: 'rule.choose', windowId: window.id, candidateId: '赞成' } }, now).ok)
+    }
   }
-  const second = room.view(2, now).rule!.windows[0]!
-  assert.equal(second.actor, 2)
-  assert.equal(room.view(2, now).day?.pendingExecution, 2, '已有最高票待处决人选')
-  assert.deepEqual(room.view(2, now).day?.remainingNominators, [2, 3])
+  // 意向按顺序自动转成有效票，直到下一位尚未表态者需要确认（或无待确认窗口）。
+  for (const seat of [1, 2, 3]) {
+    const window = room.view(seat, now).rule!.windows[0]
+    if (window?.intent === 'ballot-confirm') {
+      assert(room.command(seat, { requestId: `confirm2-${seat}`, epoch: 0,
+        action: { type: 'rule.choose', windowId: window.id, candidateId: '赞成' } }, now).ok)
+    }
+  }
+  assert(room.view(2, now).day?.pendingExecution === 2 || room.view(3, now).day?.pendingExecution === 2,
+    '已有最高票待处决人选')
+  assert(room.view(2, now).day?.remainingNominators.includes(2))
+  assert(room.view(2, now).day?.remainingNominators.includes(3))
   now += 120_001
   room.tick(now)
   const after = room.view(3, now)

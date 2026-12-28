@@ -208,3 +208,70 @@ test('官方日终处决：目标因角色免死未死亡时仍已消耗当天�
   ])
   assert.equal(pendingGame.match.daySummary()?.pendingExecution, 3, '尚未处决时仍显示待处决人选')
 })
+
+
+test('official gunslinger 首个完整计票（不足半数）后可放弃，第二轮不再触发', () => {
+  const script = parseScriptJson(JSON.stringify([
+    library.roles.find(role => role.mechanism.id === '1_89')!.definition,
+    library.roles.find(role => role.mechanism.id === '1_1')!.definition,
+    library.roles.find(role => role.mechanism.id === '1_19')!.definition,
+    library.roles.find(role => role.mechanism.id === '1_22')!.definition,
+    library.roles.find(role => role.mechanism.id === '1_21')!.definition,
+  ]))
+  assert(script.ok)
+  const rules = structuredClone(rulesForScript(library, script.document))
+  assert.equal(rules.game.flows.find(flow => flow.id === 'nominate')!.steps.length > 0, true)
+  rules.roles.find(role => role.id === '1_89')!.gaps = []
+  rules.game.flows.find(flow => flow.id === 'start')!.steps = [set('phase', 'day'), call('day')]
+  const module = createMechanismModule(rules, rules.roles.map(role => role.id))
+  const started = RuleMatch.start({ script: script.document, seats: [1, 2, 3, 4, 5], binding: module.binding, module }, 0)
+  assert(started.ok, JSON.stringify(started.coverage))
+  const match = started.match
+  let clock = 1_000
+  let seq = 0
+  const dispatch = (actor: RuleViewer, action: Record<string, unknown>) => {
+    const receipt = match.dispatch(actor, { requestId: `gun-${++seq}`, epoch: 0, action } as never, clock++)
+    assert(receipt.ok, JSON.stringify(receipt))
+  }
+  const windowFor = (actor: number, intent?: string) => {
+    const window = match.view(actor, clock).windows.find(item => intent ? item.intent === intent
+      : !item.intent && !item.speech)
+    assert(window, `缺少 ${actor} 的 ${intent ?? '普通'} 窗口`)
+    return window
+  }
+  const skipSpeech = (actor: number, intent: string) => {
+    const window = windowFor(actor, intent)
+    dispatch(actor, { type: 'rule.choose', windowId: window.id, candidateId: window.candidates[0]!.id })
+  }
+  const nominate = (actor: number, target: string) => {
+    dispatch(actor, { type: 'rule.choose', windowId: windowFor(actor, 'nomination-turn').id, candidateId: target })
+    skipSpeech(actor, 'nomination-reason')
+    skipSpeech(Number(target), 'nomination-response')
+  }
+  const confirmAll = (target: number, yesSeats: number[]) => {
+    const sorted = [...Array.from({ length: 5 - target }, (_, i) => target + 1 + i),
+      ...Array.from({ length: target }, (_, i) => i + 1)]
+    for (const seat of sorted) {
+      const window = windowFor(seat, 'ballot-confirm')
+      dispatch(seat, { type: 'rule.choose', windowId: window.id, candidateId: yesSeats.includes(seat) ? '赞成' : '反对' })
+    }
+  }
+  dispatch(1, { type: 'rule.choose', windowId: windowFor(1, 'open-nominations').id, candidateId: '开始提名' })
+  nominate(1, '3')
+  confirmAll(3, [4])
+  const gunWindow = windowFor(1)
+  assert(gunWindow.candidates.some(candidate => candidate.id === '4'), '枪手候选是首个完整计票的原始赞成者')
+  dispatch(1, { type: 'rule.choose', windowId: gunWindow.id, candidateId: '放弃' })
+  const firstResult = match.publicView(clock).events.findLast(event =>
+    event.data.type === 'rule.effect' && event.data.kind === 'ballot-result')?.data
+  const firstData = firstResult && firstResult.type === 'rule.effect' && typeof firstResult.data === 'object' && firstResult.data !== null
+    ? firstResult.data as Record<string, unknown> : undefined
+  assert.equal(firstData?.qualifies, false, '1 票不足 5 人的半数门槛')
+  assert.equal(firstData?.votes, 1)
+  nominate(2, '4')
+  confirmAll(4, [])
+  assert.equal(match.publicView(clock).events.filter(event =>
+    event.data.type === 'rule.effect' && event.data.kind === 'ballot-result').length, 2)
+  assert(!match.view(1, clock).windows.some(window => !window.intent && !window.speech &&
+    window.candidates.some(candidate => candidate.id === '放弃')), '同一天第二轮投票后枪手不能再次触发')
+})

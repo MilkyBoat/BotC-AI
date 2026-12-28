@@ -143,6 +143,11 @@ export class RuleMatch<State> {
     for (const window of transition.windows) {
       const old = this.#windows.get(window.id)
       if (!isRuleId(window.id) || !this.#isViewer(window.actor) || !Number.isSafeInteger(window.expiresAt) ||
+          (window.speech !== undefined && window.speech !== true) ||
+          (window.maxLength !== undefined && (!Number.isSafeInteger(window.maxLength) || window.maxLength <= 0 || window.maxLength > 100_000)) ||
+          (window.intent !== undefined && !['open-nominations', 'nomination-turn', 'nomination-reason',
+            'nomination-response', 'ballot-intent', 'ballot-confirm'].includes(window.intent)) ||
+          (window.ballotId !== undefined && !isRuleId(window.ballotId)) ||
           windows.has(window.id) || window.id === closedWindowId ||
           (old ? old.actor !== window.actor || old.expiresAt !== window.expiresAt
                : this.#usedWindows.has(window.id) || window.expiresAt <= now)) {
@@ -187,6 +192,7 @@ export class RuleMatch<State> {
           window: resolution.window,
           candidateId: resolution.type === 'choice' ? resolution.candidateId : null,
           at: now,
+          ...(resolution.type === 'speech' ? { text: resolution.text } : {}),
         },
       })
     }
@@ -222,9 +228,22 @@ export class RuleMatch<State> {
       if (!activeWindow || activeWindow.actor !== actor || activeWindow.adjudication ||
           !activeWindow.candidates.some(candidate => candidate.id === candidateId)) return reject('NOT_ALLOWED')
       this.#resolveWindow({ type: 'choice', window: activeWindow, candidateId }, now)
+    } else if (command.action.type === 'rule.speak') {
+      const { windowId, text } = command.action
+      const window = this.#windows.get(windowId)
+      if (!window || window.actor !== actor || window.adjudication || !window.speech) return reject('NOT_ALLOWED')
+      if (now >= window.expiresAt && !this.#isHeld(window)) return reject('EXPIRED')
+      if (window.maxLength !== undefined && [...text].length > window.maxLength) return reject('INVALID_COMMAND')
+      this.#advanceExpired(now)
+      const activeWindow = this.#windows.get(windowId)
+      if (!activeWindow || activeWindow.actor !== actor || activeWindow.adjudication || !activeWindow.speech) {
+        return reject('NOT_ALLOWED')
+      }
+      this.#resolveWindow({ type: 'speech', window: activeWindow, text }, now)
     } else {
       if (actor !== 'moderator') return reject('NOT_ALLOWED')
       const action = command.action
+      if (action.type !== 'rule.adjudicate' && action.type !== 'rule.intervene') return reject('NOT_ALLOWED')
       const window = this.#windows.get(action.windowId)
       if (!window) return reject('NOT_ALLOWED')
       if (now >= window.expiresAt) return reject('EXPIRED')
@@ -247,6 +266,20 @@ export class RuleMatch<State> {
     }
     this.#receipts.set(key, payload)
     return { ok: true, requestId, replayed: false }
+  }
+
+  /**
+   * 机器尝试耗尽后替本席确认“未提交”：复用该窗口的超时结算路径，不产生玩家主动选择。
+   * 只处理本席当前未完成窗口，不推进其它窗口或全局时钟；过期、已完成或非本人的窗口返回 false。
+   */
+  failWindow(actor: number, windowId: string, now: number): boolean {
+    if (!Number.isSafeInteger(actor) || !isRuleId(windowId) ||
+        !Number.isSafeInteger(now) || now < this.#lastTime) return false
+    const window = this.#windows.get(windowId)
+    if (!window || window.actor !== actor || window.adjudication) return false
+    if (now >= window.expiresAt && !this.#isHeld(window)) return false
+    this.#resolveWindow({ type: 'timeout', window }, now)
+    return true
   }
 
   /** 只从规则日志中读取向全桌公开的事件。 */

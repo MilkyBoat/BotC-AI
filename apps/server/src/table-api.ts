@@ -313,12 +313,17 @@ export function createTableApi({
       send(response, 200, view)
       return
     }
-    if ((action === 'commands' || (action === 'social-commands' && seat !== null)) && request.method === 'POST') {
+    if ((action === 'commands' || action === 'social-commands' || action === 'decision-failed') && request.method === 'POST') {
+      if ((action === 'social-commands' || action === 'decision-failed') && seat === null) {
+        throw new RequestFailure(404, 'NOT_FOUND', '未找到接口')
+      }
       const input = await readJson(request)
       const at = now()
       advance(entry, at)
       const receipt = seat === null ? entry.room.adjudicatorCommand(input, at) :
-        action === 'social-commands' ? entry.room.aiConversationCommand(seat, input, at) : entry.room.aiCommand(seat, input, at)
+        action === 'social-commands' ? entry.room.aiConversationCommand(seat, input, at) :
+        action === 'decision-failed' ? entry.room.decisionFailed(seat, input, at) :
+        entry.room.aiCommand(seat, input, at)
       if (receipt.ok && !receipt.replayed) publish(entry)
       settle(entry)
       arm(entry)
@@ -424,7 +429,7 @@ export function createTableApi({
       await handleLocalAgent(request, response, adjudicatorRoute[1]!, adjudicatorRoute[2]!, null)
       return
     }
-    const playerAgentRoute = /^\/internal\/rooms\/([0-9A-F]{6})\/player-agents\/([1-9][0-9]*)\/(view|commands|social-commands)$/.exec(path)
+    const playerAgentRoute = /^\/internal\/rooms\/([0-9A-F]{6})\/player-agents\/([1-9][0-9]*)\/(view|commands|social-commands|decision-failed)$/.exec(path)
     if (playerAgentRoute) {
       await handleLocalAgent(request, response, playerAgentRoute[1]!, playerAgentRoute[3]!, Number(playerAgentRoute[2]))
       return

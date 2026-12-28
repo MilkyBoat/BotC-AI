@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import type { RuleEffectEvent, RuleEvent } from '../../../packages/contracts/src/rules.ts'
+import type { RuleEffectEvent } from '../../../packages/contracts/src/rules.ts'
 import type { TableEvent, TableView } from '../../../packages/contracts/src/table.ts'
 import type { Submit } from './app.tsx'
+import { ruleEventLine, tableEventLine } from './table-events.ts'
 
 type PanelProps = { view: TableView; submit: Submit; disabled: boolean }
 type Message = Extract<TableEvent, { kind: 'chat.public' | 'chat.private' }>
@@ -18,43 +19,24 @@ function roleName(view: TableView, role: string) {
   return view.roleNames?.[role] ?? role
 }
 
-export function Participants({ view, submit, disabled }: PanelProps) {
-  const { incomingInvites, outgoingInvites, connectedPeers } = view.privateChat
+export function Participants({ view }: { view: TableView }) {
   return <section className="panel participants" aria-labelledby="participants-title">
     <header className="panel-header">
       <h2 id="participants-title">席位</h2>
       <span>{view.members.length} / {view.seatLimit}</span>
     </header>
     <ul className="seats">
-      {view.members.map(member => {
-        const inviteable = member.seat !== view.viewer && (member.controller === 'human' || member.privateChatAvailable)
-        const accepting = incomingInvites.includes(member.seat)
-        const invited = outgoingInvites.includes(member.seat)
-        const connected = connectedPeers.includes(member.seat)
-        const canInvite = view.phase === 'playing' && inviteable && !accepting && !invited && !connected
-        return <li className="seat" key={member.seat}>
-          <span className="seat-number">{member.seat}</span>
-          <div className="seat-content">
-            <div className="seat-name">{member.name}{member.seat === view.viewer && <span className="seat-label">你</span>}</div>
-            <span className="seat-status">
-              {member.seat === view.host ? '房主' : member.controller === 'ai' ? 'AI 玩家' : '玩家'}
-              {view.phase === 'lobby' && (member.ready ? ' · 已准备' : ' · 待准备')}
-              {invited && ' · 私聊待确认'}{connected && ' · 私聊已开启'}
-            </span>
-            {canInvite && <button className="invite quiet" aria-label={`邀请${member.name}私聊`}
-              disabled={disabled} onClick={() => void submit({ type: 'chat.invite', seat: member.seat })}>邀请私聊</button>}
-            {accepting && <div className="invite-response">
-              <span>邀请你私聊</span>
-              <div className="button-row">
-                <button disabled={disabled}
-                  onClick={() => void submit({ type: 'chat.reply', seat: member.seat, accept: true })}>接受</button>
-                <button disabled={disabled}
-                  onClick={() => void submit({ type: 'chat.reply', seat: member.seat, accept: false })}>拒绝</button>
-              </div>
-            </div>}
-          </div>
-        </li>
-      })}
+      {view.members.map(member => <li className="seat" key={member.seat}>
+        <span className="seat-number">{member.seat}</span>
+        <div className="seat-content">
+          <div className="seat-name">{member.name}{member.seat === view.viewer && <span className="seat-label">你</span>}</div>
+          <span className="seat-status">
+            {member.seat === view.host ? '房主' : member.controller === 'ai' ? 'AI 玩家' : '玩家'}
+            {view.phase === 'lobby' && (member.ready ? ' · 已准备' : ' · 待准备')}
+            {view.day?.stage === 'free' && view.day.freePassed?.includes(member.seat) && ' · 已放弃私聊'}
+          </span>
+        </div>
+      </li>)}
     </ul>
   </section>
 }
@@ -73,8 +55,12 @@ export function Conversation({ view, submit, disabled }: PanelProps) {
   const [selectedPeer, setSelectedPeer] = useState<number | null>(null)
   const [drafts, setDrafts] = useState<Record<string, string>>({})
   const log = useRef<HTMLUListElement>(null)
-  const connected = view.privateChat.connectedPeers
-  const peer = selectedPeer !== null && connected.includes(selectedPeer) ? selectedPeer : null
+  const peers = view.phase === 'playing'
+    ? view.members.filter(member => member.seat !== view.viewer).map(member => member.seat)
+    : []
+  const peer = selectedPeer !== null && peers.includes(selectedPeer) ? selectedPeer : null
+  const canPass = view.day?.stage === 'free' && view.phase === 'playing' &&
+    !view.day.freePassed?.includes(view.viewer)
   const channel = peer === null ? 'public' : String(peer)
   const draft = drafts[channel] ?? ''
   const audience = peer === null ? '全桌' : seatName(view, peer)
@@ -94,7 +80,7 @@ export function Conversation({ view, submit, disabled }: PanelProps) {
     event.preventDefault()
     const text = draft.trim()
     if (!text || disabled) return
-    const ok = await submit(peer === null ? { type: 'chat.public', text } : { type: 'chat.private', text, seat: peer })
+    const ok = await submit(peer === null ? { type: 'chat.public', text } : { type: 'chat.private', seat: peer, text })
     if (ok) setDrafts(previous => previous[channel] === draft ? { ...previous, [channel]: '' } : previous)
   }
 
@@ -105,8 +91,8 @@ export function Conversation({ view, submit, disabled }: PanelProps) {
     </header>
     <div className="channels" role="group" aria-label="聊天频道">
       <button aria-pressed={peer === null} onClick={() => setSelectedPeer(null)}>全桌</button>
-      {connected.map(other => <button key={other} aria-pressed={peer === other}
-        onClick={() => setSelectedPeer(other)}>{seatName(view, other)}</button>)}
+      {peers.map(other => <button key={other} aria-pressed={peer === other}
+        onClick={() => setSelectedPeer(other)}>私聊 {seatName(view, other)}</button>)}
     </div>
     <ul className="messages" aria-label={`${audience}消息`} aria-live="polite" ref={log}>
       {messages.length === 0 && <li className="empty">这里还没有消息。</li>}
@@ -122,8 +108,8 @@ export function Conversation({ view, submit, disabled }: PanelProps) {
       <div className="composer-meta">
         <label htmlFor="message">消息</label>
         <span>发给 {audience}</span>
-        {peer !== null && <button className="quiet" type="button" disabled={disabled}
-          onClick={() => void submit({ type: 'chat.leave', seat: peer })}>结束私聊</button>}
+        {canPass && <button className="quiet" type="button" disabled={disabled}
+          onClick={() => void submit({ type: 'chat.pass' })}>放弃本阶段私聊</button>}
       </div>
       <div className="compose-line">
         <input id="message" value={draft} maxLength={300} onChange={({ target }) => {
@@ -161,69 +147,12 @@ export function phaseLabel(view: TableView) {
   return latest.kind === 'game-over' ? '对局结束' : phaseName(latest.data) ?? '对局进行中'
 }
 
-const effectTitles: Record<string, string> = {
-  'ability-answer': '技能回答',
-  'ability-question': '技能询问',
-  'adjudicated-message': '说书人消息',
-  'day-start': '进入白天',
-  'evil-bluffs': '诈称角色',
-  'game-over': '对局结束',
-  'game-stopped': '对局已强制结束',
-  identity: '身份更新',
-  'night-start': '进入夜晚',
-  'player-died': '玩家死亡',
-  'player-executed': '玩家被处决',
-  'player-revived': '玩家复活',
-}
-
-function displayValue(value: RuleData): string {
-  if (value === null) return ''
-  if (typeof value !== 'object') return String(value)
-  if (Array.isArray(value)) return value.map(displayValue).join('、')
-  return Object.values(value).map(displayValue).filter(Boolean).join(' · ')
-}
-
-function ruleLine(event: RuleEvent, view: TableView) {
-  if (event.type === 'rule.choice') {
-    const picked = event.window.candidates.find(item => item.id === event.candidateId)
-    return picked ? `已提交：${picked.label}` : '操作已超时'
-  }
-  if (event.kind === 'phase') return phaseName(event.data) ?? '阶段推进'
-  const data = fields(event.data)
-  if (event.kind === 'identity') return `身份更新：${data.name ?? (typeof data.roleId === 'string' ? roleName(view, data.roleId) : '已确认')}`
-  if (event.kind === 'evil-bluffs' && Array.isArray(event.data)) {
-    return `可诈称的角色：${event.data.filter(role => typeof role === 'string').map(role => roleName(view, role)).join('、')}`
-  }
-  if (event.kind === 'nomination-turn' && typeof data.actor === 'number') return `轮到 ${seatName(view, data.actor)} 提名`
-  if (event.kind === 'nomination' && typeof data.actor === 'number' && typeof data.target === 'number') {
-    return `${seatName(view, data.actor)} 提名 ${seatName(view, data.target)}`
-  }
-  if (event.kind === 'ballot-opened' && typeof data.player === 'number') return `开始对 ${seatName(view, data.player)} 投票`
-  if (event.kind === 'ballot-result' && typeof data.player === 'number') return `${seatName(view, data.player)} 获得 ${data.votes} 张赞成票`
-  if (event.kind === 'game-over') {
-    const winner = factionName(fields(event.data).winner)
-    return winner ? `对局结束：${winner}获胜` : '对局结束'
-  }
-  const detail = displayValue(event.data)
-  return detail ? `${effectTitles[event.kind] ?? event.kind}：${detail}` : effectTitles[event.kind] ?? event.kind
-}
-
-function tableEventLine(event: TableEvent, view: TableView): string | null {
-  if (event.kind === 'host.speech') return `说书人：${event.text}`
-  if (event.kind === 'speech.turn') return `轮到 ${seatName(view, event.seat)} 公屏发言`
-  if (event.kind === 'speech.done') return `${seatName(view, event.seat)} 已发言`
-  if (event.kind === 'speech.skip') return `${seatName(view, event.seat)} 跳过了本轮发言`
-  if (event.kind === 'speech.timeout') return `${seatName(view, event.seat)} 发言超时`
-  if (event.kind === 'day.free') return '进入自由公聊与私聊'
-  if (event.kind === 'day.nomination') return '进入提名倒计时'
-  if (event.kind === 'nomination.skip') return `${seatName(view, event.seat)} 放弃今天的提名`
-  if (event.kind === 'nomination.timeout') return `${seatName(view, event.seat)} 提名超时`
-  return null
-}
-
 function dayStageLine(day: NonNullable<TableView['day']>, view: TableView): string {
   if (day.stage === 'speech' && day.speechTurn) return `逐席公屏发言 · 轮到 ${seatName(view, day.speechTurn.seat)}`
-  if (day.stage === 'free') return '自由公聊与私聊'
+  if (day.stage === 'free') {
+    const passed = day.freePassed ?? []
+    return passed.length ? `自由公聊与私聊 · 已放弃 ${passed.length} 人` : '自由公聊与私聊'
+  }
   const onlySelf = day.remainingNominators.length === 1 && day.remainingNominators[0] === view.viewer
   const remaining = day.remainingNominators.length === 0
     ? '本日已无席位可提名'
@@ -246,6 +175,52 @@ function DayCountdown({ nominationsEndAt }: { nominationsEndAt: number }) {
   return <p className="seat-status">提名截止 {timeLeft(nominationsEndAt)}</p>
 }
 
+
+function RuleWindowCard({ window: item, disabled, submit }: {
+  window: NonNullable<TableView['rule']>['windows'][number]
+  disabled: boolean
+  submit: Submit
+}) {
+  const [text, setText] = useState('')
+  const isReason = item.intent === 'nomination-reason'
+  const isResponse = item.intent === 'nomination-response'
+  const isIntent = item.intent === 'ballot-intent'
+  const isConfirm = item.intent === 'ballot-confirm'
+  async function speak(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const content = text.trim()
+    if (!content || disabled) return
+    const ok = await submit({ type: 'rule.speak', windowId: item.id, text: content })
+    if (ok) setText('')
+  }
+  return <div className="rule-window">
+    {item.prompt && <strong>{item.prompt}</strong>}
+    {isReason && <p className="seat-status">A 陈述 · 提名理由</p>}
+    {isResponse && <p className="seat-status">B 回应 · 被提名者说明</p>}
+    {isIntent && <p className="seat-status">公开意向投票 · 仅表示意向，不等于已上台或有效票</p>}
+    {isConfirm && <p className="seat-status">顺时针确认 · 记入实际有效票</p>}
+    <p className="seat-status">截止 {timeFormat.format(item.expiresAt)}</p>
+    {isReason || isResponse
+      ? <>
+          <form className="compose-line" onSubmit={event => void speak(event)}>
+            <input aria-label={isReason ? '提名理由' : '被提名者回应'} maxLength={300}
+              value={text} onChange={({ target }) => setText(target.value)} />
+            <button type="submit" className="primary" disabled={disabled || !text.trim()}>提交发言</button>
+          </form>
+          <div className="rule-options">
+            {item.candidates.map(candidate => <button key={candidate.id} disabled={disabled}
+              onClick={() => void submit({ type: 'rule.choose', windowId: item.id, candidateId: candidate.id })}
+              >{candidate.label}</button>)}
+          </div>
+        </>
+      : <div className="rule-options">
+          {item.candidates.map(candidate => <button key={candidate.id} disabled={disabled}
+            onClick={() => void submit({ type: 'rule.choose', windowId: item.id, candidateId: candidate.id })}
+            >{candidate.label}</button>)}
+        </div>}
+  </div>
+}
+
 export function RulePanel({ view, disabled, submit }: PanelProps) {
   const log = view.rule?.events ?? []
   const identity = log.findLast(({ data }) => data.type === 'rule.effect' && data.kind === 'identity' &&
@@ -258,7 +233,8 @@ export function RulePanel({ view, disabled, submit }: PanelProps) {
   const windows = view.rule?.windows ?? []
   const bluffEvent = log.findLast(({ data }) => data.type === 'rule.effect' && data.kind === 'evil-bluffs')?.data
   const dayEvent = log.findLast(({ data }) => data.type === 'rule.effect' &&
-    ['phase', 'game-over', 'nomination-turn', 'ballot-opened', 'ballot-result'].includes(data.kind))?.data
+    ['phase', 'game-over', 'nomination-turn', 'ballot-opened', 'ballot-result',
+      'nomination-reason', 'nomination-response', 'ballot-intent', 'ballot-confirm', 'ballot-confirmed'].includes(data.kind))?.data
   const dayPhase = log.findLast(({ data }) => data.type === 'rule.effect' && data.kind === 'phase' && fields(data.data).phase === 'day')
   const dayStart = dayPhase?.cursor ?? 0
   const dayTiming = dayPhase?.data.type === 'rule.effect' ? fields(dayPhase.data.data) : {}
@@ -267,7 +243,9 @@ export function RulePanel({ view, disabled, submit }: PanelProps) {
     ? dayStageLine(view.day, view)
     : view.phase !== 'ended' && dayEvent?.type === 'rule.effect' && (dayEvent.kind === 'phase' && fields(dayEvent.data).phase === 'day'
       ? '自由讨论，等待房主开启提名。'
-      : ['nomination-turn', 'ballot-opened', 'ballot-result'].includes(dayEvent.kind) ? ruleLine(dayEvent, view) : '')
+      : ['nomination-turn', 'ballot-opened', 'ballot-result', 'nomination-reason',
+        'nomination-response', 'ballot-intent', 'ballot-confirm', 'ballot-confirmed'].includes(dayEvent.kind)
+        ? ruleEventLine(dayEvent, view) : '')
   const messages = view.events.filter(isMessage)
 
   return <aside className="rule-panel">
@@ -279,7 +257,7 @@ export function RulePanel({ view, disabled, submit }: PanelProps) {
       <h2 id="identity-title">我的身份</h2>
       {identityName ? <strong className="identity-name">{identityName}</strong> : <p>等待身份公布。</p>}
       {alignment && <span className="seat-status">{alignment}</span>}
-      {bluffEvent && <p>{ruleLine(bluffEvent, view)}</p>}
+      {bluffEvent && <p>{ruleEventLine(bluffEvent, view)}</p>}
     </section>
     <section className="panel inset" aria-labelledby="actions-title">
       <h2 id="actions-title">待处理动作</h2>
@@ -290,23 +268,15 @@ export function RulePanel({ view, disabled, submit }: PanelProps) {
           <DayCountdown nominationsEndAt={dayTiming.nominationsEndAt} />}
       {view.day?.stage === 'speech' && view.day.speechTurn?.seat === view.viewer &&
         <button disabled={disabled} onClick={() => void submit({ type: 'speech.skip' })}>跳过本轮发言</button>}
-      {dayStatus && lastBallot && lastBallot !== dayEvent && <p className="seat-status">上轮投票 · {ruleLine(lastBallot, view)}</p>}
+      {dayStatus && lastBallot && lastBallot !== dayEvent && <p className="seat-status">上轮投票 · {ruleEventLine(lastBallot, view)}</p>}
       {windows.length === 0 && <p className="empty">当前没有待提交的动作。</p>}
-      {windows.map(window => <div className="rule-window" key={window.id}>
-        {window.prompt && <strong>{window.prompt}</strong>}
-        <p className="seat-status">截止 {timeFormat.format(window.expiresAt)}</p>
-        <div className="rule-options">
-          {window.candidates.map(candidate => <button key={candidate.id} disabled={disabled}
-            onClick={() => void submit({ type: 'rule.choose', windowId: window.id, candidateId: candidate.id })}
-            >{candidate.label}</button>)}
-        </div>
-      </div>)}
+      {windows.map(window => <RuleWindowCard key={window.id} window={window} disabled={disabled} submit={submit} />)}
     </section>
     <details className="panel inset history">
       <summary>对局记录</summary>
       {log.length === 0 && messages.length === 0 && <p className="empty">还没有可回看的记录。</p>}
       {log.length > 0 && <ul aria-label="规则记录">
-        {log.map(({ data, cursor }) => <li key={cursor}>{ruleLine(data, view)}</li>)}
+        {log.map(({ data, cursor }) => <li key={cursor}>{ruleEventLine(data, view)}</li>)}
       </ul>}
       {messages.length > 0 && <ul aria-label="可见聊天记录">
         {messages.map((message, index) => <li key={`${message.at}-${index}`}>{chatLine(message, view)}：{message.text}</li>)}

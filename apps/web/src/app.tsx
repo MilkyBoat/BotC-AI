@@ -162,7 +162,7 @@ function Table({ view, link, leave }: {
     </header>
 
     <main className={view.phase === 'lobby' ? 'workspace waiting' : 'workspace'}>
-      <Participants view={view} submit={submit} disabled={busy || view.phase === 'ended'} />
+      <Participants view={view} />
       {view.phase === 'lobby'
         ? <section className="panel lobby">
             <h2>等候开局</h2>

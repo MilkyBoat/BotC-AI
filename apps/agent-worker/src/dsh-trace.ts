@@ -20,7 +20,7 @@ export function developerContent(kind: DeveloperContent['kind'], text: string): 
   return { kind, text: text.slice(0, limit), truncated: text.length > limit }
 }
 
-const knownTools = new Set(['botc_view', 'botc_evidence', 'botc_choose', 'botc_rule', 'botc_chat'])
+const knownTools = new Set(['botc_view', 'botc_evidence', 'botc_choose', 'botc_speak', 'botc_rule', 'botc_chat'])
 const argumentFields = new Set(['candidateId', 'choice', 'text', 'ref', 'mode', 'reason', 'tools'])
 const knownOps = new Set([
   'mark', 'effect', 'remove', 'ability', 'role', 'alignment', 'perceived', 'wake',

@@ -22,7 +22,9 @@ export class DshSyntheticAdapter extends LlmAdapter {
   }
 
   override async *stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
-    const decision = options.messages.some(message => message.role === 'tool') ? undefined : await this.#decide(options)
+    // 仅在新的用户输入（含同决策补问）后决策；工具结果回传不重复触发动作。
+    const last = options.messages.findLast(message => message.role !== 'system')
+    const decision = last?.role === 'user' ? await this.#decide(options) : undefined
     if (options.signal?.aborted) return
     if (!decision) {
       yield { type: 'finish', reason: { kind: 'stop' } }

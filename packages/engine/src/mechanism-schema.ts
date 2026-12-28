@@ -6,9 +6,13 @@ export const operations = [
   'get', 'actor', 'players', 'role', 'team', 'name', 'hasHook', 'now', 'roleActsFirstNight',
   'eq', 'not', 'and', 'or', 'gt', 'gte', 'lt', 'lte', 'add', 'sub', 'mul', 'mod', 'min',
   'includes', 'append', 'remove', 'unique', 'take', 'count', 'at', 'record', 'field',
-  'concat', 'indexOf', 'neighbors', 'nearest', 'distance', 'roleIds', 'roleTeam', 'roleName', 'assignable', 'roleActsNight', 'alignment', 'active',
+  'concat', 'indexOf', 'neighbors', 'nearest', 'distance', 'roleIds', 'roleTeam', 'roleName', 'assignable', 'roleActsNight', 'alignment', 'active', 'union',
 ] as const
 type Operation = typeof operations[number]
+export const stepIntents = [
+  'open-nominations', 'nomination-turn', 'nomination-reason', 'nomination-response', 'ballot-intent', 'ballot-confirm',
+] as const
+export type StepIntent = typeof stepIntents[number]
 export const hooks = [
   'setup', 'firstNight', 'night', 'day', 'death', 'dawn', 'dayEnd',
   'beforeDeath', 'afterDeath', 'nomination', 'afterVote', 'checkWin',
@@ -17,7 +21,10 @@ export type Hook = typeof hooks[number]
 export type Step =
   | { op: 'set'; key: Expression; value: Expression }
   | { op: 'emit'; audience: Expression; kind: string; data: Expression }
-  | { op: 'choose'; actor: Expression; candidates: Expression; save: string; timeoutMs: Expression; prompt?: Expression }
+  | { op: 'choose'; actor: Expression; candidates: Expression; save: string; timeoutMs: Expression; prompt?: Expression; intent?: StepIntent; ballotId?: string }
+  | { op: 'say'; actor: Expression; save: string; timeoutMs: Expression; prompt?: Expression; intent?: StepIntent; ballotId?: string; maxLength?: Expression }
+  | { op: 'open-ballot'; target: Expression; voters: Expression; timeoutMs: Expression }
+  | { op: 'vote'; target: Expression; voters: Expression; timeoutMs: Expression }
   | { op: 'if'; test: Expression; yes: Step[]; no: Step[] }
   | { op: 'loop'; test: Expression; steps: Step[] }
   | { op: 'each'; items: Expression; save: string; steps: Step[] }
@@ -71,7 +78,13 @@ const definitions = {
   step: { anyOf: [
     step('set', { key: expression, value: expression }),
     step('emit', { audience: expression, kind: str, data: expression }),
-    { ...choice, properties: { ...choice.properties, prompt: expression } },
+    { ...choice, properties: { ...choice.properties, prompt: expression, intent: enm(stepIntents), ballotId: str } },
+    { ...step('say', { actor: expression, save: str, timeoutMs: expression }), properties: {
+      ...step('say', { actor: expression, save: str, timeoutMs: expression }).properties,
+      prompt: expression, intent: enm(stepIntents), ballotId: str, maxLength: expression,
+    } },
+    step('open-ballot', { target: expression, voters: expression, timeoutMs: expression }),
+    step('vote', { target: expression, voters: expression, timeoutMs: expression }),
     step('if', { test: expression, yes: steps, no: steps }),
     step('loop', { test: expression, steps }),
     step('each', { items: expression, save: str, steps }),

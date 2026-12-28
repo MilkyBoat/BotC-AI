@@ -89,11 +89,11 @@ test('玩家端口透传当前白天进度与社交机会，不修改其他字�
 
 test('玩家通过独立社交端口重试完全相同的命令', async t => {
   const conversation: AgentConversationOpportunity = {
-    id: 'invite-1', expiresAt: 300, actions: [{ type: 'chat.reply', seat: 1 }],
+    id: 'free-1', expiresAt: 300, actions: [{ type: 'chat.pass' }, { type: 'chat.private', seat: 1 }],
   }
   const command: AgentConversationCommand = {
-    epoch: 1, requestId: 'invite-response', opportunityId: conversation.id,
-    action: { type: 'chat.reply', seat: 1, accept: true },
+    epoch: 1, requestId: 'private-message', opportunityId: conversation.id,
+    action: { type: 'chat.private', seat: 1, text: '直接说明依据。' },
   }
   const sent: unknown[] = []
   const baseUrl = await localServer(t, async (request, response) => {
@@ -114,4 +114,23 @@ test('玩家通过独立社交端口重试完全相同的命令', async t => {
   assert.ok(client.submitConversation)
   assert.deepEqual(await client.submitConversation(command), { ok: true, replayed: true, requestId: command.requestId })
   assert.deepEqual(sent, [command, command])
+})
+
+test('未提交报告使用玩家原路径同级 decision-failed，透传房间合同并保留业务回执', async t => {
+  const bodies: string[] = []
+  let attempt = 0
+  const baseUrl = await localServer(t, async (request, response) => {
+    assert.equal(request.url, `/internal/rooms/${roomId}/player-agents/2/decision-failed`)
+    const chunks: Buffer[] = []
+    for await (const chunk of request) chunks.push(chunk)
+    bodies.push(Buffer.concat(chunks).toString('utf8'))
+    if (++attempt === 1) return response.destroy()
+    send(response, { ok: false, code: 'NOT_ALLOWED', requestId: 'failed-1' })
+  })
+  const client = createRoomAgentPort({ baseUrl, roomId, viewer: 2, token })
+  const command = { requestId: 'failed-1', epoch: 1, windowId: 'window-1' }
+  assert.ok(client.failDecision)
+  const receipt = await client.failDecision(command)
+  assert.deepEqual(receipt, { ok: false, code: 'NOT_ALLOWED', requestId: 'failed-1' })
+  assert.deepEqual(bodies, [JSON.stringify(command), JSON.stringify(command)])
 })

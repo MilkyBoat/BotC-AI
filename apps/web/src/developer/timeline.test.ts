@@ -26,7 +26,7 @@ function prompt(messages: unknown[], extra: Record<string, unknown> = {}): Devel
   }
 }
 
-function acceptedChat(actor: number, time: string, choice: string, text: string, decisionId = 'chat-1', action = choice.startsWith('chat.reply') ? 'chat.reply' : choice.startsWith('chat.invite') ? 'chat.invite' : choice.startsWith('chat.leave') ? 'chat.leave' : choice.startsWith('chat.private') ? 'chat.private' : 'chat.public', modelRequest = 1): DeveloperEvent[] {
+function acceptedChat(actor: number, time: string, choice: string, text: string, decisionId = 'chat-1', action = choice.startsWith('chat.pass') ? 'chat.pass' : choice.startsWith('chat.private') ? 'chat.private' : 'chat.public', modelRequest = 1): DeveloperEvent[] {
   return [
     event(actor, 'model_tool', time, { modelRequest, turn: 1, step: 1, tool: 'botc_chat' },
       { kind: 'arguments', truncated: false, text: JSON.stringify({ choice, text }) }, decisionId),
@@ -74,21 +74,21 @@ test('已受理的私聊只显示一次，说书人和另一席的同一对话�
   assert.equal(messagesShown[1]!.round, undefined)
 })
 
-test('邀请、接受只来自已受理回执；拒绝和重复提交不会显示为已发生动作', () => {
+test('放弃私聊只来自已受理回执；被拒绝或重复提交不会显示为已发生动作', () => {
   const room = view([{
     actor: 2, discarded: 0, active: false, events: [
-      ...acceptedChat(2, '2026-12-27T10:01:00.000Z', 'chat.invite:1', '', 'invite-a'),
+      ...acceptedChat(2, '2026-12-27T10:01:00.000Z', 'chat.pass', '', 'pass-a'),
       event(2, 'model_tool', '2026-12-27T10:01:01.000Z', { modelRequest: 2, turn: 1, step: 1, tool: 'botc_chat' },
-        { kind: 'arguments', truncated: false, text: JSON.stringify({ choice: 'chat.reply:1:decline' }) }, 'invite-b'),
-      event(2, 'tool_dispatched', '2026-12-27T10:01:01.000Z', { modelRequest: 2, turn: 1, step: 1, tool: 'botc_chat' }, undefined, 'invite-b'),
-      event(2, 'engine_submit', '2026-12-27T10:01:01.000Z', { action: 'chat.reply' }, undefined, 'invite-b'),
-      event(2, 'engine_receipt', '2026-12-27T10:01:01.000Z', { ok: false, code: 'NOT_ALLOWED' }, undefined, 'invite-b'),
+        { kind: 'arguments', truncated: false, text: JSON.stringify({ choice: 'chat.pass' }) }, 'pass-b'),
+      event(2, 'tool_dispatched', '2026-12-27T10:01:01.000Z', { modelRequest: 2, turn: 1, step: 1, tool: 'botc_chat' }, undefined, 'pass-b'),
+      event(2, 'engine_submit', '2026-12-27T10:01:01.000Z', { action: 'chat.pass' }, undefined, 'pass-b'),
+      event(2, 'engine_receipt', '2026-12-27T10:01:01.000Z', { ok: false, code: 'NOT_ALLOWED' }, undefined, 'pass-b'),
     ],
   }])
-  const chats = buildTimeline(room).filter(item => item.category === 'chat')
-  assert.equal(chats.length, 1)
-  assert.equal(chats[0]!.title, '2 号玩家邀请 1 号玩家私聊')
-  assert.doesNotMatch(JSON.stringify(chats), /拒绝/)
+  const actions = buildTimeline(room).filter(item => item.category === 'chat')
+  assert.equal(actions.length, 1)
+  assert.equal(actions[0]!.title, '2 号玩家放弃本阶段私聊')
+  assert.doesNotMatch(JSON.stringify(actions), /拒绝/)
 })
 
 test('说书人的指令受理按目标和轮次展示，真实规则事件另行区分', () => {

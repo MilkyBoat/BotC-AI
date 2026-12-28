@@ -3,16 +3,22 @@ import type { SeatMaterials } from './materials.ts'
 import type { RuleView } from './rules.ts'
 import { isRuleId, parseRuleCommand } from './rules.ts'
 
+/** 白天逐席发言/提名陈述与回应共用时限：AI 20 秒，真人 120 秒。 */
+export const aiTurnDuration = 20_000
+export const humanTurnDuration = 120_000
+export function turnDuration(controller: 'human' | 'ai'): number {
+  return controller === 'ai' ? aiTurnDuration : humanTurnDuration
+}
+
 export type TableAction =
   | { type: 'room.ready'; ready: boolean }
   | { type: 'room.start' }
   | { type: 'chat.public'; text: string }
-  | { type: 'chat.invite'; seat: number }
-  | { type: 'chat.leave'; seat: number }
-  | { type: 'chat.reply'; seat: number; accept: boolean }
   | { type: 'chat.private'; seat: number; text: string }
+  | { type: 'chat.pass' }
   | { type: 'speech.skip' }
   | { type: 'rule.choose'; windowId: string; candidateId: string }
+  | { type: 'rule.speak'; windowId: string; text: string }
 
 export interface TableCommand {
   requestId: string
@@ -23,7 +29,10 @@ export interface TableCommand {
 export type AgentConversationAction =
   | { type: 'chat.public' }
   | { type: 'speech.skip' }
-  | { type: 'chat.invite' | 'chat.reply' | 'chat.private'; seat: number }
+  | { type: 'chat.pass'; seat?: never }
+  | { type: 'chat.private'; seat: number }
+  /** 仅为既有 Worker 类型兼容保留；房间不再发出，解析器也拒绝。 */
+  | { type: 'chat.reply'; seat: number; accept?: boolean }
 
 export interface AgentConversationOpportunity {
   id: string
@@ -31,11 +40,22 @@ export interface AgentConversationOpportunity {
   actions: AgentConversationAction[]
 }
 
+export type AgentConversationCommandAction =
+  | Extract<TableAction, { type: 'chat.public' | 'chat.private' | 'chat.pass' | 'speech.skip' }>
+  | { type: 'chat.reply'; seat: number; accept?: boolean }
+
 export interface AgentConversationCommand {
   requestId: string
   epoch: number
   opportunityId: string
-  action: Extract<TableAction, { type: AgentConversationAction['type'] }>
+  action: AgentConversationCommandAction
+}
+
+/** 玩家 Worker 专用：告诉房间/规则本席指定窗口没有提交，不代替本人选择或投票。 */
+export interface NoSubmissionCommand {
+  requestId: string
+  epoch: number
+  windowId: string
 }
 
 export interface TableMember {
@@ -43,15 +63,16 @@ export interface TableMember {
   name: string
   controller: 'human' | 'ai'
   ready: boolean
-  privateChatAvailable?: boolean
 }
 
 export interface DayStatus {
   day: number
-  /** speech：按座次公屏轮流；free：自由公聊与私聊；nomination：提名倒计时。 */
+  /** speech：按座次公屏轮流；free：自由公聊与直达私聊；nomination：提名倒计时。 */
   stage: 'speech' | 'free' | 'nomination'
   speechTurn?: { seat: number; deadline: number }
   freeEndsAt?: number
+  /** 自由阶段已明确放弃本阶段私聊的席位；全部存活席位放弃后提前进入提名。 */
+  freePassed?: number[]
   nominationsEndsAt: number
   /** 本日仍可提名的席位，包含当前正在作答的席位。 */
   remainingNominators: number[]
@@ -62,8 +83,6 @@ export interface DayStatus {
 export type TableEvent =
   | { from: number; at: number } & (
       | { kind: 'chat.public'; text: string }
-      | { kind: 'chat.invite' | 'chat.leave'; to: number }
-      | { kind: 'chat.reply'; to: number; accept: boolean }
       | { kind: 'chat.private'; to: number; text: string }
     )
   | { at: number } & (
@@ -71,10 +90,13 @@ export type TableEvent =
       | { kind: 'speech.done'; day: number; seat: number }
       | { kind: 'speech.skip'; day: number; seat: number }
       | { kind: 'speech.timeout'; day: number; seat: number }
+      | { kind: 'speech.unsubmitted'; day: number; seat: number }
+      | { kind: 'chat.pass'; day: number; seat: number }
       | { kind: 'day.free'; day: number; deadline: number }
       | { kind: 'day.nomination'; day: number; deadline: number }
       | { kind: 'nomination.skip'; day: number; seat: number }
       | { kind: 'nomination.timeout'; day: number; seat: number }
+      | { kind: 'nomination.unsubmitted'; day: number; seat: number; phase: 'nomination' | 'reason' | 'response' }
       | { kind: 'host.speech'; text: string }
     )
 
@@ -100,11 +122,6 @@ export interface TableView {
   day?: DayStatus
   agentConversation?: AgentConversationOpportunity
   events: TableEvent[]
-  privateChat: {
-    incomingInvites: number[]
-    outgoingInvites: number[]
-    connectedPeers: number[]
-  }
 }
 
 export interface PublicHostView {
@@ -142,7 +159,7 @@ export function parseTableCommand(value: unknown): TableCommand | null {
       !isRecord(value.action)) return null
 
   const { requestId, epoch, action } = value
-  const { type, seat, text, ready, accept } = action
+  const { type, seat, text, ready } = action
   switch (type) {
     case 'room.ready':
       if (hasOnly(action, 'type', 'ready') && typeof ready === 'boolean')
@@ -155,23 +172,18 @@ export function parseTableCommand(value: unknown): TableCommand | null {
       if (hasOnly(action, 'type', 'text') && isChatText(text))
         return { requestId, epoch, action: { type, text: text.trim() } }
       break
-    case 'chat.invite':
-    case 'chat.leave':
-      if (hasOnly(action, 'type', 'seat') && isSeat(seat))
-        return { requestId, epoch, action: { type, seat } }
-      break
-    case 'chat.reply':
-      if (hasOnly(action, 'type', 'seat', 'accept') && isSeat(seat) && typeof accept === 'boolean')
-        return { requestId, epoch, action: { type, seat, accept } }
-      break
     case 'chat.private':
       if (hasOnly(action, 'type', 'seat', 'text') && isSeat(seat) && isChatText(text))
         return { requestId, epoch, action: { type, seat, text: text.trim() } }
       break
+    case 'chat.pass':
+      if (hasOnly(action, 'type')) return { requestId, epoch, action: { type } }
+      break
     case 'speech.skip':
       if (hasOnly(action, 'type')) return { requestId, epoch, action: { type } }
       break
-    case 'rule.choose': {
+    case 'rule.choose':
+    case 'rule.speak': {
       const rule = parseRuleCommand(value)
       if (rule?.action.type === type) return { ...rule, action: rule.action }
       break
@@ -187,9 +199,17 @@ export function parseAgentConversationCommand(value: unknown): AgentConversation
   const command = parseTableCommand({ requestId: value.requestId, epoch: value.epoch, action: value.action })
   if (!command) return null
   const { action } = command
-  if (action.type !== 'chat.public' && action?.type !== 'speech.skip' && action?.type !== 'chat.invite' &&
-      action?.type !== 'chat.reply' && action?.type !== 'chat.private') return null
+  if (action.type !== 'chat.public' && action.type !== 'speech.skip' && action.type !== 'chat.pass' &&
+      action.type !== 'chat.private') return null
   return { requestId: command.requestId, epoch: command.epoch, opportunityId: value.opportunityId, action }
+}
+
+export function parseNoSubmissionCommand(value: unknown): NoSubmissionCommand | null {
+  if (!isRecord(value) || !hasOnly(value, 'requestId', 'epoch', 'windowId') ||
+      typeof value.requestId !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(value.requestId) ||
+      typeof value.epoch !== 'number' || !Number.isSafeInteger(value.epoch) || value.epoch < 0 ||
+      !isRuleId(value.windowId)) return null
+  return { requestId: value.requestId, epoch: value.epoch, windowId: value.windowId }
 }
 
 export function parsePublicHostCommand(value: unknown): PublicHostCommand | null {

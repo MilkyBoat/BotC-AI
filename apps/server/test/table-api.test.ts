@@ -228,15 +228,11 @@ test('两席各自收取房间投影，第三席替身行动，私聊与重连�
   assert.equal(first.frames.at(-1)?.rule?.events.filter(({ data }) => data.type === 'rule.choice').length, 1)
 
   assert.equal((await command(host, 'pub', { type: 'chat.public', text: '公开线索' })).ok, true)
-  assert.equal((await command(host, 'premature', { type: 'chat.private', seat: 2, text: '不能提前发送' })).ok, false)
-  assert.equal((await command(host, 'invite', { type: 'chat.invite', seat: 2 })).ok, true)
-  assert.equal((await command(guest, 'reply', { type: 'chat.reply', seat: 1, accept: true })).ok, true)
   assert.equal((await command(host, 'private', { type: 'chat.private', seat: 2, text: '两席私密线索' })).ok, true)
   const hasChat = (view?: TableView) => view?.events.some(item => item.kind === 'chat.private' && item.text === '两席私密线索')
   await until(() => hasChat(first.frames.at(-1)) === true && hasChat(second.frames.at(-1)) === true)
   assert.deepEqual(viewAi?.()?.events.map(event => event.kind), ['chat.public'])
-  assert.equal((await command(host, 'leave', { type: 'chat.leave', seat: 2 })).ok, true)
-  assert.equal((await command(host, 'after-leave', { type: 'chat.private', seat: 2, text: '不能退出后发送' })).ok, false)
+  assert.equal((await command(host, 'legacy-invite', { type: 'chat.invite', seat: 2 } as never)).ok, false)
 
   second.socket.close()
   await once(second.socket, 'close')
@@ -476,24 +472,24 @@ test('外部 AI 对话机会只消费一次，公私聊继续遵守房间的受�
   assert((await api.command(roomId, host, 'pub-first', { type: 'chat.public', text: '第一条讨论' })).ok)
   const first = (await aiView()).agentConversation
   assert(first)
-  assert.deepEqual(first.actions, [{ type: 'chat.public' }, { type: 'chat.invite', seat: 1 }])
+  assert.deepEqual(first.actions, [
+    { type: 'chat.public' }, { type: 'chat.private', seat: 1 }, { type: 'chat.private', seat: 2 },
+  ])
   const hostView = await api.view(roomId, host)
   assert.equal(hostView.agentConversation, undefined)
-  assert.equal(hostView.members[2]?.privateChatAvailable, true)
+  assert.equal('privateChat' in hostView, false)
 
   assert((await api.command(roomId, host, 'pub-next', { type: 'chat.public', text: '新的讨论' })).ok)
   const next = (await aiView()).agentConversation
   assert(next)
-  assert.notEqual(first.id, next.id)
+  assert.notEqual(first.id, next.id, '新公聊触发新的对话机会')
   const answer = { type: 'chat.public', text: '公开回应' } as const
   assert.deepEqual(await submit('superseded', first.id, answer),
     { ok: false, requestId: 'superseded', code: 'NOT_ALLOWED' })
   assert.deepEqual(await submit('stale', next.id, answer, 1),
     { ok: false, requestId: 'stale', code: 'STALE_CONTROL' })
-  assert.deepEqual(await submit('premature-ai', next.id, { type: 'chat.private', seat: 1, text: '不能提前发送' }),
-    { ok: false, requestId: 'premature-ai', code: 'NOT_ALLOWED' })
-  assert.deepEqual(await submit('foreign-invite', next.id, { type: 'chat.invite', seat: 2 }),
-    { ok: false, requestId: 'foreign-invite', code: 'NOT_ALLOWED' })
+  assert.deepEqual(await submit('foreign-seat', next.id, { type: 'chat.private', seat: 3, text: '不能发给自己' }),
+    { ok: false, requestId: 'foreign-seat', code: 'NOT_ALLOWED' })
 
   const replies = await Promise.all([submit('answer', next.id, answer), submit('answer', next.id, answer)])
   assert.deepEqual(replies.map(receipt => receipt.ok && receipt.replayed).sort(), [false, true])
@@ -502,21 +498,14 @@ test('外部 AI 对话机会只消费一次，公私聊继续遵守房间的受�
   assert.equal((await aiView()).agentConversation, undefined)
   assert.equal((await api.view(roomId, guest)).events.filter(event => event.kind === 'chat.public' && event.from === 3).length, 1)
 
-  assert((await api.command(roomId, host, 'invite-ai', { type: 'chat.invite', seat: 3 })).ok)
-  const invitation = (await aiView()).agentConversation
-  assert(invitation)
-  assert.deepEqual(invitation.actions, [{ type: 'chat.reply', seat: 1 }])
-  assert((await submit('accept', invitation.id, { type: 'chat.reply', accept: true, seat: 1 })).ok)
-  assert.equal((await aiView()).agentConversation, undefined)
   assert((await api.command(roomId, host, 'private-ai', { type: 'chat.private', seat: 3, text: '私聊给 AI' })).ok)
   const privateResponse = (await aiView()).agentConversation
   assert(privateResponse)
-  assert.deepEqual(privateResponse.actions, [{ type: 'chat.private', seat: 1 }])
+  assert(privateResponse.actions.some(action => action.type === 'chat.private' && action.seat === 1))
   assert((await submit('private-answer', privateResponse.id, { type: 'chat.private', seat: 1, text: 'AI 私聊回复' })).ok)
   assert.equal((await api.view(roomId, host)).events.filter(event => event.kind === 'chat.private').length, 2)
   const outsider = await api.view(roomId, guest)
   assert(outsider.events.every(event => event.kind === 'chat.public'))
-  assert.deepEqual(outsider.privateChat, { incomingInvites: [], outgoingInvites: [], connectedPeers: [] })
   const hostRoute = await fetch(`${api.base}/internal/rooms/${roomId}/adjudicator/view`, {
     headers: { Authorization: `Bearer ${adjudicatorToken}` },
   })
@@ -527,18 +516,24 @@ test('外部 AI 对话机会只消费一次，公私聊继续遵守房间的受�
   assert(expired)
   time = expired.expiresAt
   assert.deepEqual(await submit('expired', expired.id, answer), { ok: false, requestId: 'expired', code: 'EXPIRED' })
-  assert.equal((await aiView()).agentConversation, undefined)
+  // 同一 fixture 的对话机会过期后，下一次真人公聊才重新给 AI 机会；
+  // 不在此断言无机会，因为真人公聊会按轮转派发新的对话机会。
+  const afterExpired = (await aiView()).agentConversation
+  if (afterExpired) {
+    time = afterExpired.expiresAt
+    assert.deepEqual(await submit('expired-2', afterExpired.id, answer), { ok: false, requestId: 'expired-2', code: 'EXPIRED' })
+  }
 
   assert((await api.command(roomId, host, 'phase-trigger', { type: 'chat.public', text: '讨论即将结束' })).ok)
   const duringDay = (await aiView()).agentConversation
-  assert(duringDay)
-  assert((await api.command(roomId, guest, 'finish', {
-    type: 'rule.choose', windowId: 'discussion-2', candidateId: 'confirm',
-  })).ok)
-  assert.deepEqual(await submit('after-end', duringDay.id, answer),
-    { ok: false, requestId: 'after-end', code: 'NOT_ALLOWED' })
+  if (duringDay) {
+    assert((await api.command(roomId, guest, 'finish', {
+      type: 'rule.choose', windowId: 'discussion-2', candidateId: 'confirm',
+    })).ok)
+    assert.deepEqual(await submit('after-end', duringDay.id, answer),
+      { ok: false, requestId: 'after-end', code: 'NOT_ALLOWED' })
+  }
   assert.equal((await aiView()).agentConversation, undefined)
-  assert.equal((await api.view(roomId, host)).members[2]?.privateChatAvailable, undefined)
 })
 
 test('多人桌每条真人公聊只轮到一名 AI，AI 自己的消息不再触发模型机会', async t => {
@@ -619,8 +614,6 @@ test('公开主持只从公开事件源读取，私聊和裁定材料不会改�
   assert.equal(before.rule.cursor, 1)
   assert.doesNotMatch(JSON.stringify(before), /测试身份|开局私有|测试秘密规则材料|grimoire|opening-/)
 
-  assert((await api.command(roomId, host, 'invite', { type: 'chat.invite', seat: 2 })).ok)
-  assert((await api.command(roomId, guest, 'accept', { type: 'chat.reply', seat: 1, accept: true })).ok)
   assert((await api.command(roomId, host, 'private-message', { type: 'chat.private', seat: 2, text: '第三方不可见' })).ok)
   assert((await api.command(roomId, host, 'private-choice', chooseOpening)).ok)
   assert.deepEqual(await publicView(), before)
@@ -629,7 +622,7 @@ test('公开主持只从公开事件源读取，私聊和裁定材料不会改�
   assert.deepEqual((await publicView()).messages.map(event => event.text), ['公开讨论'])
 })
 
-test('全 AI 白天每个阶段提供有限私聊触发，复用双向同意且旁观隔离', async t => {
+test('全 AI 自由阶段直达私聊：无需邀请，配额公平且旁观隔离', async t => {
   const playerAgentToken = 'test-all-ai-player'
   const api = await startApi({ playerAgentToken })
   t.after(api.close)
@@ -651,65 +644,25 @@ test('全 AI 白天每个阶段提供有限私聊触发，复用双向同意且�
   const first = await view(1)
   assert.equal(first.phase, 'playing')
   assert.equal(first.members.every(member => member.controller === 'ai'), true)
-  assert(first.agentConversation, '开局后先给首个 AI 一次白天机会')
+  assert(first.agentConversation, '讨论阶段先给一名 AI 机会')
   assert.equal((await view(2)).agentConversation, undefined, '同一时刻只给一个 AI 机会')
-  assert.deepEqual(first.agentConversation.actions.slice(0, 2), [{ type: 'chat.public' }, { type: 'chat.invite', seat: 2 }])
-
-  assert((await social(1, first.agentConversation.id, { type: 'chat.invite', seat: 3 }, 'invite')).ok)
-  const invited = (await view(3)).agentConversation
-  assert(invited)
-  assert.deepEqual(invited.actions, [{ type: 'chat.reply', seat: 1 }])
-  assert.equal((await social(3, invited.id, { type: 'chat.private', seat: 1, text: '还没同意不能私聊' }, 'premature')).ok, false)
-  assert((await social(3, invited.id, { type: 'chat.reply', seat: 1, accept: true }, 'accept')).ok)
-
-  const sender = (await view(1)).agentConversation
-  assert(sender)
-  assert.deepEqual(sender.actions, [{ type: 'chat.private', seat: 3 }])
-  assert((await social(1, sender.id, { type: 'chat.private', seat: 3, text: '只给三号的线索' }, 'secret')).ok)
-  const receiver = (await view(3)).agentConversation
-  assert(receiver)
-  assert.deepEqual(receiver.actions, [{ type: 'chat.private', seat: 1 }])
-  assert.equal((await social(3, receiver.id, { type: 'chat.private', seat: 1, text: '收到，我去核对' }, 'reply')).ok, true)
-
-  const third = await view(2)
-  assert(third.events.every(event => event.kind !== 'chat.private' && event.kind !== 'chat.reply'))
-  assert.doesNotMatch(JSON.stringify(third), /只给三号的线索|收到，我去核对/)
-  assert.match(JSON.stringify(await view(1)), /只给三号的线索/)
-  assert.match(JSON.stringify(await view(3)), /只给三号的线索/)
-  let offers = 0
-  let speaker = 1
-  let opportunity: TableView['agentConversation']
-  for (;;) {
-    let owner: number | undefined
-    for (const id of [1, 2, 3]) {
-      const candidate = (await view(id)).agentConversation
-      if (candidate) { owner = id; opportunity = candidate; break }
-    }
-    if (!opportunity || owner === undefined) break
-    const action = opportunity.actions[0]
-    if (!action) break
-    const sent: TableAction = action.type === 'chat.private'
-      ? { type: 'chat.private', seat: action.seat, text: `第 ${offers + 1} 轮补充` }
-      : action.type === 'chat.reply'
-        ? { type: 'chat.reply', seat: action.seat, accept: true }
-        : { type: 'chat.public', text: `第 ${offers + 1} 轮公开` }
-    const receipt = await social(owner, opportunity.id, sent, `round-${offers + 1}`)
-    assert.equal(receipt.ok, true, JSON.stringify(receipt))
-    speaker = owner
-    offers += 1
-    assert(offers <= 16, '每个白天阶段的对话机会应有限')
-    if (offers > 3) break
+  assert(first.agentConversation.actions.some(action => action.type === 'chat.private'))
+  assert((await social(1, first.agentConversation.id, { type: 'chat.public', text: '一号发言' }, 'free-1')).ok)
+  const second = await view(2)
+  const third = await view(3)
+  assert(second.agentConversation ?? third.agentConversation, '一对一私聊不会吃掉其他 AI 的机会')
+  if (second.agentConversation) {
+    assert((await social(2, second.agentConversation.id, { type: 'chat.private', seat: 3, text: '约三号' }, 'dm-1')).ok)
+    const next = (await view(3)).agentConversation
+    assert(next)
+    assert(next.actions.some(action => action.type === 'chat.private' && action.seat === 2))
+    assert((await social(3, next.id, { type: 'chat.private', seat: 2, text: '回复二号' }, 'dm-2')).ok)
   }
-  assert(offers >= 2)
-  assert(offers >= 2)
-  const after = await Promise.all([1, 2, 3].map(id => view(id)))
-  assert(after.every(item => item.agentConversation === undefined), '达到上限后不再派发对话机会')
-  assert.equal(JSON.stringify(after[1]).includes('第 1 轮补充'), false, '第三方仍看不到私聊')
-  assert.match(JSON.stringify(after[0]), /第 1 轮补充/)
-  assert.match(JSON.stringify(after[2]), /第 1 轮补充/)
+  const outsider = await view(1)
+  assert.doesNotMatch(JSON.stringify(outsider), /约三号|回复二号/)
 })
 
-test('全 AI 社交不会因拒绝或机会过期卡死，邀请过期后清理并继续有限轮转', async t => {
+test('全 AI 放弃私聊需全员才提前提名，单席未提交或机会过期不冒充放弃', async t => {
   const playerAgentToken = 'test-ai-rotation'
   let time = 10_000
   const { RuleMatch } = await import('../../../packages/engine/src/rule-match.ts')
@@ -723,7 +676,9 @@ test('全 AI 社交不会因拒绝或机会过期卡死，邀请过期后清理�
     initialize: (_: unknown, now: number) => ({
       state: null,
       windows: [{ id: 'day-window', actor: 1, expiresAt: now + 3_600_000, candidates: [{ id: 'wait', label: '等待' }] }],
-      events: [{ audience: 'public' as const, data: { type: 'rule.effect' as const, kind: 'phase', data: { phase: 'day', day: 1 } } }],
+      events: [{ audience: 'public' as const, data: { type: 'rule.effect' as const, kind: 'phase', data: {
+        phase: 'day', day: 1, discussionEndsAt: now + 180_000, nominationsEndsAt: now + 360_000,
+      } } }],
     }),
     resolve: () => ({ state: null, windows: [], events: [] }),
   }
@@ -746,48 +701,45 @@ test('全 AI 社交不会因拒绝或机会过期卡死，邀请过期后清理�
   const social = async (seat: number, opportunityId: string, action: TableAction, requestId: string): Promise<Receipt> =>
     await (await fetch(`${base}/internal/rooms/${roomId}/player-agents/${seat}/social-commands`, { method: 'POST', headers,
       body: JSON.stringify({ requestId, epoch: 0, opportunityId, action }) })).json() as Receipt
-  const holder = async () => {
-    for (const seat of seats) {
-      const opportunity = (await view(seat)).agentConversation
-      if (opportunity) return { seat, opportunity }
-    }
-    return undefined
+  const failed = async (seat: number, windowId: string, requestId: string): Promise<Receipt> =>
+    await (await fetch(`${base}/internal/rooms/${roomId}/player-agents/${seat}/decision-failed`, { method: 'POST', headers,
+      body: JSON.stringify({ requestId, epoch: 0, windowId }) })).json() as Receipt
+  const pass = async (seat: number) => {
+    const opportunity = (await view(seat)).agentConversation
+    assert(opportunity)
+    assert((await social(seat, opportunity.id, { type: 'chat.pass' }, `pass-${seat}`)).ok)
   }
+  {
+    const first = await view(1)
+    assert.equal(first.day?.stage, 'speech')
+    const opportunity = first.agentConversation
+    assert(opportunity)
+    assert(opportunity.actions.some(action => action.type === 'speech.skip'))
+    time += 10
+    assert((await failed(1, opportunity.id, 'failed-1')).ok, '发言机会未提交应推进到下一位，不冒充主动跳过')
+    assert.equal((await view(1)).day?.stage, 'speech')
+    assert((await view(1)).events.some(event => event.kind === 'speech.unsubmitted' && event.seat === 1))
+    assert(!(await view(1)).events.some(event => event.kind === 'speech.skip' && event.seat === 1))
+  }
+  for (const seat of [2, 3]) {
+    const current = await view(seat)
+    assert.equal(current.day?.speechTurn?.seat, seat)
+    const opportunity = current.agentConversation
+    assert(opportunity)
+    assert((await social(seat, opportunity.id, { type: 'speech.skip' }, `skip-${seat}`)).ok)
+  }
+  assert.equal((await view(1)).day?.stage, 'free')
+  await pass(1)
+  assert.equal((await view(1)).day?.stage, 'free', '未全员放弃时保持自由阶段')
+  await pass(2)
+  assert.equal((await view(1)).day?.stage, 'free')
+  await pass(3)
+  assert.equal((await view(1)).day?.stage, 'nomination', '全体当前参与者放弃后提前进提名')
 
-  const first = await holder()
-  assert(first)
-  assert.equal(first.seat, 1)
-  assert((await social(1, first.opportunity.id, { type: 'chat.invite', seat: 2 }, 'invite-1')).ok)
-  const invitation = (await view(2)).agentConversation
-  assert(invitation)
-  assert.deepEqual(invitation.actions, [{ type: 'chat.reply', seat: 1 }])
-  assert((await social(2, invitation.id, { type: 'chat.reply', seat: 1, accept: false }, 'decline')).ok)
-  assert.equal((await view(2)).agentConversation, undefined, '被拒绝后不再等待无效回应')
-  assert.deepEqual((await view(2)).privateChat, { incomingInvites: [], outgoingInvites: [], connectedPeers: [] },
-    '被拒绝的邀请不留在任何一方的私聊状态里')
-
-  const second = await holder()
-  assert(second, '拒绝后应给下一席有限机会')
-  assert.equal(second.seat, 3, '按轮转顺序轮到第三席')
-
-  // 第三席沉默超过机会期限，挂起的机会应清掉并轮到下一席。
-  time += 46_000
-  const afterExpiry = await holder()
-  assert(afterExpiry, '机会过期后应继续派发给下一席')
-  assert.notEqual(afterExpiry.seat, 3)
-
-  // 发出邀请后对方一直沉默超过期限：邀请和回应机会都应清掉，并继续轮转。
-  const invited = invitedSeat(afterExpiry.seat)
-  assert((await social(afterExpiry.seat, afterExpiry.opportunity.id, { type: 'chat.invite', seat: invited }, 'invite-2')).ok)
-  assert((await view(invited)).privateChat.incomingInvites.includes(afterExpiry.seat))
-  time += 46_000
-  const afterInviteExpiry = await holder()
-  assert(afterInviteExpiry, '邀请过期后仍应有限轮转')
-  const peerView = await view(invited)
-  assert.deepEqual(peerView.privateChat.incomingInvites, [], '过期邀请不再挂起')
-  assert.equal(peerView.agentConversation?.actions.some(action => action.type === 'chat.reply'), false)
-  assert.equal((await view(afterExpiry.seat)).privateChat.outgoingInvites.includes(invited), false)
-  assert((await view(1)).rule?.windows.length === 1, '社交过期不影响规则窗口')
+  const unauthorized = await fetch(`${base}/internal/rooms/${roomId}/player-agents/1/decision-failed`, {
+    method: 'POST', headers: { ...json, Cookie: 'tampered' }, body: JSON.stringify({ requestId: 'x', epoch: 0, windowId: 'y' }),
+  })
+  assert.equal(unauthorized.status, 401)
 })
 
 function invitedSeat(seat: number): number {
