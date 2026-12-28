@@ -55,6 +55,10 @@ export interface RuleModule<State> {
   adjudicate?(state: State, window: RuleWindow, ruling: RuleRuling, now: number): RuleTransition<State> | AdjudicationRejection | null
   intervene?(state: State, window: RuleWindow, sourceSeat: number, reason: string, now: number): RuleTransition<State> | null
   grimoire?(state: State): Json
+  /** 仅投影引擎已结算的公开日程摘录，不让房间重复判定。 */
+  daySummary?(state: State): { publicAlive: number[]; nominators: number[]; pendingExecution: number | null }
+  /** 房间在自由讨论结束、真正开放提名时重算当天引擎计时，返回新的提名截止。 */
+  reanchorDay?(state: State, now: number): number | null
 }
 
 export interface RuleMatchConfig<State> extends RuleSetup {

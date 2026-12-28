@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 
 import type { RuleCommand, RuleView } from '../../contracts/src/rules.ts'
-import type { AgentConversationCommand, AgentConversationOpportunity } from '../../contracts/src/table.ts'
+import type { AgentConversationCommand, AgentConversationOpportunity, DayStatus } from '../../contracts/src/table.ts'
 import { createRoomAgentPort } from '../src/room-agent-port.ts'
 
 const roomId = '0ABC12'
@@ -72,6 +72,19 @@ test('主持与玩家使用独立端口，鉴权错误不重试也不泄露响�
   assert.equal(client.submitConversation, undefined)
   await assert.rejects(client.submit(command), { message: '房间请求失败，HTTP 401' })
   assert.deepEqual(requests, [`/internal/rooms/${roomId}/adjudicator/commands`])
+})
+
+test('玩家端口透传当前白天进度与社交机会，不修改其他字段', async t => {
+  const day: DayStatus = {
+    day: 1, stage: 'speech', speechTurn: { seat: 2, deadline: 500 },
+    nominationsEndsAt: 900, remainingNominators: [1, 2], pendingExecution: null,
+  }
+  const baseUrl = await localServer(t, (request, response) => {
+    assert.equal(request.url, `/internal/rooms/${roomId}/player-agents/2/view`)
+    send(response, { roomId, viewer: 2, rule: view, events: [], day })
+  })
+  const client = createRoomAgentPort({ baseUrl, roomId, viewer: 2, token })
+  assert.deepEqual(await client.read(), { rule: view, messages: [], day })
 })
 
 test('玩家通过独立社交端口重试完全相同的命令', async t => {

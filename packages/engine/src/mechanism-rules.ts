@@ -813,7 +813,10 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
           const prompt = step.prompt === undefined ? null : evaluate(step.prompt)
           const timeout = evaluate(step.timeoutMs)
           assertChoiceDuration(timeout)
+          const intent = step.save === 'openNominations' ? 'open-nominations' as const
+            : step.save === 'dayChoice' ? 'nomination-turn' as const : undefined
           const window = { id: `mechanism-${++state.nextWindow}`, actor: actor as RuleViewer, expiresAt: now + timeout,
+            ...(intent ? { intent } : {}),
             ...(typeof prompt === 'string' ? { prompt } : {}), candidates: [...candidates].map(([id, option]) => ({
               id, label: typeof option === 'number' ? `${option} 号位` : String(state.definitions.get(id)?.name ?? id),
             })) }
@@ -1031,6 +1034,29 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
       return advance(state, now, [])
     },
     grimoire(state) { return snapshot(state) },
+    daySummary(state) {
+      const alive = list(state.variables.get('alive') ?? []).filter(seat => !statuses(state, 'apparentDead').includes(seat)) as number[]
+      const nominators = list(state.variables.get('nominators') ?? []) as number[]
+      const topTarget = state.variables.get('topTarget')
+      const tied = Boolean(state.variables.get('tied'))
+      // 引擎已实际发出本日处决（含前一位玩家在日终/技能中被处决，或因免死未死亡）后，不再把旧最高票当作待处决人选。
+      const resolved = Boolean(state.variables.get('executed')) ||
+        Number(state.variables.get('executedPlayer') ?? 0) > 0
+      return {
+        publicAlive: alive,
+        nominators,
+        pendingExecution: resolved || tied || typeof topTarget !== 'number' ? null : topTarget,
+      }
+    },
+    reanchorDay(state, now) {
+      const alive = list(state.variables.get('alive') ?? []).filter(seat => !statuses(state, 'apparentDead').includes(seat)).length
+      if (alive <= 0) return null
+      const nominationsEndAt = now + alive * 60_000
+      state.variables.set('dayStartAt', now)
+      state.variables.set('discussionEndsAt', now + alive * 40_000)
+      state.variables.set('nominationsEndAt', nominationsEndAt)
+      return nominationsEndAt
+    },
     intervene(state, window, sourceSeat, reason, now) {
       if (state.intervention || state.choice?.window.id !== window.id || window.adjudication || !state.roster.has(sourceSeat)) return null
       const role = roles.get(state.roster.get(sourceSeat)!)!

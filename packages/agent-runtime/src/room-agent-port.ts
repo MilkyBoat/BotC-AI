@@ -1,12 +1,14 @@
 import type { Receipt } from '../../contracts/src/index.ts'
 import type { RuleCommand, RuleView, RuleViewer } from '../../contracts/src/rules.ts'
 import type { AdjudicatorMaterials, SeatMaterials } from '../../contracts/src/materials.ts'
-import type { AgentConversationCommand, AgentConversationOpportunity, TableEvent, TableView } from '../../contracts/src/table.ts'
+import type { AgentConversationCommand, AgentConversationOpportunity, DayStatus, TableEvent, TableView } from '../../contracts/src/table.ts'
 
 export interface AgentRoomSnapshot {
   rule: RuleView
   messages: readonly TableEvent[]
   conversation?: AgentConversationOpportunity
+  /** 当前白天的公开进度；只来自服务端公开投影。 */
+  day?: DayStatus
   /** 服务端为本职责组装的本桌公开规则、感知身份或当次裁定材料。 */
   materials?: SeatMaterials | AdjudicatorMaterials
 }
@@ -126,6 +128,7 @@ export function createRoomAgentPort({ baseUrl, roomId, viewer, token }: RoomAgen
       return {
         rule, messages: table?.events ?? [],
         ...(table?.agentConversation ? { conversation: table.agentConversation } : {}),
+        ...(table?.day ? { day: table.day } : {}),
         ...(materials ? { materials } : {}),
       }
     },

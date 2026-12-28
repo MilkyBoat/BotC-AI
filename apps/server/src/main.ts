@@ -25,7 +25,7 @@ try {
     if (values.developer && !values.dsh) throw new Error('--developer 需要本机 --dsh 模式')
     if (values['all-ai'] && !values.dsh) throw new Error('--all-ai 需要本机 --dsh 模式')
     const developer = values.developer ? createDeveloperRooms() : undefined
-    const trial = values.dsh ? createLocalTrial({ host: values.host, port, developer }) : undefined
+    const trial = values.dsh ? createLocalTrial({ host: values.host, port, developer, publicHost: true }) : undefined
     const profile = await readLocalTableProfile(script, values.rules, values)
     const roomOptions = trial ? {
       adjudicatorToken: trial.adjudicatorToken, playerAgentToken: trial.playerAgentToken,
@@ -35,7 +35,8 @@ try {
       playerAgentToken: process.env.BOTC_PLAYER_AGENT_TOKEN,
     }
     const { server, close: closeApi, startAllAiRoom } = createTableApi({
-      profile, ...roomOptions, publicHostToken: process.env.BOTC_PUBLIC_HOST_TOKEN,
+      profile, ...roomOptions, publicHostToken: trial?.publicHostToken ?? process.env.BOTC_PUBLIC_HOST_TOKEN,
+      publicHostWriteToken: trial?.publicHostWriteToken ?? process.env.BOTC_PUBLIC_HOST_WRITE_TOKEN,
       ...(developer ? { developer } : {}),
     })
     const close = () => {

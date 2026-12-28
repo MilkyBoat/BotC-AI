@@ -5,16 +5,19 @@ import { fileURLToPath } from 'node:url'
 import type { DeveloperRooms } from './developer-room.ts'
 
 const dshWorker = fileURLToPath(new URL('../../agent-worker/src/dsh-main.ts', import.meta.url))
+const dshPublicHostWorker = fileURLToPath(new URL('../../agent-worker/src/main.ts', import.meta.url))
 
 interface LocalTrialOptions {
   host: string
   port: number
   env?: NodeJS.ProcessEnv
   workerPath?: string
+  publicHostWorkerPath?: string
+  publicHost?: boolean
   developer?: DeveloperRooms | undefined
 }
 
-export function createLocalTrial({ host, port, env = process.env, workerPath = dshWorker, developer }: LocalTrialOptions) {
+export function createLocalTrial({ host, port, env = process.env, workerPath = dshWorker, publicHostWorkerPath = dshPublicHostWorker, publicHost = false, developer }: LocalTrialOptions) {
   if (!['127.0.0.1', 'localhost', '::1'].includes(host)) throw new Error('--dsh 只支持本机回环地址')
   const model = env.BOTC_MODEL?.trim()
   const modelBaseUrl = env.BOTC_MODEL_BASE_URL?.trim()
@@ -25,67 +28,101 @@ export function createLocalTrial({ host, port, env = process.env, workerPath = d
 
   const playerAgentToken = env.BOTC_PLAYER_AGENT_TOKEN?.trim() || randomBytes(32).toString('hex')
   const adjudicatorToken = env.BOTC_ADJUDICATOR_TOKEN?.trim() || randomBytes(32).toString('hex')
-  const workerEnv = {
-    BOTC_ROOM_URL: `http://${host === '::1' ? '[::1]' : host}:${port}`,
-    BOTC_PLAYER_AGENT_TOKEN: playerAgentToken,
-    BOTC_ADJUDICATOR_TOKEN: adjudicatorToken,
+  const publicHostToken = env.BOTC_PUBLIC_HOST_TOKEN?.trim() || randomBytes(32).toString('hex')
+  const publicHostWriteToken = env.BOTC_PUBLIC_HOST_WRITE_TOKEN?.trim() || randomBytes(32).toString('hex')
+  if (publicHostToken === playerAgentToken || publicHostToken === adjudicatorToken) {
+    throw new Error('公开主持凭据必须独立')
+  }
+  if (publicHostWriteToken === playerAgentToken || publicHostWriteToken === adjudicatorToken ||
+      publicHostWriteToken === publicHostToken) {
+    throw new Error('公开主持凭据必须独立')
+  }
+  const roomUrl = `http://${host === '::1' ? '[::1]' : host}:${port}`
+  const modelEnv = {
     BOTC_MODEL: model,
     BOTC_MODEL_BASE_URL: modelBaseUrl,
     BOTC_MODEL_API_KEY: modelApiKey,
     ...(env.BOTC_MODEL_MAX_TOKENS === undefined ? {} : { BOTC_MODEL_MAX_TOKENS: env.BOTC_MODEL_MAX_TOKENS }),
   }
+  const workerEnv = {
+    BOTC_ROOM_URL: roomUrl,
+    BOTC_PLAYER_AGENT_TOKEN: playerAgentToken,
+    BOTC_ADJUDICATOR_TOKEN: adjudicatorToken,
+    ...modelEnv,
+  }
+  const publicHostEnv = {
+    BOTC_ROOM_URL: roomUrl,
+    BOTC_PUBLIC_HOST_TOKEN: publicHostToken,
+    BOTC_PUBLIC_HOST_WRITE_TOKEN: publicHostWriteToken,
+    ...modelEnv,
+  }
   const workers = new Map<string, ChildProcess>()
+  const publicHostWorkers = new Map<string, ChildProcess>()
   let closing = false
 
+  function spawnWorker(
+    map: Map<string, ChildProcess>, roomId: string, args: string[], workerEnv: NodeJS.ProcessEnv, report: boolean,
+  ) {
+    const worker = spawn(process.execPath, args, {
+      env: workerEnv, stdio: report ? ['ignore', 'ignore', 'ignore', 'ipc'] : 'ignore',
+    })
+    map.set(roomId, worker)
+    if (report && developer) {
+      worker.on('message', message => developer.record(roomId, message))
+      worker.once('spawn', () => {
+        if (map.get(roomId) === worker) developer.status(roomId, 'running')
+      })
+    }
+    worker.once('error', () => {
+      if (map.delete(roomId)) {
+        if (report) developer?.status(roomId, 'failed')
+        if (!closing) console.error(`房间 ${roomId} 的 DSH 进程启动失败`)
+      }
+    })
+    worker.once('exit', (code, signal) => {
+      if (map.delete(roomId)) {
+        if (report) developer?.status(roomId, code === 0 || closing ? 'stopped' : 'failed')
+        if (!closing && code !== 0) console.error(`房间 ${roomId} 的 DSH 进程已退出（${code ?? signal}）`)
+      }
+    })
+  }
+
   function onRoomStarted(roomId: string, aiSeats: readonly number[]) {
-    if (closing || workers.has(roomId)) return
+    if (closing || workers.has(roomId) || publicHostWorkers.has(roomId)) return
     const args = [workerPath, '--room', roomId, '--adjudicator', ...aiSeats.flatMap(seat => ['--seat', String(seat)])]
     developer?.start(roomId, aiSeats)
     try {
-      const worker = spawn(process.execPath, args, {
-        env: workerEnv, stdio: developer ? ['ignore', 'ignore', 'ignore', 'ipc'] : 'ignore',
-      })
-      workers.set(roomId, worker)
-      if (developer) {
-        worker.on('message', message => developer.record(roomId, message))
-        worker.once('spawn', () => {
-          if (workers.get(roomId) === worker) developer.status(roomId, 'running')
-        })
+      spawnWorker(workers, roomId, args, workerEnv, true)
+      if (publicHost) {
+        spawnWorker(publicHostWorkers, roomId, [publicHostWorkerPath, '--room', roomId], publicHostEnv, false)
       }
-      worker.once('error', () => {
-        if (workers.delete(roomId)) {
-          developer?.status(roomId, 'failed')
-          if (!closing) console.error(`房间 ${roomId} 的 DSH 进程启动失败`)
-        }
-      })
-      worker.once('exit', (code, signal) => {
-        if (workers.delete(roomId)) {
-          developer?.status(roomId, code === 0 || closing ? 'stopped' : 'failed')
-          if (!closing && code !== 0) console.error(`房间 ${roomId} 的 DSH 进程已退出（${code ?? signal}）`)
-        }
-      })
     } catch {
       developer?.status(roomId, 'failed')
       console.error(`房间 ${roomId} 的 DSH 进程启动失败`)
     }
   }
 
-  function onRoomEnded(roomId: string) {
-    const worker = workers.get(roomId)
+  function stopWorker(map: Map<string, ChildProcess>, roomId: string) {
+    const worker = map.get(roomId)
     if (!worker) return
-    workers.delete(roomId)
-    developer?.status(roomId, 'stopped')
+    map.delete(roomId)
     const timeout = setTimeout(() => worker.kill('SIGKILL'), 1500)
     timeout.unref()
     worker.once('exit', () => clearTimeout(timeout))
     worker.kill('SIGTERM')
   }
 
+  function onRoomEnded(roomId: string) {
+    if (workers.has(roomId)) developer?.status(roomId, 'stopped')
+    stopWorker(workers, roomId)
+    stopWorker(publicHostWorkers, roomId)
+  }
+
   function close() {
     if (closing) return
     closing = true
-    for (const roomId of workers.keys()) onRoomEnded(roomId)
+    for (const roomId of new Set([...workers.keys(), ...publicHostWorkers.keys()])) onRoomEnded(roomId)
   }
 
-  return { playerAgentToken, adjudicatorToken, onRoomStarted, onRoomEnded, close }
+  return { playerAgentToken, adjudicatorToken, publicHostToken, publicHostWriteToken, onRoomStarted, onRoomEnded, close }
 }

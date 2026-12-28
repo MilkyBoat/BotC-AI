@@ -30,6 +30,8 @@ export interface SeatMaterials {
   book: TableBook
   /** 本席感知到的身份和技能，可能不是真实角色。 */
   identity?: { roleId: string; name: string; ability: string | null }
+  /** 本席最新可见身份事件中的感知阵营，只用于本席策略，不代表真实阵营。 */
+  perceivedAlignment?: 'good' | 'evil' | null
   /** 开局由引擎告知本席的邪恶队友或伪装角色，之后角色可能变化。 */
   openingKnowledge?: readonly OpeningKnowledgeEntry[]
 }
@@ -60,6 +62,7 @@ export function seatMaterials(book: TableBook, view: RuleView, seat: number, roo
   if (typeof data.roleId !== 'string') return { book }
   const card = book.roleCards.find(role => role.id === data.roleId)
   const opening = openingKnowledge(view, seat, roomId)
+  const perceivedAlignment = (data as { alignment?: unknown }).alignment
   return {
     book,
     identity: {
@@ -67,6 +70,7 @@ export function seatMaterials(book: TableBook, view: RuleView, seat: number, roo
       name: typeof data.name === 'string' ? data.name : card?.name ?? data.roleId,
       ability: card?.ability ?? null,
     },
+    ...(perceivedAlignment === 'good' || perceivedAlignment === 'evil' ? { perceivedAlignment } : {}),
     ...(opening.length ? { openingKnowledge: opening } : {}),
   }
 }

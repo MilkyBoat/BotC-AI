@@ -10,7 +10,7 @@ type PlayerChatEvent = { from: number } & (
 
 type SimulatedPlayerOptions = Pick<RuleAgentOptions, 'view' | 'submit' | 'now'> & {
   seat: number
-  tableView?: () => { viewer: number; events: readonly PlayerChatEvent[] } | null
+  tableView?: () => { viewer: number; events: readonly { kind: string }[] } | null
 }
 
 /** 模拟席位固定选择第一个合法候选，用于本地联调。 */
@@ -23,9 +23,9 @@ export function createSimulatedPlayer({ seat, tableView, ...options }: Simulated
       if (view?.viewer !== seat) return []
       return view.events.flatMap<VisibleMessage>((event, index) => {
         if (event.kind !== 'chat.public' && event.kind !== 'chat.private') return []
-        const { from, text } = event
-        const audience = event.kind === 'chat.public' ? 'public' : [from, event.to]
-        return [{ id: `chat-${index + 1}`, from, audience, text }]
+        const chat = event as { kind: 'chat.public'; from: number; text: string } | { kind: 'chat.private'; from: number; to: number; text: string }
+        const audience = chat.kind === 'chat.public' ? 'public' as const : [chat.from, chat.to] as [number, number]
+        return [{ id: `chat-${index + 1}`, from: chat.from, audience, text: chat.text }]
       })
     },
     decide: ({ window }) => window.candidates[0]?.id ?? null,

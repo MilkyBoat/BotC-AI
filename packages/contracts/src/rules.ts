@@ -44,6 +44,8 @@ export interface RuleWindow {
   actor: RuleViewer
   expiresAt: number
   prompt?: string
+  /** 机制步骤的可选结构化用途，避免房间层依赖展示文案判断窗口职责。 */
+  intent?: 'open-nominations' | 'nomination-turn'
   candidates: readonly RuleCandidate[]
   adjudication?: {
     seat: number

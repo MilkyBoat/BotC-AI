@@ -208,7 +208,31 @@ function ruleLine(event: RuleEvent, view: TableView) {
   return detail ? `${effectTitles[event.kind] ?? event.kind}：${detail}` : effectTitles[event.kind] ?? event.kind
 }
 
-function DayCountdown({ discussionEndsAt, nominationsEndAt }: { discussionEndsAt?: number; nominationsEndAt: number }) {
+function tableEventLine(event: TableEvent, view: TableView): string | null {
+  if (event.kind === 'host.speech') return `说书人：${event.text}`
+  if (event.kind === 'speech.turn') return `轮到 ${seatName(view, event.seat)} 公屏发言`
+  if (event.kind === 'speech.done') return `${seatName(view, event.seat)} 已发言`
+  if (event.kind === 'speech.skip') return `${seatName(view, event.seat)} 跳过了本轮发言`
+  if (event.kind === 'speech.timeout') return `${seatName(view, event.seat)} 发言超时`
+  if (event.kind === 'day.free') return '进入自由公聊与私聊'
+  if (event.kind === 'day.nomination') return '进入提名倒计时'
+  if (event.kind === 'nomination.skip') return `${seatName(view, event.seat)} 放弃今天的提名`
+  if (event.kind === 'nomination.timeout') return `${seatName(view, event.seat)} 提名超时`
+  return null
+}
+
+function dayStageLine(day: NonNullable<TableView['day']>, view: TableView): string {
+  if (day.stage === 'speech' && day.speechTurn) return `逐席公屏发言 · 轮到 ${seatName(view, day.speechTurn.seat)}`
+  if (day.stage === 'free') return '自由公聊与私聊'
+  const onlySelf = day.remainingNominators.length === 1 && day.remainingNominators[0] === view.viewer
+  const remaining = day.remainingNominators.length === 0
+    ? '本日已无席位可提名'
+    : onlySelf ? '只剩你可以提名' : `仍可提名：${day.remainingNominators.map(seat => seatName(view, seat)).join('、')}`
+  const pending = day.pendingExecution !== null ? `待处决人选：${seatName(view, day.pendingExecution)}` : '暂无确定待处决人选'
+  return `${remaining} · ${pending}`
+}
+
+function DayCountdown({ nominationsEndAt }: { nominationsEndAt: number }) {
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000)
@@ -219,10 +243,7 @@ function DayCountdown({ discussionEndsAt, nominationsEndAt }: { discussionEndsAt
     return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
   }
   if (now >= nominationsEndAt) return <p className="seat-status">提名已截止</p>
-  return <p className="seat-status">
-    {discussionEndsAt !== undefined && now < discussionEndsAt && <>自动开始提名 {timeLeft(discussionEndsAt)} · </>}
-    提名截止 {timeLeft(nominationsEndAt)}
-  </p>
+  return <p className="seat-status">提名截止 {timeLeft(nominationsEndAt)}</p>
 }
 
 export function RulePanel({ view, disabled, submit }: PanelProps) {
@@ -242,9 +263,11 @@ export function RulePanel({ view, disabled, submit }: PanelProps) {
   const dayStart = dayPhase?.cursor ?? 0
   const dayTiming = dayPhase?.data.type === 'rule.effect' ? fields(dayPhase.data.data) : {}
   const lastBallot = log.findLast(({ cursor, data }) => cursor > dayStart && data.type === 'rule.effect' && data.kind === 'ballot-result')?.data
-  const dayStatus = view.phase !== 'ended' && dayEvent?.type === 'rule.effect' && (dayEvent.kind === 'phase' && fields(dayEvent.data).phase === 'day'
-    ? '自由讨论，等待房主开启提名。'
-    : ['nomination-turn', 'ballot-opened', 'ballot-result'].includes(dayEvent.kind) ? ruleLine(dayEvent, view) : '')
+  const dayStatus = view.day
+    ? dayStageLine(view.day, view)
+    : view.phase !== 'ended' && dayEvent?.type === 'rule.effect' && (dayEvent.kind === 'phase' && fields(dayEvent.data).phase === 'day'
+      ? '自由讨论，等待房主开启提名。'
+      : ['nomination-turn', 'ballot-opened', 'ballot-result'].includes(dayEvent.kind) ? ruleLine(dayEvent, view) : '')
   const messages = view.events.filter(isMessage)
 
   return <aside className="rule-panel">
@@ -261,10 +284,12 @@ export function RulePanel({ view, disabled, submit }: PanelProps) {
     <section className="panel inset" aria-labelledby="actions-title">
       <h2 id="actions-title">待处理动作</h2>
       {dayStatus && <p className="seat-status" role="status">{dayStatus}</p>}
-      {dayStatus && typeof dayTiming.nominationsEndAt === 'number' &&
-        <DayCountdown nominationsEndAt={dayTiming.nominationsEndAt}
-          {...(dayEvent?.type === 'rule.effect' && dayEvent.kind === 'phase' && typeof dayTiming.discussionEndsAt === 'number'
-            ? { discussionEndsAt: dayTiming.discussionEndsAt } : {})} />}
+      {view.day
+        ? <DayCountdown nominationsEndAt={view.day.nominationsEndsAt} />
+        : dayStatus && typeof dayTiming.nominationsEndAt === 'number' &&
+          <DayCountdown nominationsEndAt={dayTiming.nominationsEndAt} />}
+      {view.day?.stage === 'speech' && view.day.speechTurn?.seat === view.viewer &&
+        <button disabled={disabled} onClick={() => void submit({ type: 'speech.skip' })}>跳过本轮发言</button>}
       {dayStatus && lastBallot && lastBallot !== dayEvent && <p className="seat-status">上轮投票 · {ruleLine(lastBallot, view)}</p>}
       {windows.length === 0 && <p className="empty">当前没有待提交的动作。</p>}
       {windows.map(window => <div className="rule-window" key={window.id}>
@@ -285,6 +310,12 @@ export function RulePanel({ view, disabled, submit }: PanelProps) {
       </ul>}
       {messages.length > 0 && <ul aria-label="可见聊天记录">
         {messages.map((message, index) => <li key={`${message.at}-${index}`}>{chatLine(message, view)}：{message.text}</li>)}
+      </ul>}
+      {view.events.map((event, index) => tableEventLine(event, view)).filter(Boolean).length > 0 && <ul aria-label="阶段记录">
+        {view.events.map((event, index) => {
+          const line = tableEventLine(event, view)
+          return line ? <li key={`stage-${event.at}-${index}`}>{line}</li> : null
+        })}
       </ul>}
     </details>
   </aside>

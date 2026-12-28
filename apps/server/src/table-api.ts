@@ -4,7 +4,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { WebSocket, WebSocketServer } from 'ws'
 import type { Receipt } from '../../../packages/contracts/src/index.ts'
 import type { RuleCommand, RuleView } from '../../../packages/contracts/src/rules.ts'
-import type { TableView } from '../../../packages/contracts/src/table.ts'
+import type { PublicHostCommand, PublicHostView, TableView } from '../../../packages/contracts/src/table.ts'
+import { parsePublicHostCommand } from '../../../packages/contracts/src/table.ts'
 import { TableRoom } from '../../../packages/room/src/table.ts'
 import type { TableProfile } from '../../../packages/room/src/table.ts'
 import type { DeveloperRoomView } from '../../../packages/contracts/src/developer.ts'
@@ -29,6 +30,7 @@ interface ApiOptions {
   adjudicatorToken?: string | undefined
   playerAgentToken?: string | undefined
   publicHostToken?: string | undefined
+  publicHostWriteToken?: string | undefined
   developer?: DeveloperRooms
   now?(): number
   schedule?(run: () => void, delay: number): () => void
@@ -40,6 +42,7 @@ interface ApiOptions {
 interface RoomEntry {
   room: TableRoom
   sessions: Map<string, number>
+  hostAccepted: Map<string, string>
   sockets: Map<WebSocket, { seat: number; last: string | null }>
   ai: AiSeat[]
   cancelTick: (() => void) | null
@@ -126,12 +129,51 @@ function invalidate(requestId: string): Receipt {
   return { ok: false, code: 'INVALID_ACTOR', requestId }
 }
 
+function sameAuthorization(request: IncomingMessage, expected: Buffer): boolean {
+  const authorization = Buffer.from(request.headers.authorization ?? '')
+  return authorization.length === expected.length && timingSafeEqual(authorization, expected)
+}
+
+function requireLocalAgentAny(request: IncomingMessage, expected: readonly Buffer[], missing: RequestFailure) {
+  if (!expected.length || !isLoopback(request)) throw new RequestFailure(404, 'NOT_FOUND', '未找到接口')
+  if (!expected.some(token => sameAuthorization(request, token))) throw missing
+}
+
+type LocalPublicHostCommand = PublicHostCommand & { stage: string }
+
+function parseLocalPublicHostCommand(value: unknown): LocalPublicHostCommand | null {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null
+  const record = value as Record<string, unknown>
+  if (Object.keys(record).some(key => !['requestId', 'action', 'stage'].includes(key))) return null
+  if (typeof record.stage !== 'string' || !record.stage.trim() || record.stage.length > 1024) return null
+  const command = parsePublicHostCommand({ requestId: record.requestId, action: record.action })
+  return command ? { ...command, stage: record.stage } : null
+}
+
+function publicHostStageFingerprint(view: { phase: string; day?: PublicHostView['day'] }): string | null {
+  if (view.phase !== 'playing' || !view.day) return null
+  const day = view.day
+  return JSON.stringify({
+    day: day.day,
+    stage: day.stage,
+    speechSeat: day.speechTurn?.seat ?? null,
+    speechDeadline: day.speechTurn?.deadline ?? null,
+    freeEndsAt: day.freeEndsAt ?? null,
+    remainingNominators: day.remainingNominators,
+    pendingExecution: day.pendingExecution,
+  })
+}
+
 export function createTableApi({
-  profile, adjudicatorToken, playerAgentToken, publicHostToken, developer,
+  profile, adjudicatorToken, playerAgentToken, publicHostToken, publicHostWriteToken, developer,
   now = Date.now, schedule = defaultSchedule, attachAi, onRoomStarted, onRoomEnded,
 }: ApiOptions) {
   if (playerAgentToken && playerAgentToken === adjudicatorToken) throw new Error('玩家和裁定凭据必须不同')
   if (publicHostToken && (publicHostToken === playerAgentToken || publicHostToken === adjudicatorToken)) {
+    throw new Error('公开主持凭据必须独立')
+  }
+  if (publicHostWriteToken && (publicHostWriteToken === playerAgentToken || publicHostWriteToken === adjudicatorToken ||
+      publicHostWriteToken === publicHostToken)) {
     throw new Error('公开主持凭据必须独立')
   }
   const rooms = new Map<string, RoomEntry>()
@@ -139,6 +181,10 @@ export function createTableApi({
   const adjudicatorAuthorization = adjudicatorToken ? Buffer.from(`Bearer ${adjudicatorToken}`) : null
   const playerAgentAuthorization = playerAgentToken ? Buffer.from(`Bearer ${playerAgentToken}`) : null
   const publicHostAuthorization = publicHostToken ? Buffer.from(`Bearer ${publicHostToken}`) : null
+  const publicHostWriteAuthorization = publicHostWriteToken ? Buffer.from(`Bearer ${publicHostWriteToken}`) : null
+  const publicHostReadAuthorizations: Buffer[] = []
+  if (publicHostAuthorization) publicHostReadAuthorizations.push(publicHostAuthorization)
+  if (publicHostWriteAuthorization) publicHostReadAuthorizations.push(publicHostWriteAuthorization)
   let closing = false
 
   function settle(entry: RoomEntry) {
@@ -238,8 +284,8 @@ export function createTableApi({
     do id = randomBytes(3).toString('hex').toUpperCase()
     while (rooms.has(id))
     const entry: RoomEntry = {
-      room: new TableRoom(id, name, profile, Boolean(playerAgentAuthorization)), sessions: new Map(), sockets: new Map(),
-      ai: [], cancelTick: null, alarmAt: null, changed: false, endedReported: false,
+      room: new TableRoom(id, name, profile, Boolean(playerAgentAuthorization)), sessions: new Map(), hostAccepted: new Map(),
+      sockets: new Map(), ai: [], cancelTick: null, alarmAt: null, changed: false, endedReported: false,
     }
     rooms.set(id, entry)
     return entry
@@ -322,16 +368,55 @@ export function createTableApi({
       } satisfies DeveloperRoomView)
       return
     }
-    const publicHostRoute = /^\/internal\/rooms\/([0-9A-F]{6})\/public-host\/view$/.exec(path)
+    const publicHostRoute = /^\/internal\/rooms\/([0-9A-F]{6})\/public-host\/(view|commands)$/.exec(path)
     if (publicHostRoute) {
-      requireLocalAgent(request, publicHostAuthorization,
-        new RequestFailure(401, 'PUBLIC_HOST_REQUIRED', '需要本机公开主持凭据'))
-      if (request.method !== 'GET') throw new RequestFailure(405, 'METHOD_NOT_ALLOWED', '公开视图只允许读取')
+      if (publicHostRoute[2] === 'view') {
+        requireLocalAgentAny(request, publicHostReadAuthorizations,
+          new RequestFailure(401, 'PUBLIC_HOST_REQUIRED', '需要本机公开主持凭据'))
+      } else {
+        requireLocalAgent(request, publicHostWriteAuthorization,
+          new RequestFailure(401, 'PUBLIC_HOST_WRITE_REQUIRED', '需要本机公开主持写凭据'))
+      }
       const entry = rooms.get(publicHostRoute[1]!)
       if (!entry) throw new RequestFailure(404, 'ROOM_NOT_FOUND', '未找到房间，请检查房号')
+      if (publicHostRoute[2] === 'view') {
+        if (request.method !== 'GET') throw new RequestFailure(405, 'METHOD_NOT_ALLOWED', '公开视图只允许读取')
+        const at = now()
+        advance(entry, at)
+        send(response, 200, entry.room.publicHostView(at))
+        return
+      }
+      if (request.method !== 'POST') throw new RequestFailure(405, 'METHOD_NOT_ALLOWED', '公开发言需要使用 POST')
+      const input = await readJson(request)
+      const command = parseLocalPublicHostCommand(input)
+      if (!command) throw new RequestFailure(400, 'INVALID_COMMAND', '公开发言命令无效')
       const at = now()
       advance(entry, at)
-      send(response, 200, entry.room.publicHostView(at))
+      const payload = JSON.stringify({ stage: command.stage, action: command.action })
+      const previous = entry.hostAccepted.get(command.requestId)
+      if (previous !== undefined) {
+        if (previous !== payload) throw new RequestFailure(409, 'REQUEST_CONFLICT', '同一发言请求标识不能改写内容')
+        send(response, 200, { ok: true, requestId: command.requestId, replayed: true })
+        return
+      }
+      const current = entry.room.publicHostView(at)
+      const fingerprint = publicHostStageFingerprint(current)
+      if (!fingerprint) {
+        send(response, 409, { ok: false, requestId: command.requestId, code: 'NOT_ALLOWED' })
+        return
+      }
+      if (command.stage !== fingerprint) {
+        send(response, 409, { ok: false, requestId: command.requestId, code: 'STALE_STAGE' })
+        return
+      }
+      const accepted = entry.room.publishHostSpeech(command.action.text, at)
+      if (accepted) {
+        entry.hostAccepted.set(command.requestId, payload)
+        publish(entry)
+      }
+      send(response, accepted ? 200 : 409, accepted
+        ? { ok: true, requestId: command.requestId, replayed: false }
+        : { ok: false, requestId: command.requestId, code: 'NOT_ALLOWED' })
       return
     }
     const adjudicatorRoute = /^\/internal\/rooms\/([0-9A-F]{6})\/adjudicator\/(view|commands)$/.exec(path)

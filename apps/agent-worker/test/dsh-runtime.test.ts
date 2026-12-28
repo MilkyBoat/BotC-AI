@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
-import type { RoomAgentPort } from '../../../packages/agent-runtime/src/room-agent-port.ts'
 import type { RuleCommand, RuleEffectEvent, RuleView, RuleViewer, RuleWindow } from '../../../packages/contracts/src/rules.ts'
-import type { AgentConversationCommand, AgentConversationOpportunity, TableEvent } from '../../../packages/contracts/src/table.ts'
+import type { AgentConversationCommand, AgentConversationOpportunity, DayStatus, TableEvent } from '../../../packages/contracts/src/table.ts'
 import type { AdjudicatorMaterials, SeatMaterials } from '../../../packages/contracts/src/materials.ts'
 import { projectEvents } from '../../../packages/visibility/src/events.ts'
 import { createDshRoomRuntime } from '../src/dsh-runtime.ts'
 import { DshSyntheticAdapter } from '../src/dsh-stub.ts'
+import type { RoomAgentPort } from '../../../packages/agent-runtime/src/room-agent-port.ts'
 
 function fakeRoom(viewer: RuleViewer, initialWindow?: RuleWindow, secret?: string, roomId?: string) {
   let window = initialWindow
@@ -16,6 +16,7 @@ function fakeRoom(viewer: RuleViewer, initialWindow?: RuleWindow, secret?: strin
   let epoch = 1
   let projection: Pick<RuleView, 'cursor' | 'events'> = { cursor: 0, events: [] }
   let messages: TableEvent[] = viewer === 'moderator' ? [] : [{ kind: 'chat.public', at: 1, from: 1, text: '本席文本' }]
+  let day: DayStatus | undefined
   const commands: RuleCommand[] = []
   const social: AgentConversationCommand[] = []
   const port: RoomAgentPort = {
@@ -28,6 +29,7 @@ function fakeRoom(viewer: RuleViewer, initialWindow?: RuleWindow, secret?: strin
           ...(secret ? { grimoire: { secret } } : {}),
         },
         messages,
+        ...(day ? { day } : {}),
         ...(conversation ? { conversation } : {}),
         ...(materials ? { materials } : {}),
       }
@@ -48,6 +50,7 @@ function fakeRoom(viewer: RuleViewer, initialWindow?: RuleWindow, secret?: strin
     setProjection: (next: typeof projection) => { projection = next },
     setMessages: (next: TableEvent[]) => { messages = next },
     setMaterials: (next: SeatMaterials | AdjudicatorMaterials) => { materials = next },
+    setDay: (next: DayStatus) => { day = next },
     replaceController: () => { epoch += 1 },
   }
 }
@@ -428,6 +431,191 @@ test('发给模型的提示和刷新保留本席旧技能告知与原文引用�
     assert.equal(otherTools[1], '该引用在当前席位不可用。')
     assert.doesNotMatch(JSON.stringify(requests.slice(2).map(request => request.messages)), /distance|evilDead|goodRole|evilRole/)
     assert.doesNotMatch(JSON.stringify(requests.map(request => request.messages)), /不得进入模型的魔典|规则噪声0"/)
+  } finally {
+    await runtime.close()
+  }
+})
+
+
+test('逐席发言使用当前机会并允许主动 skip，真实 day 与提名进度进入模型输入', { timeout: 5000 }, async () => {
+  const player = fakeRoom(2)
+  player.setDay({
+    day: 1, stage: 'speech', speechTurn: { seat: 2, deadline: Date.now() + 30_000 },
+    nominationsEndsAt: Date.now() + 120_000, remainingNominators: [1, 2, 3], pendingExecution: null,
+  })
+  player.setConversation({
+    id: 'speech-2', expiresAt: Date.now() + 30_000, actions: [{ type: 'chat.public' }, { type: 'speech.skip' }],
+  })
+  const requests: GenerateOptions[] = []
+  const runtime = await createDshRoomRuntime({
+    model: 'fixture',
+    adapter: new DshSyntheticAdapter(options => {
+      requests.push(options)
+      return { name: 'botc_chat', args: { choice: 'speech.skip' } }
+    }),
+  })
+  try {
+    const actor = runtime.bind({ port: player.port })
+    await actor.poll()
+    await actor.whenIdle()
+    assert.equal(requests.length, 1)
+    const text = requests[0]!.messages.flatMap(message => message.content)
+      .flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
+    assert.match(text, /"day":1/)
+    assert.match(text, /"stage":"speech"/)
+    assert.match(text, /"remainingNominators":\[1,2,3\]/)
+    assert.match(text, /"pendingExecution":null/)
+    assert.match(text, /speech\.skip/)
+    assert.deepEqual(player.social.map(({ action }) => action), [{ type: 'speech.skip' }])
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('末席作答前模型看到剩余提名人，已有待处决单独字段不混入', { timeout: 5000 }, async () => {
+  const player = fakeRoom(3, { ...playerWindow(), actor: 3 })
+  player.setDay({
+    day: 1, stage: 'nomination', nominationsEndsAt: Date.now() + 60_000,
+    remainingNominators: [3], pendingExecution: 2,
+  })
+  const requests: GenerateOptions[] = []
+  const runtime = await createDshRoomRuntime({
+    model: 'fixture',
+    adapter: new DshSyntheticAdapter(options => {
+      requests.push(options)
+      return { name: 'botc_choose', args: { candidateId: 'valid' } }
+    }),
+  })
+  try {
+    const actor = runtime.bind({ port: player.port })
+    await actor.poll()
+    await actor.whenIdle()
+    const text = requests[0]!.messages.flatMap(message => message.content)
+      .flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
+    assert.match(text, /"stage":"nomination"/)
+    assert.match(text, /"remainingNominators":\[3\]/)
+    assert.match(text, /"pendingExecution":2/)
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('逐席发言机会优先于规则窗，提名阶段只按房间当前给出的规则窗提交', { timeout: 5000 }, async () => {
+  const player = fakeRoom(2, {
+    id: 'open-nomination', actor: 2, expiresAt: Date.now() + 30_000,
+    candidates: [{ id: '开始提名', label: '开始提名' }],
+  })
+  player.setDay({
+    day: 1, stage: 'nomination', nominationsEndsAt: Date.now() + 90_000,
+    remainingNominators: [2, 3], pendingExecution: null,
+  })
+  const requests: GenerateOptions[] = []
+  const runtime = await createDshRoomRuntime({
+    model: 'fixture',
+    adapter: new DshSyntheticAdapter(options => {
+      requests.push(options)
+      if (options.tools?.some(tool => tool.name === 'botc_choose')) {
+        return { name: 'botc_choose', args: { candidateId: '开始提名' } }
+      }
+      return { name: 'botc_chat', args: { choice: 'chat.public', text: '发言' } }
+    }),
+  })
+  try {
+    const actor = runtime.bind({ port: player.port })
+    await actor.poll()
+    await actor.whenIdle()
+    assert.equal(requests[0]?.tools?.some(tool => tool.name === 'botc_choose'), true)
+    assert.deepEqual(player.commands.map(({ action }) => action), [{
+      type: 'rule.choose', windowId: 'open-nomination', candidateId: '开始提名',
+    }])
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('两次策略输入直接使用本席材料和 SeatMaterials.perceivedAlignment，不回扫真实身份事件', { timeout: 5000 }, async () => {
+  const book = {
+    format: 'table-book/1' as const, scriptName: '合成剧本', rulesVersion: 'fixture/1',
+    publicRules: ['公开规则'], winConditions: ['公开胜负'],
+    roleCards: [
+      { id: 'demon', name: '恶魔甲', team: '恶魔', ability: '恶魔技能' },
+      { id: 'townsfolk', name: '镇民甲', team: '镇民', ability: '首夜得到一条信息。' },
+      { id: 'minion', name: '爪牙甲', team: '爪牙', ability: '爪牙技能' },
+    ],
+  }
+  const player = fakeRoom(2, playerWindow())
+  player.setMaterials({
+    book, identity: { roleId: 'demon', name: '恶魔甲', ability: '恶魔技能' },
+    perceivedAlignment: 'evil',
+    openingKnowledge: [{ ref: 'r:1', kind: 'evil-team', data: { minions: [3] }, note: '开局得知' }],
+  })
+  // 即使旧事件里写着善良，策略仍以服务端下发的本席材料感知阵营为准；不向 worker 暴露或扫描真实身份。
+  player.setProjection({
+    cursor: 1, events: [{ cursor: 1, data: { type: 'rule.effect', kind: 'identity',
+      data: { player: 2, roleId: 'townsfolk', name: '镇民甲', alignment: 'good' } } }],
+  })
+  const requests: GenerateOptions[] = []
+  const runtime = await createDshRoomRuntime({
+    model: 'fixture',
+    adapter: new DshSyntheticAdapter(options => {
+      requests.push(options)
+      return { name: 'botc_choose', args: { candidateId: 'valid' } }
+    }),
+  })
+  try {
+    const actor = runtime.bind({ port: player.port })
+    await actor.poll()
+    await actor.whenIdle()
+    assert.match(JSON.stringify(requests[0]?.messages), /你处在恶魔一侧/)
+    assert.match(JSON.stringify(requests[0]?.messages), /已知队友/)
+    assert.doesNotMatch(JSON.stringify(requests[0]?.messages), /善良一侧/)
+    assert.deepEqual(player.commands.map(({ action }) => action), [{
+      type: 'rule.choose', windowId: 'player-window', candidateId: 'valid',
+    }])
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('发言机会也携带材料策略；公开会话输入包含 day 与社交选项', { timeout: 5000 }, async () => {
+  const book = {
+    format: 'table-book/1' as const, scriptName: '合成剧本', rulesVersion: 'fixture/1',
+    publicRules: ['公开规则'], winConditions: ['公开胜负'],
+    roleCards: [
+      { id: 'townsfolk', name: '镇民甲', team: '镇民', ability: '首夜得到一条信息。' },
+    ],
+  }
+  const player = fakeRoom(2)
+  player.setMaterials({
+    book, identity: { roleId: 'townsfolk', name: '镇民甲', ability: '首夜得到一条信息。' },
+    perceivedAlignment: 'good',
+  })
+  player.setDay({
+    day: 1, stage: 'free', freeEndsAt: Date.now() + 30_000,
+    nominationsEndsAt: Date.now() + 120_000, remainingNominators: [1, 2], pendingExecution: null,
+  })
+  player.setConversation({
+    id: 'free-1', expiresAt: Date.now() + 30_000, actions: [{ type: 'chat.public' }],
+  })
+  const requests: GenerateOptions[] = []
+  const runtime = await createDshRoomRuntime({
+    model: 'fixture',
+    adapter: new DshSyntheticAdapter(options => {
+      requests.push(options)
+      return { name: 'botc_chat', args: { choice: 'chat.public', text: '公开发言' } }
+    }),
+  })
+  try {
+    const actor = runtime.bind({ port: player.port })
+    await actor.poll()
+    await actor.whenIdle()
+    const text = requests[0]!.messages.flatMap(message => message.content)
+      .flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
+    assert.match(text, /善良一侧/)
+    assert.match(text, /只在首夜提供信息/)
+    assert.match(text, /"stage":"free"/)
+    assert.match(text, /"freeEndsAt":/)
+    assert.deepEqual(player.social.map(({ action }) => action), [{ type: 'chat.public', text: '公开发言' }])
   } finally {
     await runtime.close()
   }

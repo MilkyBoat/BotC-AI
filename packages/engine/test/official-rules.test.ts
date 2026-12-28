@@ -185,3 +185,26 @@ test('official scarlet woman inherits with five living players but not four', ()
   const four = scenario(['1_1', '1_3', ...idle.slice(0, 2)], [...damage(1, 'execution')])
   assert.deepEqual(four.effects().find(event => event.kind === 'game-over')?.data, { winner: 'good' })
 })
+
+
+test('官方日终处决：目标因角色免死未死亡时仍已消耗当天待处决', () => {
+  // 真实《暗流涌动》规则库：2 号圣徒被处决会输；先构造 1 号圣徒被处决但被保护，验证 daySummary 不沿用旧最高票。
+  const protectedGame = scenario(['1_6', '1_1', ...idle], [
+    set('alive', [1, 2, 3, 4, 5]), set('phase', 'day'),
+    set('executed', true), set('executedPlayer', 3), set('lastExecutedRole', '1_11'),
+    set('dayOpen', false), set('topTarget', 3), set('topCount', 3), set('tied', false),
+    { op: 'set', key: 'victim', value: 3 }, set('deathCause', 'execution'), set('preventDeath', true),
+    emit('executed-without-death', 3),
+  ])
+  assert.equal(protectedGame.match.daySummary()?.pendingExecution, null, '已实际处决后不保留旧待处决')
+  assert(protectedGame.match.daySummary()?.publicAlive.includes(3), '免死目标仍在公开存活中')
+
+  // 对照：未发生处决时，最高票仍是待处决人选。
+  const pendingGame = scenario(['1_6', '1_1', ...idle], [
+    set('alive', [1, 2, 3, 4, 5]), set('phase', 'day'),
+    set('dayOpen', true), set('executed', false), set('executedPlayer', null),
+    set('topTarget', 3), set('topCount', 3), set('tied', false),
+    emit('before-execution', 3),
+  ])
+  assert.equal(pendingGame.match.daySummary()?.pendingExecution, 3, '尚未处决时仍显示待处决人选')
+})

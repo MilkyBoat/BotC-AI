@@ -18,6 +18,8 @@ export class RuleMatch<State> {
   #adjudicate: RuleModule<State>['adjudicate']
   #intervene: RuleModule<State>['intervene']
   #grimoire: RuleModule<State>['grimoire']
+  #daySummary: RuleModule<State>['daySummary']
+  #reanchorDay: RuleModule<State>['reanchorDay']
   #state: State
   #windows = new Map<string, RuleWindow>()
   #usedWindows = new Set<string>()
@@ -25,6 +27,7 @@ export class RuleMatch<State> {
   #epochs = new Map<RuleViewer, number>()
   #receipts = new Map<string, string>()
   #lastTime: number
+  #expiryHold: ((window: RuleWindow) => boolean) | undefined
 
   private constructor(config: RuleMatchConfig<State> & { module: RuleModule<State> }, now: number) {
     const { module, script, seats } = config
@@ -33,6 +36,8 @@ export class RuleMatch<State> {
     this.#adjudicate = module.adjudicate?.bind(module)
     this.#intervene = module.intervene?.bind(module)
     this.#grimoire = module.grimoire?.bind(module)
+    this.#daySummary = module.daySummary?.bind(module)
+    this.#reanchorDay = module.reanchorDay?.bind(module)
     const initial = structuredClone(module.initialize(structuredClone({ script, seats }), now))
     this.#state = initial.state
     this.#lastTime = now
@@ -64,6 +69,24 @@ export class RuleMatch<State> {
     return epoch
   }
 
+  /** 房间层可用单一闸门暂缓特定窗口到期，并仍由本引擎结算其余窗口。 */
+  setExpiryHold(hold?: (window: RuleWindow) => boolean): void {
+    this.#expiryHold = hold
+  }
+
+  #isHeld(window: RuleWindow): boolean {
+    return Boolean(this.#expiryHold?.(window))
+  }
+
+  #eligibleWindow(): RuleWindow | undefined {
+    let earliest: RuleWindow | undefined
+    for (const window of this.#windows.values()) {
+      if (this.#expiryHold?.(window)) continue
+      if (!earliest || window.expiresAt < earliest.expiresAt) earliest = window
+    }
+    return earliest
+  }
+
   #earliestWindow(): RuleWindow | undefined {
     let earliest: RuleWindow | undefined
     for (const window of this.#windows.values()) {
@@ -74,7 +97,24 @@ export class RuleMatch<State> {
 
   /** Only the server scheduler reads the deadline across all viewers. */
   get nextDeadline(): number | null {
-    return this.#earliestWindow()?.expiresAt ?? null
+    return this.#eligibleWindow()?.expiresAt ?? null
+  }
+
+  /** 服务端调度器读取最早到期窗口，用于区分提名超时与其他行动窗口。 */
+  get pendingWindow(): RuleWindow | null {
+    const window = this.#earliestWindow()
+    return window ? structuredClone(window) : null
+  }
+
+  /** 只供可信房间层确认某个已结束窗口是主动选择还是超时。 */
+  lastChoice(windowId: string): { candidateId: string | null; at: number } | null {
+    for (let index = this.#events.length - 1; index >= 0; index--) {
+      const { data } = this.#events[index]!
+      if (data.type === 'rule.choice' && data.window.id === windowId) {
+        return { candidateId: data.candidateId, at: data.at }
+      }
+    }
+    return null
   }
 
   stop(now: number): boolean {
@@ -91,10 +131,10 @@ export class RuleMatch<State> {
   }
 
   #advanceExpired(now: number) {
-    let window = this.#earliestWindow()
+    let window = this.#eligibleWindow()
     while (window && now >= window.expiresAt) {
       this.#resolveWindow({ type: 'timeout', window }, now)
-      window = this.#earliestWindow()
+      window = this.#eligibleWindow()
     }
   }
 
@@ -176,7 +216,7 @@ export class RuleMatch<State> {
       const { windowId, candidateId } = command.action
       const window = this.#windows.get(windowId)
       if (!window || window.actor !== actor || window.adjudication) return reject('NOT_ALLOWED')
-      if (now >= window.expiresAt) return reject('EXPIRED')
+      if (now >= window.expiresAt && !this.#isHeld(window)) return reject('EXPIRED')
       this.#advanceExpired(now)
       const activeWindow = this.#windows.get(windowId)
       if (!activeWindow || activeWindow.actor !== actor || activeWindow.adjudication ||
@@ -216,6 +256,23 @@ export class RuleMatch<State> {
     return projectEvents<RuleViewer | null, RuleEvent>(this.#events, null)
   }
 
+  daySummary() {
+    return this.#daySummary ? structuredClone(this.#daySummary(structuredClone(this.#state))) : undefined
+  }
+
+  /** 房间开放提名时重算白天计时；被暂缓的开日窗口同步换到新的提名截止。 */
+  reanchorDay(now: number): number | null {
+    if (!Number.isSafeInteger(now) || now < this.#lastTime) return null
+    const deadline = this.#reanchorDay?.(this.#state, now) ?? null
+    if (deadline === null) return null
+    for (const [id, window] of this.#windows) {
+      // 只把被房间暂缓的开日窗口同步到新截止；其他技能/裁定窗口保持原期限。
+      if (this.#isHeld(window)) this.#windows.set(id, { ...window, expiresAt: deadline })
+    }
+    this.#lastTime = now
+    return deadline
+  }
+
   grimoireSnapshot() {
     return this.#grimoire ? structuredClone(this.#grimoire(structuredClone(this.#state))) : undefined
   }
@@ -226,7 +283,7 @@ export class RuleMatch<State> {
     this.#advanceExpired(now)
     const projection = projectEvents(this.#events, viewer)
     const validAfter = Number.isSafeInteger(after) && after >= 0 && after <= projection.cursor ? after : 0
-    const windows = [...this.#windows.values()].filter(window => window.actor === viewer && now < window.expiresAt)
+    const windows = [...this.#windows.values()].filter(window => window.actor === viewer && (now < window.expiresAt || this.#isHeld(window)))
     const grimoire = viewer === 'moderator' ? this.grimoireSnapshot() : undefined
     return {
       viewer, epoch: this.#epoch(viewer), windows: structuredClone(windows), cursor: projection.cursor,

@@ -380,3 +380,21 @@ test('invalid expression arity and variable keys fail at the rule boundary', () 
   invalid.game.flows[0]!.steps = [set('', 1)]
   assert.throws(() => readMechanismRules(invalid), /状态变量键/)
 })
+
+test('日终已处决后清空待处决；即使免死未死亡也不再保留原最高票', () => {
+  // 真实引擎日终：1 号被最高票选中；免疫/免死钩子阻止死亡，但 executed 已记录。
+  const definitions = [{ id: 'voter', team: 'townsfolk' }, { id: 'protected', team: 'townsfolk' }, { id: 'demon', team: 'demon' }]
+  const game = fixture(definitions, [
+    role('voter'), role('protected', { beforeDeath: [{ op: 'set', key: 'preventDeath', value: true }] }), role('demon'),
+  ], undefined, [set('alive', [1, 2, 3]), set('phase', 'day'), call('day')])
+  game.choose(1, '开始提名')
+  game.choose(1, '2')
+  for (const player of [1, 2, 3]) game.choose(player, '赞成')
+  game.choose(2, '跳过提名')
+  game.choose(3, '跳过提名')
+  // 仍在日终流程中（等待 dayEnd 裁定窗口）时，引擎已发出 player-executed 且 executed=true，待处决应立即清空。
+  assert.deepEqual(game.effect('player-executed'), { player: 2 })
+  assert.equal(game.match.daySummary()?.pendingExecution, null, '已处决即便免死未死亡也不再待处决')
+  assert.deepEqual(game.match.daySummary()?.publicAlive, [1, 2, 3], '免死者仍在公开存活中')
+  assert.deepEqual(game.effect('player-died'), undefined, '未实际死亡')
+})
