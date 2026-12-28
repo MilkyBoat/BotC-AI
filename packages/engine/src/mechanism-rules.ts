@@ -951,14 +951,40 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
           const roleId = item.copied ?? state.roster.get(item.actor ?? -1) ?? ''
           return Number(state.definitions.get(roleId)?.[field] ?? 0)
         }
-        // 栈顶先执行。future frames 在 active 之下，数组越靠右越早执行。
-        // 从顶向下找首个顺位 <= 目标的角色帧，将复制帧插到它左侧（更晚执行），其余更晚顺位保持在后。
         const active = state.frames.length - 1
         let insertAt = active
-        for (let index = active - 1; index >= 0; index--) {
-          const item = state.frames[index]!
-          if (item.actor === null || item.hook !== currentHook) continue
-          if (orderOf(item) <= targetOrder) { insertAt = index; break }
+        if (currentHook === 'firstNight') {
+          // 官方首夜锚点：哲学家 → 爪牙信息 → 疯子 → 恶魔信息 → 其余首夜顺位。
+          // 只在顶层首夜角色帧中按原槽定位：跳过嵌套 if/each 帧，复制帧不越过 demon-info 锚点。
+          const demonInfo = state.frames.findLastIndex((item, index) =>
+            index < active && item.flow === 'demon-info')
+          if (demonInfo >= 0) {
+            insertAt = demonInfo
+            if (copy === '2_31') {
+              // 疯子位置在 minion-info 与 demon-info 之间；同槽时哲学家先行动。
+              const lunatic = state.frames.findLastIndex((item, index) => index > demonInfo && index < active &&
+                item.actor !== null && item.role === '2_31' && item.hook === currentHook)
+              insertAt = lunatic >= 0 ? lunatic + 1 : demonInfo + 1
+            } else {
+              // 顶层原槽帧越靠右越早执行；找到早于目标的末位，插到它之后（更靠左）。
+              for (let index = demonInfo - 1; index >= 0; index--) {
+                const item = state.frames[index]!
+                if (item.actor === null || item.role === undefined || item.hook !== currentHook) continue
+                if (orderOf(item) >= targetOrder) break
+                insertAt = index
+              }
+            }
+            state.frames.splice(insertAt, 0, frame)
+            break
+          }
+        }
+        // 栈顶先执行；后续夜晚沿用 255c109 已验证的顺位。
+        if (currentHook !== 'firstNight') {
+          for (let index = active - 1; index >= 0; index--) {
+            const item = state.frames[index]!
+            if (item.actor === null || item.hook !== currentHook) continue
+            if (orderOf(item) <= targetOrder) { insertAt = index; break }
+          }
         }
         state.frames.splice(insertAt, 0, frame)
         break
