@@ -183,6 +183,7 @@ export class TableRoom {
     }
     if (!this.#day) this.#syncDay(now)
     if (this.#catchUpDay(now)) changed = true
+    if (this.#finishStageIfNoPending(now)) changed = true
     if (changed) {
       this.#checkFinished(now)
       this.#syncDay(now)
@@ -469,8 +470,8 @@ export class TableRoom {
   }
 
   aiView(seat: number, now: number): TableView {
-    const view = this.view(seat, now)
     this.#ensureDayConversation(now)
+    const view = this.view(seat, now)
     const opportunity = this.#conversation(seat, now)
     return opportunity ? { ...view, agentConversation: opportunity } : view
   }
@@ -504,6 +505,7 @@ export class TableRoom {
     const rejection = this.#apply(member, action, now)
     if (rejection) return reject(rejection)
     if (this.#conversations.get(seat)?.id === priorId) this.#conversations.delete(seat)
+    if (this.#day && (this.#day.stage === 'private' || this.#day.stage === 'free')) this.#finishStageIfNoPending(now)
     this.#accepted.set(key, payload)
     return { ok: true, requestId, replayed: false }
   }
@@ -713,7 +715,12 @@ export class TableRoom {
       this.#conversations.delete(seat)
       if (day.stage === 'private') {
         if (day.seats.every(id => day.privateEnded.has(id))) this.#enterPublic(now)
-        else this.#ensureStageConversation(now)
+        else if (!this.#finishStageIfNoPending(now)) this.#ensureStageConversation(now)
+        return null
+      }
+      if (day.stage === 'free') {
+        if (day.seats.every(id => day.publicEnded.has(id))) this.#openNominations(now)
+        else if (!this.#finishStageIfNoPending(now)) this.#ensureStageConversation(now)
         return null
       }
       if (day.seats.every(id => day.publicEnded.has(id))) {
@@ -760,6 +767,7 @@ export class TableRoom {
       if (day) {
         if (this.#externalAi && this.isAiSeat(peer)) this.#offerAiConversation(peer, now, true)
         if (this.#externalAi && this.isAiSeat(seat)) this.#offerForSeat(seat, now, 'private')
+        if (day.stage === 'private' && this.#finishStageIfNoPending(now)) return null
       } else if (this.#externalAi && this.isAiSeat(peer) && member.controller === 'human') {
         this.#offerAiConversation(peer, now, false)
       } else if (this.#externalAi && member.controller === 'ai' && !this.#conversations.has(seat)) {
@@ -812,6 +820,7 @@ export class TableRoom {
       for (const seat of day.seats) {
         if (this.isAiSeat(seat) && !day.privateEnded.has(seat)) this.#offerForSeat(seat, now, 'private')
       }
+      if (this.#finishStageIfNoPending(now)) this.#ensureStageConversation(now)
       return
     }
     if (day.stage === 'poll') {
@@ -826,6 +835,7 @@ export class TableRoom {
       for (const seat of day.seats) {
         if (this.isAiSeat(seat) && !day.publicEnded.has(seat)) this.#offerForSeat(seat, now, 'public')
       }
+      this.#finishStageIfNoPending(now)
       return
     }
   }
@@ -854,6 +864,34 @@ export class TableRoom {
     const day = this.#day
     const alive = day ? day.seats.length : this.aiSeats.length
     return Math.max(4, alive * 2)
+  }
+
+  #offersExhausted(seat: number): boolean {
+    return (this.#offersThisPhase.get(seat) ?? 0) >= this.#stageOfferLimit()
+  }
+
+  /** 私聊/自由公聊是否还有未结束且仍能行动的席位；机会用尽不写入主动结束名单。 */
+  #hasPendingStageSeats(day: DayState, ended: Set<number>, now: number): boolean {
+    return day.seats.some(seat => !ended.has(seat) && (
+      !this.#offersExhausted(seat) || this.#conversation(seat, now, day.phase) !== undefined
+    ))
+  }
+
+  /** 机会用尽和主动结束分开记录：不再有可操作入口的席位不拖住全桌，也不冒充主动结束。 */
+  #finishStageIfNoPending(now: number): boolean {
+    const day = this.#day
+    if (!day) return false
+    if (day.stage === 'private') {
+      if (this.#hasPendingStageSeats(day, day.privateEnded, now)) return false
+      this.#enterPublic(now)
+      return true
+    }
+    if (day.stage === 'free') {
+      if (this.#hasPendingStageSeats(day, day.publicEnded, now)) return false
+      this.#openNominations(now)
+      return true
+    }
+    return false
   }
 
   #conversationActions(seat: number, pending: PendingConversation): AgentConversationAction[] {

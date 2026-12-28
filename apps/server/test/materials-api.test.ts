@@ -55,8 +55,11 @@ test('梦殒春宵十席：每席只拿公开规则和本席感知身份，裁�
   assert.equal(judge.book.rulesVersion, 'social-deduction-table/5')
   assert.equal(judge.book.roleCards.length, 30)
   assert(judge.book.publicRules.length > 0 && judge.book.winConditions.length > 0)
-  assert(judge.adjudication, '开局裁定应在本次窗口中授权')
-  assert(judgeView.rule.grimoire, '仅在裁定窗口内给魔典')
+  // 镜像双子的开局准备是主持静默魔典选择：不是玩家裁定窗口，也不向玩家发材料。
+  assert.equal(judge.adjudication, undefined, '静默准备阶段不授权裁定材料')
+  assert(judgeView.rule.windows.some(window => window.actor === 'moderator' && !window.adjudication),
+    '开局应给主持静默准备窗口')
+  assert.equal(judgeView.rule.grimoire, undefined, '没有裁定窗口时不向任何人下发魔典')
   assert.doesNotMatch(JSON.stringify(judge.book), /roleId|alive|poisoned|drunken/)
 
   const hostView = await (await fetch(`${room.base}/api/rooms/${room.roomId}/view`, { headers: { Cookie: room.cookie } })).json() as TableView

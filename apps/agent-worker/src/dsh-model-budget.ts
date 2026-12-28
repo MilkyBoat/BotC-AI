@@ -8,20 +8,34 @@ export function readDshOutputBudget(value: string | undefined): number {
 }
 
 /**
- * 玩家思考档：off 禁用思考；low 对应 DSH effort low、线上 low；
- * mid/medium 统一到 DSH effort medium，线上 DeepSeek 映射为 high（官方没有独立中档）；字面 high 不接受。
+ * 玩家、私密裁定和公开主持共用的思考档。默认 high；显式 off/low 继续用于旧对照。
+ * mid/medium 保留旧配置兼容：DSH 使用 medium，DeepSeek 线上映射为 high。
+ * provider 不是 DeepSeek 时由运行时按标准 OpenAI reasoning_effort 能力发送，不套用 DeepSeek thinking 字段。
  */
-export type DshReasoning = 'off' | 'low' | 'medium'
+export type DshReasoning = 'off' | 'low' | 'medium' | 'high'
 
 export function readDshReasoning(value: string | undefined): DshReasoning {
   const normalized = value?.trim().toLowerCase()
-  if (!normalized || normalized === 'off') return 'off'
+  if (!normalized) return 'high'
+  if (normalized === 'off') return 'off'
   if (normalized === 'low') return 'low'
   if (normalized === 'mid' || normalized === 'medium') return 'medium'
-  throw new Error('BOTC_MODEL_REASONING 仅支持 off、low 或 mid/medium')
+  if (normalized === 'high') return 'high'
+  throw new Error('BOTC_MODEL_REASONING 仅支持 off、low、mid/medium 或 high')
 }
 
-/** 私密裁定者可用独立思考档；未设置时沿用玩家档，显式 off 可单独关闭。 */
+/** 私密裁定者可用独立思考档；未设置时沿用玩家档（默认 high），显式 off/low 可单独覆盖。 */
 export function readModeratorReasoning(value: string | undefined, fallback: DshReasoning): DshReasoning {
   return value === undefined ? fallback : readDshReasoning(value)
+}
+
+/** 启动链共用：玩家/私密裁定共用 worker 的实际思考档。 */
+export function readWorkerReasoning(env: NodeJS.ProcessEnv) {
+  const reasoning = readDshReasoning(env.BOTC_MODEL_REASONING)
+  return { reasoning, moderatorReasoning: readModeratorReasoning(env.BOTC_MODERATOR_MODEL_REASONING, reasoning) }
+}
+
+/** 公开主持独立进程的思考档；默认 high，可用同一环境变量显式收紧。 */
+export function readPublicHostReasoning(env: NodeJS.ProcessEnv): DshReasoning {
+  return readDshReasoning(env.BOTC_MODEL_REASONING)
 }

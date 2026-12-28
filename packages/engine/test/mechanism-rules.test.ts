@@ -389,7 +389,7 @@ test('seven-player evil setup shares teammates and three undealt bluffs only pri
   const definitions = Array.from({ length: 10 }, (_, i) => ({ id: `role-${i + 1}`,
     team: i === 5 ? 'minion' : i === 6 ? 'demon' : 'townsfolk' }))
   const game = fixture(definitions, definitions.map(({ id }) => role(id)),
-    definitions.slice(0, 7).map(({ id }) => id), [call('evil-info')])
+    definitions.slice(0, 7).map(({ id }) => id), [call('minion-info'), call('demon-info')])
   for (const id of ['role-8', 'role-9', 'role-10']) game.choose('moderator', id)
   assert.deepEqual(game.effect('evil-team', 6), { demons: [7], minions: [6] })
   assert.deepEqual(game.effect('evil-team', 7), { minions: [6] })
@@ -397,6 +397,49 @@ test('seven-player evil setup shares teammates and three undealt bluffs only pri
   assert.equal(game.effect('evil-team', 1), undefined)
   assert.equal(game.effect('evil-bluffs', 6), undefined)
 })
+
+test('官方首夜按锚点顺序注入爪牙信息与恶魔信息，且角色缺场时同样执行', () => {
+  // 缺场角色也不影响：没有哲学家和疯子，两条信息流仍按官方首夜锚点先于角色技能执行。
+  const definitions = [
+    { id: 'role-clock', name: '钟表匠', team: 'townsfolk', firstNight: 40 },
+    { id: 'role-twin', name: '镜像双子', team: 'minion', firstNight: 23 },
+    { id: 'role-demon', name: '涡流', team: 'demon' },
+    { id: 'role-a', name: '镇民甲', team: 'townsfolk' },
+    { id: 'role-b', name: '镇民乙', team: 'townsfolk' },
+    { id: 'role-c', name: '爪牙丙', team: 'minion' },
+    { id: 'role-d', name: '镇民丁', team: 'townsfolk' },
+    { id: 'role-x', name: '未在场甲', team: 'townsfolk' },
+    { id: 'role-y', name: '未在场乙', team: 'townsfolk' },
+    { id: 'role-z', name: '未在场丙', team: 'outsider' },
+  ]
+  const dealt = definitions.slice(0, 7)
+  const game = fixture(definitions, definitions.map(({ id }) => ({
+    ...role(id, id === 'role-clock' || id === 'role-twin' ? { firstNight: [emit('first-night-acted', id)] } : {}),
+  })), dealt.map(({ id }) => id), [set('dayNumber', 1), set('phase', 'night'),
+    { op: 'hook', hook: 'firstNight', players: expr('players'), track: 'woke' }])
+  // 主持逐个挑出三名不在场善良角色作为恶魔伪装，三个选择属于邪恶信息流内部准备。
+  let at = 0
+  for (let pick = 0; pick < 3; pick++) {
+    const window = game.match.view('moderator', at).windows[0]
+    assert(window && window.actor === 'moderator', `第 ${pick + 1} 个伪装选择应打开主持选择`)
+    const candidate = window.candidates[0]!.id
+    at += 1
+    assert(game.match.dispatch('moderator', { requestId: `bluff-${pick}`, epoch: 0,
+      action: { type: 'rule.choose', windowId: window.id, candidateId: candidate } }, at).ok)
+  }
+  game.advance(at)
+  const order = game.effects().map(item => item.kind === 'first-night-acted' ? String(item.data) : item.kind)
+  const minion = order.indexOf('evil-team')
+  const bluff = order.indexOf('evil-bluffs')
+  assert(minion >= 0 && bluff > minion, `应发出爪牙信息与恶魔信息：${JSON.stringify(order)}`)
+  assert(order.indexOf('role-twin') > bluff && order.indexOf('role-clock') > order.indexOf('role-twin'),
+    `锚点信息先于角色首夜技能，且技能按顺位执行：${JSON.stringify(order)}`)
+  // 三个未在场善良角色只给恶魔，镇民看不到。
+  const issued = game.effect('evil-bluffs')
+  assert(Array.isArray(issued) && issued.length === 3, `应给出三个不在场善良角色：${JSON.stringify(issued)}`)
+  assert.equal(game.effect('evil-bluffs', 1), undefined, '镇民收不到恶魔伪装')
+})
+
 
 test('redirected deaths recheck new target protection and dead targets consume no defense', () => {
   const definitions = [{ id: 'demon', team: 'demon' }, { id: 'soldier' }, { id: 'mayor' }, { id: 'other' }, { id: 'dead' }]
@@ -420,6 +463,56 @@ test('protected victims bypass death redirects and other passive death effects',
   ] }), role('other'), role('fourth')], undefined,
     [set('protected', [2]), ...damage(2), emit('alive', get('alive'))])
   assert.deepEqual(game.effect('alive'), [1, 2, 3, 4])
+})
+
+test('setup 规则定义只能静默准备：禁止玩家选择、向玩家发信及投票钩子', () => {
+  const invalid = structuredClone(rules)
+  invalid.roles[0]!.steps.setup = [{ op: 'choose', actor, candidates: ['a', 'b'], save: 'pick', timeoutMs: 10 }]
+  assert.throws(() => readMechanismRules(invalid), /setup 阶段只能由主持静默准备/)
+  invalid.roles[0]!.steps.setup = [emit('leak', '开局信息', [2])]
+  assert.throws(() => readMechanismRules(invalid), /setup 阶段只能由主持静默准备/)
+  invalid.roles[0]!.steps.setup = [{ op: 'hook', hook: 'setup', players: expr('players'), track: null }]
+  assert.throws(() => readMechanismRules(invalid), /setup 阶段只能由主持静默准备/)
+  invalid.roles[0]!.steps.setup = [emit('moderator-only', true)]
+  assert.doesNotThrow(() => readMechanismRules(invalid))
+})
+
+test('setup 裁定窗口只允许静默魔典准备，拒绝 ask、唤醒、处决和发给玩家的消息', () => {
+  const definitions = [{ id: 'demon', team: 'demon', ability: '先准备再进入对局。' }, { id: 'target' }, { id: 'other' }]
+  const adjudicated: RoleMechanism = {
+    ...role('demon'), adjudication: { rules: '开局由说书人在魔典静默准备。', hooks: ['setup'], reminders: [] },
+  }
+  const game = fixture(definitions, [adjudicated, role('target'), role('other')],
+    undefined, [emit('started', true), { op: 'choose', actor: 'moderator', candidates: ['继续'], save: 'continued', timeoutMs: 600_000 }])
+  const window = game.match.view('moderator', 0).windows[0]!
+  assert.equal(window.adjudication?.hook, 'setup')
+  const source = adjudicated.sources[0]!
+  const attempt = (tools: unknown[]) => game.match.dispatch('moderator', { requestId: `setup-${tools.length}`, epoch: 0,
+    action: { type: 'rule.adjudicate', windowId: window.id,
+      ruling: { mode: 'normal', reason: '校验 setup 静默守卫。', sources: [source], tools } } }, 0)
+  const ask = attempt([{ op: 'ask', target: 3, candidates: ['2'], question: '请选择目标' }])
+  assert.equal(ask.ok, false)
+  assert(ask.ok === false && ask.code === 'NOT_ALLOWED' && ask.adjudication?.issue === 'hook')
+  for (const tools of [
+    [{ op: 'message', audience: [3], text: '你获得信息' }],
+    [{ op: 'message', audience: 'public', text: '公开准备' }],
+    [{ op: 'wake', target: 3, awake: true }],
+    [{ op: 'kill', target: 3, cause: 'ability' }],
+    [{ op: 'win', winner: 'evil' }],
+    [{ op: 'schedule', target: 3, hook: 'night' }],
+    [{ op: 'revive', target: 3, resetAbility: false }],
+  ]) {
+    const rejected = attempt(tools)
+    assert.equal(rejected.ok, false, JSON.stringify(tools))
+    assert(rejected.ok === false && rejected.adjudication?.issue === 'hook')
+  }
+  assert.equal(game.match.view('moderator', 0).windows[0]?.id, window.id, '被拒绝的准备不关闭窗口')
+  const accepted = attempt([{ op: 'mark', id: 'setup-mark', target: 2, label: '准备标记', value: 1, expires: null }])
+  assert(accepted.ok, JSON.stringify(accepted))
+  assert(game.effects().some(event => event.kind === 'setup-mark') === false, '标记不冒充公开播报')
+  const marks = (game.match.view('moderator', 0).grimoire as { marks: { id: string }[] }).marks
+  assert(marks.some(mark => mark.id === 'setup-mark'))
+  assert.equal(game.match.view(3, 0).windows.length, 0, 'setup 不向玩家开窗')
 })
 
 test('invalid expression arity and variable keys fail at the rule boundary', () => {

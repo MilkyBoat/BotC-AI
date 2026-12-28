@@ -192,33 +192,49 @@ test('官方主谋在最后恶魔死于处决后暂停普通胜负并完成额�
   assert.equal(game.effect('must-not-continue'), undefined)
 })
 
-test('官方镜像双子阻止恶魔死亡后的善胜，善良双子处决时在死亡前邪胜', () => {
+test('官方镜像双子：说书人静默配对，首夜分别私发互认，善良双子被处决即在死亡前邪胜', () => {
   const game = fixture(sav, ['3_53', '3_55', '3_62', '3_64', '3_51'], [
-    hook('firstNight', [2]), set('executed', true), set('executedPlayer', 5), ...damage(5, 'execution'),
-    emit('twins-held', true), wait(), hook('day', [1]), wait(),
+    hook('firstNight', [2]), emit('twins-seen', true),
+    set('executed', true), set('executedPlayer', 5), ...damage(5, 'execution'),
+    wait(), hook('day', [1]), wait(),
   ])
-  game.ruling('3_55', 'setup', [mark('evil-twin-pair', 2, '善良双子', 3), { op: 'holdWin', hold: true }], '为邪恶镜像双子指定善良艺术家为对立双子，双方存活阻止善胜。')
-  game.ruling('3_55', 'firstNight', [
-    { op: 'message', audience: [2, 'moderator'], text: '你的对立双子是3号艺术家。' },
-    { op: 'message', audience: [3, 'moderator'], text: '你的对立双子是2号镜像双子。' },
-  ], '双方私下互知角色，不向其他玩家揭示。')
-  game.check('3_55', '首夜信息后复核双方存活，恶魔仍存活，保留双子限制。')
-  game.ruling('3_55', 'beforeDeath', [], '被处决者是恶魔，不是善良双子，不触发双子处决胜负。')
-  game.ruling('3_55', 'afterDeath', [], '恶魔死亡，两名双子仍存活且能力有效，保留双子配对和胜负限制。')
-  game.ruling('3_55', 'checkWin', [{ op: 'holdWin', hold: true }], '无活恶魔但两名双子仍活，不能普通善胜。')
-  assert.equal(game.effect('twins-held'), true)
+  // setup 只有主持自己的魔典选择：候选是与镜像双子对立的善良席位，玩家不获得任何窗口。
+  const setup = game.view('moderator').windows[0]!
+  assert.equal(setup.adjudication, undefined, 'setup 不应走玩家裁定窗口')
+  assert.equal(setup.actor, 'moderator')
+  assert.deepEqual(setup.candidates.map(candidate => candidate.id), ['3', '4'])
+  for (const seat of [1, 2, 3, 4, 5]) assert.equal(game.view(seat).windows.length, 0, '开局不向玩家开窗')
+  game.choose('moderator', '3')
+  assert.equal(game.effect('twins-seen'), true)
+  // 首夜分别私下告知：2 号得知 3 号艺术家，3 号得知 2 号镜像双子，其余席位收不到。
+  const twinEvents = (seat: RuleViewer) => game.effects(seat).filter(event => event.kind === 'twin-identity')
+  assert.deepEqual(twinEvents(2).map(event => event.data), [{ player: 3, roleId: '3_62' }])
+  assert.deepEqual(twinEvents(3).map(event => event.data), [{ player: 2, roleId: '3_55' }])
+  for (const seat of [1, 4, 5] as RuleViewer[]) assert.equal(twinEvents(seat).length, 0)
+  // 恶魔被处决但 Gemini 都存活：双子阻止普通善胜，游戏继续。
   assert.equal(game.effect('game-over'), undefined)
-  assert(!game.effects(4).some(event => event.kind === 'adjudicated-message'))
   game.choose('moderator', '继续')
   game.ruling('3_53', 'day', [
     mark('cerenovus-madness', 1, '目标违反疯狂要求', 3), { op: 'kill', target: 3, cause: 'execution' },
   ], '3号此前被要求疯狂认为自己是女裁缝，公开明确承认自己是艺术家；主持选择处决。')
-  game.ruling('3_55', 'beforeDeath', [{ op: 'win', winner: 'evil' }], '清醒健康镜像双子的善良对立双子被处决，即使尚未死亡也立即邪恶获胜。')
+  // 善良双子被处决：在死亡结算前即判邪恶获胜，不要求真的死亡。
   assert.deepEqual(game.effect('game-over'), { winner: 'evil' })
   assert(game.effects(4).some(event => event.kind === 'player-executed' && (event.data as { player: number }).player === 3))
   assert(!game.effects().some(event => event.kind === 'player-died' && (event.data as { player: number }).player === 3))
 })
-
+test('镜像双子：善良双子被处决时立即判邪胜，不产生死亡事件', () => {
+  // 1 号镜像双子(恶)、2 号艺术家(善，善良双子)、3 号女裁缝、4 号贤者、5 号涡流(恶魔)。
+  // 善良双子被处决：在死亡结算前就判邪恶获胜，因此没有 player-died。
+  // 注：protected 只防恶魔击杀、对处决不生效；真正的处决免死由通用引擎测试
+  // “death hooks see execution separately from whether the victim can die”覆盖。
+  const game = fixture(sav, ['3_55', '3_62', '3_64', '3_60', '3_48'], [
+    set('executed', true), set('executedPlayer', 2), ...damage(2, 'execution'), wait(),
+  ])
+  game.choose('moderator', '2')
+  assert.deepEqual(game.effect('game-over'), { winner: 'evil' })
+  assert(!game.effects().some(event => event.kind === 'player-died' && (event.data as { player: number }).player === 2),
+    '在死亡结算前就结束，未产生死亡事件')
+})
 test('官方哲学家获得女裁缝能力：本人选角自动挂载能力，保留身份并对在场原角色施加醉酒', () => {
   const game = fixture(sav, ['3_63', '3_62', '3_64', '3_61', '3_51'], [
     set('phase', 'night'), hook('firstNight', [1]), emit('philosopher-identity', [fn('role', 1), fn('alignment', 1)]), wait(),
@@ -1260,6 +1276,34 @@ test('官方城镇公告员提名时按当时身份记账，夜晚只本人知�
     hook('night', [1]), emit('after-crier', true), wait()])
   assert(game.effects(1).some(e => e.kind === 'townCrier' && (e.data as { minionNominated: boolean }).minionNominated))
   assert(!game.effects(2).some(e => e.kind === 'townCrier'))
+})
+
+test('杂耍艺人只在角色生效的首个白天可猜：D1 有窗口，D2 同角色不再开放', () => {
+  const deal = ['3_61', '3_52', '3_62', '3_64', '3_51']
+  // 第 1 天正常进入白天：初始角色角色生效日为 D1，应给出猜测窗口。
+  const d1 = fixture(sav, deal, [set('dayNumber', 1), set('phase', 'day'), hook('day', [1]), emit('d1-after', true), wait()])
+  const window = d1.view(1).windows.find(item => item.intent === 'juggler-guesses')
+  assert(window, 'D1 首次拥有杂耍艺人应有猜测窗口')
+  // 用掉后进入 D2：同一角色不会再有猜测窗口。
+  const used = d1.dispatch(1, { type: 'rule.guess', windowId: window.id, guesses: [] }, d1.now() + 1)
+  assert(used.ok, JSON.stringify(used))
+  const d2 = fixture(sav, deal, [set('dayNumber', 2), set('phase', 'day'), hook('day', [1]), emit('d2-after', true), wait()])
+  assert.equal(d2.view(1).windows.some(item => item.intent === 'juggler-guesses'), false, 'D2 同一角色不得再次猜测')
+  assert.equal(d2.effect('d2-after'), true, 'D2 白天流程继续到后续步骤')
+})
+
+test('杂耍艺人换角后以权威生效日为准：D2 才成为该角色则可猜，D3 不再可猜', () => {
+  const deal = ['3_62', '3_52', '3_61', '3_64', '3_51']
+  // 2 号原本是麻脸巫婆，D2 白天被换成杂耍艺人：角色生效日为 D2，D2 应有窗口。
+  const game = fixture(sav, deal, [set('dayNumber', 2), set('phase', 'day'),
+    { op: 'assign', player: 2, role: '3_61' },
+    { op: 'hook', hook: 'day', players: [2], track: null }, emit('d2-changed', true), wait(),
+    set('dayNumber', 3), { op: 'hook', hook: 'day', players: [2], track: null }, emit('d3-after', true), wait()])
+  const window = game.view(2).windows.find(item => item.intent === 'juggler-guesses')
+  assert(window, 'D2 新获得角色的当天应有猜测窗口')
+  const used = game.dispatch(2, { type: 'rule.guess', windowId: window.id, guesses: [] }, game.now() + 1)
+  assert(used.ok, JSON.stringify(used))
+  assert.equal(game.view(2).windows.some(item => item.intent === 'juggler-guesses'), false, 'D3 同一角色不得再次猜测')
 })
 
 test('官方杂耍艺人一次行动提交最多五组猜测，公开后当夜只本人获知正确数', () => {

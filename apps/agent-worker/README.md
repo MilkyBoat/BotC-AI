@@ -16,11 +16,11 @@ corepack pnpm --filter @evolving/agent-worker dsh --room ABCDEF --seat 2 --stub
 
 DSH 每次模型请求默认最多输出 65,536 token。可用 `BOTC_MODEL_MAX_TOKENS` 指定 1 到 384,000 的整数，实际可用上限由模型接入点决定。本机 `--dsh` 启动同样传递此配置。
 
-本轮玩家试局可用 `BOTC_MODEL_REASONING=low` 开启低强度思考（实际请求为 `thinking: {type: "enabled"}` 与 `reasoning_effort: "low"`）；默认 `off` 禁用思考。`mid`/`medium` 归一为 DSH `medium`，线上 DeepSeek 请求发送 `reasoning_effort: "high"`（DeepSeek 无独立中档）；字面 `high` 不作为配置值接受。`--dsh` 会读取该环境变量。`BOTC_MODERATOR_MODEL_REASONING` 可单独覆盖私密裁定者的思考档（只支持 `off`、`low`、`mid`/`medium`，显式 `off` 可固定关闭）；未设置时沿用玩家档。模型正常结束但没有提交合法动作时，会在同一决策、原窗口截止内最多补问 3 次；仍无结果则请求玩家端口的 `decision-failed` 报告本窗口未提交，不代选或代投，也不把它当成主动跳过。
+思考档默认 `high`，玩家、私密裁定和公开主持一致；显式 `BOTC_MODEL_REASONING=off|low|mid|medium|high` 仍可用于旧对照。DeepSeek 线上请求发送 `thinking: {type: "enabled"}` 与 `reasoning_effort`（`high` 为 `high`，`mid`/`medium` 同样映射为 `high`，`low` 为 `low`，`off` 发送 `thinking: {type: "disabled"}`）。非 DeepSeek 的 OpenAI 兼容路由使用标准 `reasoning_effort`，不发送 DeepSeek 专有的 `thinking` 字段；显式 `off` 时不发送思考参数。`--dsh`（玩家与私密裁定共用的 worker，`src/dsh-main.ts`）读取 `BOTC_MODEL_REASONING`，并可用 `BOTC_MODERATOR_MODEL_REASONING` 单独覆盖私密裁定档位。`--dsh` 同时在房间内启动的独立公开主持进程（`apps/agent-worker/src/main.ts`）不继承通用 `BOTC_MODEL_REASONING`，固定使用默认 `high`；只有单独运行 `apps/agent-worker/src/main.ts` 的独立公开主持 CLI 才读取 `BOTC_MODEL_REASONING`，可用它显式覆盖默认值。模型正常结束但没有提交合法动作时，会在同一决策、原窗口截止内最多补问 3 次；仍无结果则请求玩家端口的 `decision-failed` 报告本窗口未提交，不代选或代投，也不把它当成主动跳过。
 
 玩家只收到本席有权查看的短历史和候选。普通说书人选择只传候选，私密裁定只传当前窗口和获准魔典。裁定的合法来源由服务端窗口提供。普通日志只保留操作结果类别等诊断，不输出私密材料。明确开启的本机开发者窗口能查看会话正文和魔典，不是普通日志或玩家视图。默认检查使用替身，无需模型密钥。
 
-当房间提供合法对话机会时，AI 玩家按当前阶段调用 `botc_chat`：开日私聊阶段直接选 `chat.private:<座号>` 发私聊或 `chat.end` 结束本阶段；公聊轮询选 `chat.public` 或 `speech.skip`，只公布选择公开的身份、信息或关键结论；自由公聊选 `chat.public` 或 `chat.end`，可提出目的、建议、推理、指控或行动号召。没有邀请、接受或 `chat.reply`。规则行动优先，期限结束或受众不再允许时不提交。新来信不替换、不取消已有有效机会。玩家可通过本席证据引用回查原话和来源。没有对话机会时不会为聊天请求模型。
+当房间提供合法对话机会时，AI 玩家按当前阶段调用 `botc_chat`：开日私聊阶段直接选 `chat.private:<座号>` 发私聊或 `chat.end` 结束本阶段；公聊轮询选 `chat.public` 或 `speech.skip`，只公布选择公开的身份、信息或关键结论；自由公聊选 `chat.public` 或 `chat.end`，可提出目的、建议、推理、指控或行动号召。没有邀请、接受或 `chat.reply`。多条私聊可能按到达顺序混入本席同一会话，但每条只对收发双方可见，不是群聊；提示与阶段说明都明确这一点。私聊只写新增事实、必要的问题或明确行动，不复述角色技能、不寒暄、不复核官方材料已确认的同伴；邪恶爪牙先报自己角色、再问未知的恶魔类型或必要分工，恶魔直接把伪装发给已知队友。多席私聊机会由房间同时发放，Worker 各席会话并发执行，同一席位的会话串行写入。规则行动优先，期限结束或受众不再允许时不提交。新来信不替换、不取消已有有效机会。玩家可通过本席证据引用回查原话和来源。没有对话机会时不会为聊天请求模型。规则窗口 `speech: true` 且 `intent: 'artist-question'` 是艺术家等角色的私下技能问答：Worker 经 `botc_speak` 提交问题，提示明确不是公开陈述，当前输入附带 `privateQuestion` / `artistAnswer`（及通用 `ability-question` / `ability-answer`），不混入公开历史或公开主持视图；具体窗口由引擎提供。
 
 ```bash
 corepack pnpm --filter @evolving/agent-worker test

@@ -3,7 +3,7 @@ import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import type { AgentHandle, CreateAgentOptions } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
-import LlmRuntime, { createUserMessage } from '@deepseek-ai/dsh-llm'
+import LlmRuntime, { ReasoningEffortId, createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { LlmAdapter } from '@deepseek-ai/dsh-llm'
 import * as PiAi from '@deepseek-ai/dsh-llm-pi-ai'
 import SessionStore from '@deepseek-ai/dsh-session-store'
@@ -16,7 +16,8 @@ import { isChatText } from '../../../packages/contracts/src/index.ts'
 import type { PublicHostView, TableEvent, TableMember } from '../../../packages/contracts/src/table.ts'
 import type { RuleEvent } from '../../../packages/contracts/src/rules.ts'
 import { dshContextWindow, mountDshCompaction } from './dsh-common.ts'
-import { readDshOutputBudget } from './dsh-model-budget.ts'
+import { readDshOutputBudget, readDshReasoning } from './dsh-model-budget.ts'
+import type { DshReasoning } from './dsh-model-budget.ts'
 
 const hostTool = 'botc_host_say'
 const keyEnv = 'BOTC_MODEL_API_KEY'
@@ -264,12 +265,13 @@ export function publicHostPrompt(view: PublicHostView): string {
   return `${publicHostInstruction}\n${JSON.stringify(publicHostSnapshot(view))}`
 }
 
-type ModelBinding = { model: string } & ({ adapter: LlmAdapter } | { baseUrl: string; maxTokens?: number })
+type ModelBinding = { model: string; reasoning?: DshReasoning } & ({ adapter: LlmAdapter } | { baseUrl: string; maxTokens?: number })
 type PublicHostResult = 'spoken' | 'silent' | 'rejected' | 'failed'
 
 interface PublicHostActorOptions {
   port: PublicHostPort
   model?: string
+  reasoning?: DshReasoning
   now?: () => number
   cooldownMs?: number
   turnTimeoutMs?: number
@@ -306,6 +308,7 @@ export class DshPublicHostActor {
   #ctx: Context
   #options: PublicHostActorOptions
   #model: string
+  #reasoning: DshReasoning
   #sessionId = randomUUID() as CreateAgentOptions['sessionId']
   #handle: AgentHandle | undefined
   #handlePromise: Promise<AgentHandle> | undefined
@@ -320,10 +323,11 @@ export class DshPublicHostActor {
   #seenMessageCount = 0
   #seenSpeechCount = 0
 
-  constructor(ctx: Context, options: PublicHostActorOptions & { model: string }) {
+  constructor(ctx: Context, options: PublicHostActorOptions & { model: string; reasoning?: DshReasoning }) {
     this.#ctx = ctx
     this.#options = options
     this.#model = options.model
+    this.#reasoning = options.reasoning ?? 'high'
   }
 
   get finished(): boolean { return this.#finished }
@@ -365,7 +369,10 @@ export class DshPublicHostActor {
     if (!this.#handlePromise) {
       this.#handlePromise = this.#ctx.agents.create({
         sessionId: this.#sessionId,
-        agentOptions: { provider, model: this.#model },
+        agentOptions: {
+          provider, model: this.#model,
+          ...(this.#reasoning === 'off' ? {} : { reasoningEffort: ReasoningEffortId(this.#reasoning) }),
+        },
         setup: scope => {
           scope.systemPrompt.section({
             name: 'botc:public-host',
@@ -526,7 +533,12 @@ export async function createDshPublicHostRuntime(model: ModelBinding) {
     await ctx.plugin(AgentLoop, {})
     if ('adapter' in model) ctx.llm.registerAdapter([provider], model.adapter)
     else {
-      const deepSeekV4 = /^deepseek-v4(?:[.-]|$)/i.test(model.model)
+      const deepSeekV4 = /^deepseek-v4(?:[.-]|$)/i.test(model.model) ||
+        /(^|\.)deepseek\.com$/i.test(new URL(model.baseUrl).hostname)
+      const reasoning = model.reasoning ?? 'high'
+      const reasoningEfforts = deepSeekV4
+        ? { off: 'none', low: 'low', medium: 'high', high: 'high' }
+        : reasoning !== 'off' ? { off: 'none', low: 'low', medium: 'medium', high: 'high' } : undefined
       await ctx.plugin(PiAi, {
         providers: {
           [provider]: {
@@ -535,7 +547,7 @@ export async function createDshPublicHostRuntime(model: ModelBinding) {
             models: [{
               id: model.model, contextWindow: dshContextWindow,
               maxTokens: readDshOutputBudget(model.maxTokens?.toString()),
-              ...(deepSeekV4 ? { reasoningEfforts: { off: 'none', high: 'high' } } : {}),
+              ...(reasoningEfforts ? { reasoningEfforts } : {}),
             }],
           },
         },
@@ -548,7 +560,7 @@ export async function createDshPublicHostRuntime(model: ModelBinding) {
   const actors = new Set<DshPublicHostActor>()
   return {
     bind(options: Omit<PublicHostActorOptions, 'model'>) {
-      const actor = new DshPublicHostActor(ctx, { ...options, model: model.model })
+      const actor = new DshPublicHostActor(ctx, { ...options, model: model.model, reasoning: model.reasoning ?? 'high' })
       actors.add(actor)
       return actor
     },

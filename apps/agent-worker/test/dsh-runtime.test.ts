@@ -315,6 +315,7 @@ test('模型实际输入带上本桌公开规则和本席感知身份，裁定�
     roleCards: [
       { id: 'saint', name: '圣人', team: '外来者', ability: '公开角色卡上的圣人技能。' },
       { id: 'imp', name: '小恶魔', team: '恶魔', ability: '公开角色卡上的小恶魔技能。' },
+      { id: 'oracle', name: '神谕者', team: '镇民', ability: '公开角色卡上的神谕者技能。' },
     ],
   }
   const player = fakeRoom(2, playerWindow())
@@ -353,6 +354,10 @@ test('模型实际输入带上本桌公开规则和本席感知身份，裁定�
       assert.match(text, /公开规则甲/)
       assert.match(text, /公开胜负乙/)
       assert.match(text, /公开角色卡上的圣人技能/)
+      assert.match(text, /公开角色卡上的神谕者技能/)
+      assert.match(text, /publicRules/)
+      assert.match(text, /公开规则甲/)
+      assert.match(text, /公开胜负乙/)
     }
     assert.match(playerText, /perceivedIdentity/)
     assert.match(playerText, /公开角色卡上的小恶魔技能/)
@@ -451,7 +456,8 @@ test('BOTC_MODERATOR_MODEL_REASONING 可独立于玩家思考档，未设置时�
   assert.equal(readModeratorReasoning(undefined, 'low'), 'low')
   assert.equal(readModeratorReasoning('off', 'low'), 'off')
   assert.equal(readModeratorReasoning('low', 'off'), 'low')
-  assert.throws(() => readModeratorReasoning('high', 'off'), /BOTC_MODEL_REASONING/)
+  assert.equal(readModeratorReasoning('high', 'off'), 'high')
+  assert.throws(() => readModeratorReasoning('max', 'off'), /BOTC_MODEL_REASONING/)
 })
 
 
@@ -1070,6 +1076,55 @@ test('模型首次报错后同窗重试成功即提交，不再报告未提交',
   }
 })
 
+test('艺术家私下问答窗口（artist-question）用 botc_speak 提交私有问题，提示不冒充公开陈述且不混入公开历史', { timeout: 5000 }, async () => {
+  const player = fakeRoom(2, {
+    id: 'artist-question-1', actor: 2, expiresAt: Date.now() + 30_000,
+    intent: 'artist-question', speech: true, maxLength: 300,
+    prompt: '私下询问说书人一个是否问题。',
+    candidates: [{ id: '跳过', label: '跳过' }],
+  } as unknown as RuleWindow)
+  player.setProjection({
+    cursor: 2,
+    events: [
+      { cursor: 1, data: { type: 'rule.effect', kind: 'privateQuestion',
+        data: '请私下提出一个是非问题，由主持确认问题是否有效。' } },
+      { cursor: 2, data: { type: 'rule.effect', kind: 'artistAnswer', data: '是' } },
+    ],
+  })
+  const requests: GenerateOptions[] = []
+  const runtime = await createDshRoomRuntime({ model: 'fixture', adapter: new DshSyntheticAdapter(options => {
+    requests.push(options)
+    return { name: 'botc_speak', args: { text: '恶魔是否在奇数号位？' } }
+  }) })
+  try {
+    const actor = runtime.bind({ port: player.port })
+    await actor.poll()
+    await actor.whenIdle()
+    assert.equal(requests.length, 1)
+    const request = requests[0]!
+    assert.ok(request.tools?.some(tool => tool.name === 'botc_speak'))
+    assert.ok(request.tools?.some(tool => tool.name === 'botc_choose'))
+    const speakTool = request.tools?.find(tool => tool.name === 'botc_speak')
+    assert.match(speakTool?.description ?? '', /私下技能问题/)
+    const text = request.messages.flatMap(message => message.content)
+      .flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
+    assert.match(text, /私下问答窗口/)
+    assert.match(text, /不是公开陈述/)
+    assert.match(text, /只会由本席和说书人看到/)
+    assert.match(text, /privateQuestion/)
+    assert.match(text, /请私下提出一个是非问题/)
+    assert.match(text, /artistAnswer/)
+    assert.match(text, /"intent":"artist-question"/)
+    assert.doesNotMatch(text, /publicVoteHistory|publicDialogue|currentStatements/)
+    assert.deepEqual(player.commands.map(({ action }) => action), [{
+      type: 'rule.speak', windowId: 'artist-question-1', text: '恶魔是否在奇数号位？',
+    }])
+    assert.deepEqual(player.social, [])
+  } finally {
+    await runtime.close()
+  }
+})
+
 test('提名陈述窗口暴露 botc_speak，跳过走 rule.choose 明确候选，不把陈述当公聊', { timeout: 5000 }, async () => {
   const player = fakeRoom(2, { id: 'reason-1', actor: 2, expiresAt: Date.now() + 30_000, intent: 'nomination-reason',
     ballotId: 'b-1', candidates: [{ id: '跳过陈述', label: '跳过陈述' }] })
@@ -1454,6 +1509,86 @@ test('同一席位连续两个合法窗口复用同一 session，增量只追加
     assert.equal(JSON.stringify(requests.at(-1)!.messages).includes('第二窗口新增消息'), true)
     assert.equal(call >= 2, true)
   } finally {
+    await runtime.close()
+  }
+})
+
+
+test('私聊多席并发且同席串行：每家会话各自保留单聊说明，不把私聊当群聊', { timeout: 5000 }, async () => {
+  const book = {
+    format: 'table-book/1' as const, scriptName: '并发私聊', rulesVersion: 'fixture/1',
+    publicRules: ['公开规则'], winConditions: ['公开胜负'], roleCards: [
+      { id: 'role-a', name: '甲角色', team: '镇民', ability: '甲技能' },
+      { id: 'role-b', name: '乙角色', team: '镇民', ability: '乙技能' },
+    ],
+  }
+  const seat = (viewer: number, other: number, roleId: string) => {
+    const room = fakeRoom(viewer)
+    room.setDay({
+      day: 1, stage: 'private', publicStartsAt: Date.now() + 30_000,
+      discussionEndsAt: Date.now() + 60_000, nominationsEndsAt: Date.now() + 60_000,
+      remainingNominators: [1, 2], pendingExecution: null,
+    })
+    room.setConversation({
+      id: `private-${viewer}`, expiresAt: Date.now() + 20_000,
+      actions: [{ type: 'chat.private', seat: other }, { type: 'chat.end', stage: 'private' }],
+    })
+    room.setMessages([
+      { kind: 'chat.private', from: other, to: viewer, at: 1, text: `给${viewer}号的私聊` },
+      { kind: 'chat.private', from: other, to: other + 5, at: 2, text: '别人的私聊' },
+    ])
+    room.setMaterials({
+      book, identity: { roleId, name: roleId, ability: '测试' },
+      openingKnowledge: [],
+    })
+    return room
+  }
+  const first = seat(1, 2, 'role-a')
+  const second = seat(2, 1, 'role-b')
+  const requests: GenerateOptions[] = []
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  let arrived = 0
+  let firstArrived!: () => void
+  const bothArrived = new Promise<void>(resolve => { firstArrived = resolve })
+  const runtime = await createDshRoomRuntime({
+    model: 'fixture',
+    adapter: new DshSyntheticAdapter(async options => {
+      requests.push(options)
+      arrived += 1
+      if (arrived === 2) firstArrived()
+      await gate
+      return { name: 'botc_chat', args: { choice: 'chat.end' } }
+    }),
+  })
+  try {
+    const one = runtime.bind({ port: first.port })
+    const two = runtime.bind({ port: second.port })
+    await Promise.all([one.poll(), two.poll()])
+    await bothArrived
+    assert.equal(requests.length, 2, '两席私聊同时进入模型，不被全局串行阻塞')
+    await one.poll()
+    assert.equal(requests.length, 2, '同一席在途时不再并发写同一条主线')
+    release()
+    await Promise.all([one.whenIdle(), two.whenIdle()])
+    for (const request of requests) {
+      const text = JSON.stringify(request.messages)
+      assert.match(text, /只有你和收件人可见/)
+      assert.match(text, /不是群聊/)
+      assert.match(text, /不要寒暄、复述自己的角色技能/)
+    }
+    const messageText = (request: GenerateOptions) => request.messages.flatMap(message => message.content)
+      .flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
+    const oneText = messageText(requests.find(request => messageText(request).includes('private-1'))!)
+    const twoText = messageText(requests.find(request => messageText(request).includes('private-2'))!)
+    assert.match(oneText, /给1号的私聊/)
+    assert.doesNotMatch(oneText, /别人的私聊/)
+    assert.match(twoText, /给2号的私聊/)
+    assert.doesNotMatch(twoText, /别人的私聊/)
+    assert.deepEqual(first.social.map(command => command.action), [{ type: 'chat.end', stage: 'private' }])
+    assert.deepEqual(second.social.map(command => command.action), [{ type: 'chat.end', stage: 'private' }])
+  } finally {
+    release()
     await runtime.close()
   }
 })

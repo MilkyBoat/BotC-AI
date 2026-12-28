@@ -12,6 +12,7 @@ export const operations = [
 type Operation = typeof operations[number]
 export const stepIntents = [
   'open-nominations', 'nomination-turn', 'nomination-reason', 'nomination-response', 'ballot-intent', 'ballot-confirm', 'juggler-guesses',
+  'artist-question',
 ] as const
 export type StepIntent = typeof stepIntents[number]
 export const hooks = [

@@ -114,6 +114,7 @@ export function createDshBranchHost(options: {
         agentOptions: {
           ...(agent.options.provider === undefined ? {} : { provider: agent.options.provider }),
           ...(agent.options.model === undefined ? {} : { model: agent.options.model }),
+          ...(agent.options.reasoningEffort === undefined ? {} : { reasoningEffort: agent.options.reasoningEffort }),
         },
         setup: (scope, child) => {
           // 分支与主线同权限域，但只允许只读建议工具，没有游戏写工具。

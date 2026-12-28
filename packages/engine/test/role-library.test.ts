@@ -157,7 +157,7 @@ test('未验证原创角色可从当前会话结果导入并进入真实裁定�
   writeFileSync(join(directory, 'game.json'), JSON.stringify(rules.game))
   writeFileSync(join(directory, 'result.json'), JSON.stringify({ roles: [{ ...rules.roles[0]!,
     sources: [`script:script.json:${mechanismScriptDigest(script).slice(0, 16)}`], gaps: ['开放能力由主持裁定'],
-    adjudication: { rules: '开局由主持发送一个仅本人可见的信号。', hooks: ['setup'], reminders: ['不能公开信号'] },
+    adjudication: { rules: '开局由主持在魔典静默标记准备值，不向玩家发送。', hooks: ['setup'], reminders: ['setup 不能向玩家发送信号'] },
   }] }))
   const compile = fileURLToPath(new URL('../../../.claude/skills/role-rules/scripts/compile-library.ts', import.meta.url))
   const imported = spawnSync(process.execPath, [compile, 'script.json', '--mechanisms', 'game.json',
@@ -172,9 +172,11 @@ test('未验证原创角色可从当前会话结果导入并进入真实裁定�
   const window = result.match.view('moderator', 0).windows[0]!
   assert.equal(window.adjudication?.roleId, 'custom')
   assert(result.match.dispatch('moderator', { requestId: 'custom-ruling', epoch: 0,
-    action: { type: 'rule.adjudicate', windowId: window.id, ruling: { mode: 'normal', reason: '按原创资料发送信号',
-      sources: [`script:script.json:${mechanismScriptDigest(script).slice(0, 16)}`], tools: [{ op: 'message', audience: [1], text: '信号：雨' }] } } }, 1).ok)
-  assert(result.match.view(1, 1).events.some(event => event.data.type === 'rule.effect' && event.data.kind === 'adjudicated-message'))
+    action: { type: 'rule.adjudicate', windowId: window.id, ruling: { mode: 'normal', reason: '按原创资料静默准备',
+      sources: [`script:script.json:${mechanismScriptDigest(script).slice(0, 16)}`], tools: [{ op: 'mark', id: 'custom-prep', target: 1, label: '开局准备', value: '雨', expires: null }] } } }, 1).ok)
+  assert.deepEqual((result.match.view('moderator', 1).grimoire as { marks: { id: string; value: string }[] }).marks
+    .map(({ id, value }) => [id, value]), [['custom-prep', '雨']])
+  assert.equal(result.match.view(1, 1).events.some(event => event.data.type === 'rule.effect' && event.data.kind === 'adjudicated-message'), false)
   assert(!result.match.view(1, 1).grimoire)
 })
 

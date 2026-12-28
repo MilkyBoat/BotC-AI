@@ -70,6 +70,8 @@ export function readMechanismRules(value: unknown): MechanismRules {
       if (!role.adjudication!.hooks.includes(hook as Hook)) throw new Error(`角色 ${role.id} 的玩家后续行动缺少 ${hook} 裁定`)
       check(steps)
     }
+    const noisySetup = setupPlayerAction(role.steps.setup) ?? setupPlayerAction(role.adjudication?.playerFollowup?.setup ?? [])
+    if (noisySetup) throw new Error(`角色 ${role.id} 的 setup 阶段只能由主持静默准备：${noisySetup}`)
   }
   return value
 }
@@ -177,6 +179,35 @@ function assertChoiceDuration(value: Value): asserts value is number {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0 || value > 86_400_000) {
     throw new Error('行动期限需要在 1 毫秒与 24 小时之间')
   }
+}
+
+const setupSilentOps = new Set(['set', 'if', 'loop', 'each', 'assign', 'setAlignment', 'ability', 'effect', 'stop'])
+/** setup 只允许说书人在魔典上静默准备：用允许清单排除玩家窗口、发信、投票、排夜序与死亡胜负。 */
+function setupPlayerAction(steps: readonly Step[]): string | undefined {
+  for (const step of steps) {
+    if (step.op === 'choose' || step.op === 'say' || step.op === 'guesses') {
+      if (!(typeof step.actor === 'string' && step.actor === 'moderator')) return 'setup 不能要求玩家选择或发言'
+      continue
+    }
+    if (step.op === 'emit') {
+      const audience = step.audience
+      const moderatorOnly = audience === 'moderator' ||
+        (Array.isArray(audience) && audience.length === 1 && audience[0] === 'moderator')
+      if (!moderatorOnly) return 'setup 不能向玩家发送信息'
+      continue
+    }
+    if (step.op === 'hook') return `setup 不能触发 ${step.hook} 钩子`
+    if (!setupSilentOps.has(step.op)) return `setup 不能执行 ${step.op}`
+    if (step.op === 'if') {
+      const issue = setupPlayerAction(step.yes) ?? setupPlayerAction(step.no)
+      if (issue) return issue
+    }
+    if (step.op === 'each' || step.op === 'loop') {
+      const issue = setupPlayerAction(step.steps)
+      if (issue) return issue
+    }
+  }
+  return undefined
 }
 
 export function createMechanismModule(input: unknown, deal: readonly string[]): RuleModule<State> {
@@ -582,6 +613,16 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
     const context = window.adjudication!
     const sources = rulingSources(state, context.seat)
     if (ruling.sources.some(source => !sources.includes(source))) return { issue: 'source' }
+    if (context.hook === 'setup') {
+      // setup 只允许说书人在魔典上静默准备：采用允许清单，不询问、不唤醒、不投票、不排夜序、不结算死亡或胜负。
+      const silent = new Set(['mark', 'effect', 'remove', 'ability', 'perceived', 'role', 'alignment', 'holdWin'])
+      for (const [index, tool] of ruling.tools.entries()) {
+        const operation = index + 1
+        if (tool.op === 'message' && tool.audience !== 'public' &&
+            tool.audience.every(viewer => viewer === 'moderator')) continue
+        if (!silent.has(tool.op)) return { issue: 'hook', operation }
+      }
+    }
     if (ruling.tools.some(tool => tool.op === 'ask') && ruling.tools.length !== 1) return { issue: 'ask_alone' }
     const askTool = ruling.tools.find(tool => tool.op === 'ask')
     if (askTool) {
@@ -718,6 +759,7 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
         for (const [id, token] of state.tokens) if (token.sourceSeat === tool.target) state.tokens.delete(id)
         state.variables.delete(`perceived:${tool.target}`)
         state.variables.delete(`perceivedAlignment:${tool.target}`)
+        state.variables.set(`roleDay:${tool.target}`, Number(state.variables.get('dayNumber') ?? 0) || 1)
         identityChanged(state, tool.target, events)
         break
       }
@@ -1128,7 +1170,31 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
           const players = list(evaluate(step.players)).map(number)
           const field = step.hook === 'firstNight' || step.hook === 'night' ? step.hook : null
           const order = (seat: number) => field ? state.definitions.get(state.abilities.get(seat) ?? state.roster.get(seat) ?? '')?.[field] ?? 0 : 0
-          for (const seat of players.sort((a, b) => order(b) - order(a) || b - a)) {
+          const sorted = players.sort((a, b) => order(b) - order(a) || b - a)
+          const seated = (seat: number): { seat: number } => ({ seat })
+          const anchor = step.hook === 'firstNight' && sorted.length === state.roster.size &&
+            sorted.every(seat => state.roster.has(seat)) && flows.has('minion-info') && flows.has('demon-info')
+          // 首夜按数值升序执行；帧栈后进先出，因此按执行顺序的倒序压栈。
+          const entries: ({ seat: number } | { flow: string })[] = anchor
+            ? (() => {
+                // 官方首夜锚点：哲学家 → 爪牙信息 → 疯子 → 恶魔信息 → 其余首夜顺位。
+                const exec = [...sorted].reverse()
+                const philosopher = exec.filter(seat => state.roster.get(seat) === '3_63')
+                const lunatic = exec.filter(seat => state.roster.get(seat) === '2_31')
+                const rest = exec.filter(seat => state.roster.get(seat) !== '3_63' && state.roster.get(seat) !== '2_31')
+                return [
+                  ...philosopher.map(seated), { flow: 'minion-info' },
+                  ...lunatic.map(seated), { flow: 'demon-info' },
+                  ...rest.map(seated),
+                ].reverse()
+              })()
+            : sorted.map(seated)
+          for (const entry of entries) {
+            if ('flow' in entry) {
+              state.frames.push({ steps: flows.get(entry.flow)!, at: 0, actor: frame.actor, flow: entry.flow })
+              continue
+            }
+            const seat = entry.seat
             const role = state.roster.get(seat)
             const mechanism = role ? roles.get(role) : undefined
             const copied = state.abilities.has(seat) ? roles.get(state.abilities.get(seat)!) : undefined
@@ -1172,6 +1238,7 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
           state.abilities.delete(player)
           state.variables.delete(`perceived:${player}`)
           state.variables.delete(`perceivedAlignment:${player}`)
+          state.variables.set(`roleDay:${player}`, Number(state.variables.get('dayNumber') ?? 0) || 1)
           identityChanged(state, player, events)
           break
         }
@@ -1251,6 +1318,13 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
         if (suspended.inquiry) state.inquiry = suspended.inquiry
       }
     }
+    if (!state.frames.length && !state.choice && state.toolDepth > 0) {
+      // 角色流程直接结束整局（如 beforeDeath 调 win-evil）不会回到 settled 帧；
+      // 结束残留事务并照常投递已产生事件，避免胜负事件留在待发队列里。
+      state.toolDepth = 0
+      for (const player of state.dirtyIdentity) events.push(...identity(state, player))
+      state.dirtyIdentity.clear()
+    }
     let delivered = events
     if (state.toolDepth > 0) {
       delivered = []
@@ -1303,6 +1377,7 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
       ])
       const alignments = new Map(seats.map(seat => [seat,
         ['minion', 'demon'].includes(String(definitions.get(roster.get(seat)!)?.team)) ? 'evil' : 'good']))
+      for (const seat of seats) variables.set(`roleDay:${seat}`, 1)
       const state: State = {
         variables, roster, alignments, identitiesReady: false, definitions,
         frames: [

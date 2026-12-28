@@ -71,7 +71,7 @@ export interface RuleWindow {
   expiresAt: number
   prompt?: string
   /** 机制步骤的可选结构化用途，避免房间层依赖展示文案判断窗口职责。 */
-  intent?: 'open-nominations' | 'nomination-turn' | 'nomination-reason' | 'nomination-response' | 'ballot-intent' | 'ballot-confirm' | 'juggler-guesses'
+  intent?: 'open-nominations' | 'nomination-turn' | 'nomination-reason' | 'nomination-response' | 'ballot-intent' | 'ballot-confirm' | 'juggler-guesses' | 'artist-question'
   /** 同一次正常提名投票的稳定标识；意向和按座次确认窗口共用。 */
   ballotId?: string
   /** 本次投票的权威上下文摘要：供玩家快速判断，不替代公开事件。 */

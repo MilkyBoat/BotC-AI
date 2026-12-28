@@ -568,3 +568,79 @@ test('输入已写入 user/message 后才超时时不重复追加，下一窗口
     await runtime.close()
   }
 })
+
+
+test('公开主持默认 high，实际请求发送 reasoning_effort high；显式 off 可关闭', { timeout: 8000 }, async t => {
+  const requests: { thinking: unknown; effort: string | undefined }[] = []
+  const server = createServer(async (request, response) => {
+    const chunks: Buffer[] = []
+    for await (const chunk of request) chunks.push(chunk)
+    const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { thinking?: unknown; reasoning_effort?: string }
+    requests.push({ thinking: body.thinking, effort: body.reasoning_effort })
+    response.writeHead(200, { 'Content-Type': 'text/event-stream' })
+    response.end('data: ' + JSON.stringify({
+      id: 'host-mock', object: 'chat.completion.chunk', created: 1, model: 'fixture',
+      choices: [{ index: 0, delta: { role: 'assistant', content: 'mock' }, finish_reason: 'stop' }],
+    }) + '\n\ndata: [DONE]\n\n')
+  })
+  server.listen(0, '127.0.0.1')
+  t.after(() => { server.closeAllConnections(); server.close() })
+  await once(server, 'listening')
+  const address = server.address()
+  assert(address && typeof address !== 'string')
+  const previousKey = process.env.BOTC_MODEL_API_KEY
+  process.env.BOTC_MODEL_API_KEY = 'local-host-test'
+  t.after(() => {
+    if (previousKey === undefined) delete process.env.BOTC_MODEL_API_KEY
+    else process.env.BOTC_MODEL_API_KEY = previousKey
+  })
+  const port = fakePort(view())
+  const runtime = await createDshPublicHostRuntime({
+    model: 'deepseek-v4.1-flash-1214', baseUrl: 'http://127.0.0.1:' + address.port + '/v1',
+  })
+  try {
+    const actor = runtime.bind({ port, cooldownMs: 0 })
+    await actor.poll()
+    await actor.whenIdle()
+  } finally {
+    await runtime.close()
+  }
+  assert.ok(requests.length >= 1)
+  for (const request of requests) {
+    assert.deepEqual(request.thinking, { type: 'enabled' })
+    assert.equal(request.effort, 'high')
+  }
+
+  const offRequests: { thinking: unknown; effort: string | undefined }[] = []
+  const offServer = createServer(async (request, response) => {
+    const chunks: Buffer[] = []
+    for await (const chunk of request) chunks.push(chunk)
+    const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { thinking?: unknown; reasoning_effort?: string }
+    offRequests.push({ thinking: body.thinking, effort: body.reasoning_effort })
+    response.writeHead(200, { 'Content-Type': 'text/event-stream' })
+    response.end('data: ' + JSON.stringify({
+      id: 'host-off-mock', object: 'chat.completion.chunk', created: 1, model: 'fixture',
+      choices: [{ index: 0, delta: { role: 'assistant', content: 'mock' }, finish_reason: 'stop' }],
+    }) + '\n\ndata: [DONE]\n\n')
+  })
+  offServer.listen(0, '127.0.0.1')
+  t.after(() => { offServer.closeAllConnections(); offServer.close() })
+  await once(offServer, 'listening')
+  const offAddress = offServer.address()
+  assert(offAddress && typeof offAddress !== 'string')
+  const offRuntime = await createDshPublicHostRuntime({
+    model: 'deepseek-v4.1-flash-1214', baseUrl: 'http://127.0.0.1:' + offAddress.port + '/v1', reasoning: 'off',
+  })
+  try {
+    const actor = offRuntime.bind({ port: fakePort(view()), cooldownMs: 0 })
+    await actor.poll()
+    await actor.whenIdle()
+  } finally {
+    await offRuntime.close()
+  }
+  assert.ok(offRequests.length >= 1)
+  for (const request of offRequests) {
+    assert.deepEqual(request.thinking, { type: 'disabled' })
+    assert.equal(request.effort, undefined)
+  }
+})

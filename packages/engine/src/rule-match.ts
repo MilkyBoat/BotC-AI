@@ -149,7 +149,7 @@ export class RuleMatch<State> {
           (window.speech !== undefined && window.speech !== true) ||
           (window.maxLength !== undefined && (!Number.isSafeInteger(window.maxLength) || window.maxLength <= 0 || window.maxLength > 100_000)) ||
           (window.intent !== undefined && !['open-nominations', 'nomination-turn', 'nomination-reason',
-            'nomination-response', 'ballot-intent', 'ballot-confirm', 'juggler-guesses'].includes(window.intent)) ||
+            'nomination-response', 'ballot-intent', 'ballot-confirm', 'juggler-guesses', 'artist-question'].includes(window.intent)) ||
           (window.ballotId !== undefined && !isRuleId(window.ballotId)) ||
           windows.has(window.id) || window.id === closedWindowId ||
           (old ? old.actor !== window.actor ||

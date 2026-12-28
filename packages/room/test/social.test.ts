@@ -380,3 +380,85 @@ test('未提交的规则裁定在自然终局后可原样重放，改名或改�
   assert.deepEqual(room.decisionFailed(2, { requestId: 'failed-1', epoch: 0, windowId: 'reason-1' }, now),
     { ok: false, requestId: 'failed-1', code: 'WRONG_PHASE' })
 })
+
+test('私聊机会用尽只结束阶段，不冒充主动结束，也不等到半点', () => {
+  const now = 1_000
+  const { room } = atPrivate(now)
+  const day = room.view(1, now).day!
+  const limit = Math.max(4, seats.length * 2)
+  const peerOf = (seat: number) => seat === 1 ? 2 : 1
+  for (const seat of seats) {
+    for (let index = 0; index < limit; index++) {
+      const opportunity = room.aiView(seat, now).agentConversation
+      assert(opportunity, `第${index + 1}次机会应存在`)
+      assert(room.aiConversationCommand(seat, { requestId: `quota-${seat}-${index}`, epoch: 0,
+        opportunityId: opportunity.id, action: { type: 'chat.private', seat: peerOf(seat), text: `消息${seat}-${index}` } }, now).ok)
+    }
+    assert.equal(room.aiView(seat, now).agentConversation, undefined, '机会用尽后不再给入口')
+  }
+  const after = room.view(1, now)
+  assert.equal(after.day?.stage, 'poll', '全员机会用尽立即进入公聊轮询，不等到半点')
+  assert(now < day.publicStartsAt)
+  assert.deepEqual(after.day?.privateEnded, [], '机会用尽不记作主动结束')
+  assert.equal(after.events.some(event => event.kind === 'chat.end' && event.stage === 'private'), false)
+  assert(after.events.some(event => event.kind === 'day.poll'))
+})
+
+test('名额用尽后仍能接收私聊；慢席在途不阻塞其他席发送或更新自己的机会', () => {
+  const now = 1_000
+  const { room } = atPrivate(now)
+  const limit = Math.max(4, seats.length * 2)
+  for (let index = 0; index < limit; index++) {
+    const opportunity = room.aiView(1, now).agentConversation!
+    assert(room.aiConversationCommand(1, { requestId: `one-${index}`, epoch: 0,
+      opportunityId: opportunity.id, action: { type: 'chat.private', seat: 2, text: `耗额${index}` } }, now).ok)
+  }
+  assert.equal(room.aiView(1, now).agentConversation, undefined)
+  const secondBefore = room.aiView(2, now).agentConversation!
+  const thirdBefore = room.aiView(3, now).agentConversation!
+  assert(secondBefore && thirdBefore, '慢席与发送席各有独立在途机会')
+  assert(room.aiConversationCommand(2, { requestId: 'two-fast', epoch: 0, opportunityId: secondBefore.id,
+    action: { type: 'chat.private', seat: 1, text: '给名额用尽席位' } }, now).ok)
+  assert(room.aiConversationCommand(3, { requestId: 'three-fast', epoch: 0, opportunityId: thirdBefore.id,
+    action: { type: 'chat.private', seat: 2, text: '给慢席' } }, now).ok)
+  assert(room.view(1, now).events.some(event => event.kind === 'chat.private' && event.from === 2 && event.text === '给名额用尽席位'))
+  assert.equal(room.aiView(1, now).agentConversation, undefined, '用尽席位能收信但不能因此重新获得入口')
+  assert(room.view(2, now).events.some(event => event.kind === 'chat.private' && event.from === 3 && event.text === '给慢席'))
+  assert.equal(room.view(3, now).events.some(event => event.kind === 'chat.private' && event.from === 2 && event.text === '给名额用尽席位'), false)
+  const secondAfter = room.aiView(2, now).agentConversation
+  assert(secondAfter && secondAfter.id !== secondBefore.id, '本席提交后立即推进到新机会，不等旁席')
+  const keptThird = room.aiView(3, now).agentConversation
+  assert(keptThird && keptThird.id !== thirdBefore.id, '提交席自己的旧机会被消费')
+  const otherBefore = room.aiView(2, now).agentConversation!
+  assert(room.aiConversationCommand(3, { requestId: 'three-again', epoch: 0, opportunityId: keptThird.id,
+    action: { type: 'chat.private', seat: 2, text: '再给慢席' } }, now).ok)
+  assert.equal(room.aiView(2, now).agentConversation?.id, otherBefore.id, '旁席提交不改写其他席位在途机会')
+  assert.equal(room.view(2, now).day?.stage, 'private')
+})
+
+test('自由公聊全员机会用尽立即开提名，不冒充主动结束也不等到总点', () => {
+  const now = 1_000
+  const { room } = atPrivate(now)
+  const day = room.view(1, now).day!
+  endPhase(room, now, true)
+  assert.equal(room.view(1, now).day?.stage, 'poll')
+  for (const seat of seats) {
+    assert(room.command(seat, { requestId: `skip-${seat}`, epoch: 0, action: { type: 'speech.skip' } }, now).ok)
+  }
+  assert.equal(room.view(1, now).day?.stage, 'free')
+  const limit = Math.max(4, seats.length * 2)
+  for (const seat of seats) {
+    for (let index = 0; index < limit; index++) {
+      const opportunity = room.aiView(seat, now).agentConversation
+      assert(opportunity, `公聊第${index + 1}次机会应存在`)
+      assert(room.aiConversationCommand(seat, { requestId: `free-${seat}-${index}`, epoch: 0,
+        opportunityId: opportunity.id, action: { type: 'chat.public', text: `公聊${seat}-${index}` } }, now).ok)
+    }
+  }
+  const after = room.view(1, now)
+  assert.equal(after.day?.stage, 'nomination', '全员公聊机会用尽立即进入提名')
+  assert(now < day.discussionEndsAt)
+  assert.deepEqual(after.day?.publicEnded, [], '机会用尽不记作主动结束')
+  assert.equal(after.events.some(event => event.kind === 'chat.end' && event.stage === 'public'), false)
+  assert(after.events.some(event => event.kind === 'day.nomination'))
+})

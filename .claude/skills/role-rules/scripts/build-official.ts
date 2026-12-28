@@ -299,10 +299,10 @@ const adjudicatedRoles: Record<string, { hooks: Hook[]; reminders: string[] }> =
     'mark 记录是否已经公开选择，避免 death 与 dawn 双结算；不要用不知道死亡的提前选择绕过公开行为。',
   ] },
   '3_55': { hooks: ['setup', 'firstNight', 'beforeDeath', 'afterDeath', 'dayEnd', 'checkWin'], reminders: [
-    'setup 为镜像双子指定一名对立阵营玩家并 mark；个人首夜私下向双方告知对方角色。真实阵营变化为相同或新获得能力时重新配对并通知。',
-    '清醒健康双子中善良一方被处决即邪恶获胜，即使处决不死；在 beforeDeath 或最早处决入口裁定，不等待普通死亡胜负。',
-    '双方都活且能力有效时 holdWin 阻止普通善胜，恶魔死后只剩双子也不能误判普通邪胜；checkWin 必须核对此例外。',
-    '邪恶双子死亡、换角色或失能后复核撤销胜负阻止，不把已消失能力的旧配对永远保留。',
+    'setup 由说书人在魔典静默选择一名对立阵营玩家，不询问玩家；首夜分别私下告知双方对方角色。',
+    '角色能力有效且善良双子被处决时邪恶获胜；即使茶艺师等保护使其未死亡，按处决事件仍结算邪胜。',
+    '双方都活且能力有效时阻止普通善胜，恶魔死后只剩双子也不能误判普通邪胜。',
+    '邪恶双子死亡、换角色或失能后按 active 判定能力失效，不阻止普通胜负也不触发处决邪胜。',
   ] },
   '3_54': { hooks: ['firstNight', 'night', 'nomination', 'afterDeath'], reminders: [
     '每夜先取得女巫的任意玩家选择，用 mark 记录诅咒到本日 dayEnd；三名或更少玩家存活时立刻解除，不再唤醒。',
@@ -621,6 +621,137 @@ function applyDeterministicAuto(library: RoleLibrary) {
   }
 }
 
+/** 艺术家：本人自动窗口私下提问（artist-question），再由主持在含问题正文的窗口中回答。 */
+export function applyArtistAuto(library: RoleLibrary) {
+  const artist = library.roles.find(item => item.mechanism.id === '3_62')?.mechanism
+  if (!artist) return
+  const get = (key: string): Expression => fn('get', key)
+  const question = get('3_62:question')
+  const asking = get('3_62:asking')
+  const truth = get('3_62:truth')
+  const answer = get('3_62:answer')
+  const usedKey = fn('concat', '3_62', ':', actor, ':used')
+  const moderatorPrompt = fn('concat', '艺术家（', actor, '号）私下提问：', question,
+    '。请回答“是”“否”“不知道”，或选择“需重新提问”让艺术家改问。')
+  const truthAnswer: Step[] = [
+    set('3_62:asking', false),
+    { op: 'set', key: usedKey, value: true },
+    set('3_62:answer', truth),
+    when(get('vortox'), [
+      when(fn('eq', truth, '是'), [set('3_62:answer', '否')], [
+        when(fn('eq', truth, '否'), [set('3_62:answer', '是')], [
+          { op: 'choose', actor: 'moderator', candidates: ['是', '否'], save: '3_62:answer', timeoutMs: 120000 },
+        ]),
+      ]),
+    ], [
+      when(fn('not', fn('active', actor)), [
+        { op: 'choose', actor: 'moderator', candidates: ['是', '否', '不知道'], save: '3_62:answer', timeoutMs: 120000 },
+      ]),
+    ]),
+    when(fn('not', fn('eq', answer, null)), [
+      { op: 'emit', audience: [actor, 'moderator'], kind: 'artistAnswer', data: answer },
+    ]),
+  ]
+  const askLoop: Step = {
+    op: 'loop', test: fn('eq', asking, true), steps: [
+      { op: 'say', actor, save: '3_62:question', timeoutMs: 120000, intent: 'artist-question', maxLength: 300,
+        prompt: '请私下向说书人提出一个是非问题；问题只由你和说书人看到。' },
+      when(fn('not', fn('eq', question, null)), [
+        { op: 'emit', audience: [actor, 'moderator'], kind: 'privateQuestion', data: question },
+        { op: 'choose', actor: 'moderator', candidates: ['是', '否', '不知道', '需重新提问'],
+          save: '3_62:truth', timeoutMs: 120000, prompt: moderatorPrompt },
+        when(fn('includes', ['是', '否', '不知道'], truth), truthAnswer, [
+          when(fn('eq', truth, '需重新提问'), [], [set('3_62:asking', false)]),
+        ]),
+      ], [set('3_62:asking', false)]),
+    ],
+  }
+  artist.steps.day = [when(fn('and', fn('includes', get('alive'), actor), fn('not', usedKey)), [
+    { op: 'choose', actor, candidates: ['私下提问', '暂不使用'], save: '3_62:request', timeoutMs: 120000 },
+    when(fn('eq', get('3_62:request'), '私下提问'), [set('3_62:asking', true), askLoop]),
+  ])]
+  artist.adjudication!.autoHooks = ['day']
+  const reminders = artist.adjudication!.reminders
+  artist.adjudication!.reminders = [
+    reminders[0]!,
+    '每局限一次，角色自动步骤先由艺术家本人私下提出是非问题（artist-question 文本），再由主持在包含问题正文的窗口中回答是、否、不知道或要求重新提问。',
+    '跳过、超时或需重新提问都不消耗次数；有效回答后耗尽并私有发送 artistAnswer，不公开问题；醉酒中毒可错误，涡流有效时必须错误。',
+    reminders[3]!,
+    ...reminders.slice(4),
+  ]
+  artist.assumptions = [
+    '艺术家本人通过 artist-question 文本窗口私下提出问题；有效提问才消耗次数并私下收到答案。跳过、超时或主持要求重新提问都不消耗次数。',
+    '主持根据真实盘面和规则裁定；醉酒或中毒可为错误，涡流有效时必须错误并在引擎可确定时强制翻转。',
+  ]
+  artist.gaps = [
+    '真实答案无法确定或主持故意不给答案时，仍需主持判断如何维持涡流下的错误要求。',
+    '角色离场后重新获得该角色时，缺少重置使用次数的角色变更钩子。',
+  ]
+}
+
+/** 镜像双子：说书人静默选合法对立席，首夜分别私发互认，善良双子被处决即邪胜（按处决事件不要求死亡）。 */
+export function applyTwinAuto(library: RoleLibrary) {
+  const twin = library.roles.find(item => item.mechanism.id === '3_55')?.mechanism
+  if (!twin) return
+  const actorExpr = actor
+  const twinExpr = fn('get', fn('concat', '3_55:', actorExpr, ':twin'))
+  const goodExecuted = fn('and', fn('eq', fn('get', 'deathCause'), 'execution'),
+    fn('active', actorExpr), fn('not', fn('eq', twinExpr, null)),
+    fn('includes', fn('players'), twinExpr),
+    fn('or', fn('eq', fn('get', 'victim'), actorExpr), fn('eq', fn('get', 'victim'), twinExpr)),
+    fn('eq', fn('alignment', fn('get', 'victim')), 'good'))
+  twin.steps.beforeDeath = [when(goodExecuted, [{ op: 'call', flow: 'win-evil' }])]
+  twin.steps.dayEnd = [when(fn('and', fn('active', actorExpr), fn('not', fn('eq', twinExpr, null)),
+    fn('not', fn('eq', fn('get', 'executedPlayer'), null)),
+    fn('or', fn('eq', fn('get', 'executedPlayer'), actorExpr), fn('eq', fn('get', 'executedPlayer'), twinExpr)),
+    fn('eq', fn('alignment', fn('get', 'executedPlayer')), 'good')), [{ op: 'call', flow: 'win-evil' }])]
+  twin.steps.checkWin = [when(fn('and', fn('active', actorExpr), fn('not', fn('eq', twinExpr, null)),
+    fn('includes', fn('get', 'alive'), twinExpr)), [set('winBlocked', true)])]
+  if (twin.adjudication) {
+    twin.adjudication.autoHooks = ['setup', 'firstNight', 'beforeDeath', 'afterDeath', 'dayEnd', 'checkWin']
+    twin.adjudication.reminders = [
+      '首夜顺位：23；后续夜晚顺位：0。',
+      'setup 由说书人在魔典静默选择一名对立阵营玩家，不询问玩家；首夜分别私下告知双方对方角色。',
+      '角色能力有效且善良双子被处决时邪恶获胜；即使茶艺师等保护使其未死亡，按处决事件仍结算邪胜。',
+      '邪恶双子死亡、换角色或失能时按 active 判定能力失效，失效后不阻止普通胜负也不触发处决邪胜。',
+      'setup 与首夜由引擎自动步骤完成，不再打开主持裁定窗口。',
+    ]
+  }
+  twin.assumptions = [
+    '由当前会话依据本地Wiki核对：setup 由说书人静默选择善良对立双子，首夜分别私下告知双方角色；处决结算基于处决事件不要求死亡。',
+    '镜像双子的互认不是镇民信息，不受涡流影响；死亡或醉酒中毒的邪恶镜像双子失去能力，不再阻止善胜或触发处决邪胜。',
+  ]
+  twin.gaps = [
+    '缺少角色获得和阵营变化的立即通知，无法在新生镜像双子或两双子变为同阵营时即时重配并互认。',
+    '善良双子已死亡后再被处决（无死亡情形）等边缘时序，仍按现有处决记录近似结算。',
+  ]
+}
+
+/** 杂耍艺人：只允许角色生效的那个白天公开猜测（roleDay 与 dayNumber 相同），不是每当白天都可猜。 */
+export function applyJugglerAuto(library: RoleLibrary) {
+  const juggler = library.roles.find(item => item.mechanism.id === '3_61')?.mechanism
+  if (!juggler) return
+  const firstDay = fn('eq', fn('get', fn('concat', 'roleDay:', actor)), fn('get', 'dayNumber'))
+  const guard = juggler.steps.day[0]
+  if (guard?.op === 'if' && typeof guard.test === 'object' && !Array.isArray(guard.test) && guard.test?.fn === 'and') {
+    guard.test.args.push(firstDay)
+  }
+  if (juggler.adjudication) {
+    juggler.adjudication.reminders = [
+      '个人首个白天公开最多五次玩家与角色猜测，可重复玩家或角色，也可零次；mark 保存声明、每次猜测与发表时正确性。',
+      '仅在角色生效的那个白天可猜（初始 D1；换角以权威 roleDay 为准），之后白天不再开猜测窗口。',
+      '在随后夜晚正式顺位，存活且能力有效时只向本人发送猜对数量 0 至 5；白天醉酒但夜晚恢复可得真值，涡流必须错误。',
+      '未声明使用不默认唤醒老手；复活或新获得角色重置首日与待发信息，角色离场清除旧待发。',
+    ]
+  }
+  juggler.assumptions = [
+    ...juggler.assumptions,
+    '“首个白天”按引擎记录的角色生效日判定：初始阵容从第 1 天开始；换角或获得能力的首日按当天的权威 dayNumber 判定。',
+  ]
+  juggler.gaps = juggler.gaps.filter(gap => !gap.startsWith('同一席位失去角色后再次获得时'))
+  juggler.gaps.push('需要主持或技能在白天中途给予该角色时，才在第一日结束后关闭机会；单纯首日资格已覆盖。')
+}
+
 export async function buildOfficialLibrary() {
   const game = readBaseMechanisms(JSON.parse(await readFile('./data/rule/game-mechanisms.json', 'utf8')))
   let library: RoleLibrary | null = null
@@ -686,6 +817,9 @@ export async function buildOfficialLibrary() {
   applySnakeCharmerFirstNight(library)
   applyVigormortisAuto(library)
   applyDeterministicAuto(library)
+  applyArtistAuto(library)
+  applyJugglerAuto(library)
+  applyTwinAuto(library)
   await saveLibrary('./data/rule/roles.json', readRoleLibrary(library))
   const standard = library.roles.filter(role => role.definition.team !== 'traveler')
   const coverage = { libraryVersion: libraryVersion(library), roles: library.roles.length,

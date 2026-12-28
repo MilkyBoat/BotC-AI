@@ -1,4 +1,4 @@
-import { LlmAdapter } from '@deepseek-ai/dsh-llm'
+import { LlmAdapter, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
 
 interface StubCall {
@@ -18,7 +18,13 @@ export class DshSyntheticAdapter extends LlmAdapter {
   }
 
   override async resolveModel(provider: string, model: string) {
-    return { provider, id: model, name: model }
+    return {
+      provider, id: model, name: model,
+      reasoning: {
+        efforts: ['off', 'low', 'medium', 'high'].map(id => ({ id: ReasoningEffortId(id), name: id })),
+        defaultEffort: ReasoningEffortId('high'),
+      },
+    }
   }
 
   override async *stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
