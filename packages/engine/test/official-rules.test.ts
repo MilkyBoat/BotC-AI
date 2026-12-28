@@ -115,15 +115,16 @@ test('official opening information stays bounded at fifteen players and private'
   assert.equal(game.effects(4).filter(event => event.kind === 'opening-information').length, 0)
 })
 
-test('official slayer can defer and then shoot in the same day', () => {
-  const game = scenario(['1_1', '1_12', ...idle], [set('phase', 'day'), call('day')])
-  game.choose(1, '开始提名')
-  game.choose(1, '跳过提名')
-  game.choose(2, '发动技能')
-  game.choose(2, '暂不使用')
-  game.choose(2, '发动技能')
-  game.choose(2, '1')
-  assert.deepEqual(game.effects().find(event => event.kind === 'game-over')?.data, { winner: 'good' })
+test('official slayer acts in public phase and shoots a demon', () => {
+  const game = scenario(['1_1', '1_12', ...idle], [set('dayNumber', 1), set('phase', 'day'),
+    set('discussionEndsAt', 100000), set('nominationsEndAt', 200000)])
+  game.match.beginDayPhase('public', 1_000)
+  const window = game.match.view(2, 1_000).windows.find(w => w.dayPhase === 'public')
+  assert(window, '猎手在公聊阶段获得公开选择窗口')
+  assert(game.match.dispatch(2, { requestId: 'shoot', epoch: 0,
+    action: { type: 'rule.choose', windowId: window.id, candidateId: '1' } }, 1_100).ok)
+  const publicEvents = game.match.publicView(1_100).events.flatMap(event => event.data.type === 'rule.effect' ? [event.data] : [])
+  assert.deepEqual(publicEvents.find(event => event.kind === 'game-over')?.data, { winner: 'good' })
 })
 
 test('official virgin executes the nominator and cancels the ballot', () => {

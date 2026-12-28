@@ -322,6 +322,7 @@ export class DshPublicHostActor {
   #seenEventCount = 0
   #seenMessageCount = 0
   #seenSpeechCount = 0
+  #latest: PublicHostView | undefined
 
   constructor(ctx: Context, options: PublicHostActorOptions & { model: string; reasoning?: DshReasoning }) {
     this.#ctx = ctx
@@ -432,6 +433,7 @@ export class DshPublicHostActor {
     if (this.#stopped || signal?.aborted || !raw) return
     const view = publicHostView(raw, this.#options.port.roomId)
     if (!view) return
+    this.#latest = view
     if (view.phase === 'ended') {
       this.#finished = true
       this.#active?.controller.abort()
@@ -465,6 +467,12 @@ export class DshPublicHostActor {
     const { controller } = decision
     const stage = publicHostStageFingerprint(view)
     if (!stage) return
+    // 阶段指纹变化即取消当前轮次，不等 turnTimeoutMs，也不让旧播报阻塞新阶段进入下一轮。
+    const fingerprintTimer = setInterval(() => {
+      const latest = this.#latest
+      if (latest && publicHostStageFingerprint(latest) !== stage) controller.abort()
+    }, 200)
+    fingerprintTimer.unref()
     const timeout = setTimeout(() => controller.abort(), this.#options.turnTimeoutMs ?? 15_000)
     const turn: HostTurn = { stage, controller, spoke: false, result: 'silent' }
     let failed = false
@@ -501,6 +509,7 @@ export class DshPublicHostActor {
     } catch {
       failed = true
     } finally {
+      clearInterval(fingerprintTimer)
       clearTimeout(timeout)
       const result = failed || (controller.signal.aborted && turn.result === 'silent') ? 'failed' : turn.result
       this.#options.onResult?.(result)

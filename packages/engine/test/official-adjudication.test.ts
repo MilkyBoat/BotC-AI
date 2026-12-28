@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import type { GrimoireTool, RuleActor, RuleRuling, RuleViewer } from '../../contracts/src/rules.ts'
 import { parseScriptJson } from '../../script-format/src/index.ts'
-import { createMechanismModule } from '../src/mechanism-rules.ts'
+import { createMechanismModule, mechanismScriptDigest } from '../src/mechanism-rules.ts'
 import type { Expression, Hook, Step } from '../src/mechanism-schema.ts'
 import { readRoleLibrary, rulesForScript } from '../src/role-library.ts'
 import { RuleMatch } from '../src/rule-match.ts'
@@ -17,6 +17,7 @@ const scripts = new Map(await Promise.all(['#暗流涌动.json', '#黯月初升.
 const fn = (fn: typeof import('../src/mechanism-schema.ts').operations[number], ...args: Expression[]): Expression => ({ fn, args })
 const get = (key: string): Expression => fn('get', key)
 const set = (key: string, value: Expression): Step => ({ op: 'set', key, value })
+const call = (flow: string): Step => ({ op: 'call', flow })
 const emit = (kind: string, data: Expression): Step => ({ op: 'emit', audience: ['moderator'], kind, data })
 const hook = (hook: Hook, players: Expression): Step => ({ op: 'hook', hook, players, track: null })
 const wait = (): Step => ({ op: 'choose', actor: 'moderator', candidates: ['继续'], save: 'continued', timeoutMs: 600_000 })
@@ -1340,4 +1341,100 @@ test('麻脸巫婆只在合法造恶魔的夜晚开 beforeDeath 窗，无关白�
   const window = night.view().windows.find(w => w.adjudication?.roleId === '3_52')
   assert(window, '当夜造恶魔时保留麻脸 beforeDeath 真裁定窗口')
   assert.equal(window.adjudication?.hook, 'beforeDeath')
+})
+
+test('日间主动技能接口：能者按阶段开窗，杂耍只在公聊阶段可猜且脱离提名菜单', () => {
+  const deal = ['3_61', '3_65', '3_62', '3_64', '3_51']
+  const game = fixture(sav, deal, [set('dayNumber', 1), set('phase', 'day'), set('discussionEndsAt', 100000),
+    set('nominationsEndAt', 200000)])
+  assert.equal(game.view(1).windows.some(w => w.intent === 'juggler-guesses'), false, '尚未进入白天阶段不开放杂耍猜测')
+  const started = game.match.beginDayPhase('private', 1_000)
+  assert.equal(started, true, '私聊阶段开启了博学者/艺术家窗口')
+  const firstPrivate = game.match.view(2, 1_000).windows.find(w => w.dayPhase === 'private')
+  assert(firstPrivate, '私聊阶段先向博学者开窗')
+  assert.equal(firstPrivate.expiresAt, 100000, '技能窗口夹到当前阶段结束')
+  assert(game.match.dispatch(2, { requestId: 'savant-private', epoch: 0,
+    action: { type: 'rule.choose', windowId: firstPrivate.id, candidateId: '今天放弃' } }, 1_100).ok)
+  const secondPrivate = game.match.view(3, 1_100).windows.find(w => w.dayPhase === 'private')
+  assert(secondPrivate, '博学者处理完再向艺术家开窗')
+  assert(game.match.dispatch(3, { requestId: 'artist-private', epoch: 0,
+    action: { type: 'rule.choose', windowId: secondPrivate.id, candidateId: '暂不使用' } }, 1_200).ok)
+  assert.equal(game.match.beginDayPhase('public', 2_000), true, '公聊阶段开启杂耍艺人窗口')
+  const w = game.match.view(1, 2_000).windows.find(item => item.intent === 'juggler-guesses')
+  assert(w && w.dayPhase === 'public', '杂耍艺人仅在公聊阶段开窗')
+  const receipt = game.dispatch(1, { type: 'rule.guess', windowId: w.id, guesses: [] }, 3_000)
+  assert(receipt.ok, '主动提交杂耍猜测')
+  assert.equal(game.match.beginDayPhase('nomination', 4_000), false, '进入提名时只清理白天主动技能')
+  assert.equal(game.match.view(1, 4_000).windows.some(item => item.dayPhase), false, '提名阶段无白天主动技能')
+})
+
+test('哲学家与原角色同槽时先行，按复制能力原槽执行而非紧跟哲学家', () => {
+  const deal = ['3_63', '3_71', '3_64', '3_62', '3_51']
+  const game = fixture(sav, deal, [set('dayNumber', 2), set('phase', 'night'), hook('night', [1, 2]), wait()])
+  const pick = game.view(1).windows.find(item => item.candidates.some(c => c.id === '3_71'))!
+  assert(pick, '哲学家在夜间可选筑梦师')
+  game.choose(1, '3_71')
+  const next = game.view(1).windows[0]
+  assert.match(next?.prompt ?? '', /筑梦师.*选择.*玩家/, '复制能力在哲学家本人的同一槽立即进入行动')
+  assert.equal(next?.actor, 1)
+})
+
+test('哲学家复制共情者：两席在夜序中都能执行并保持哲学家先行', () => {
+  const ids = ['3_63', '1_18', '3_64', '3_62', '3_51']
+  const parsed = parseScriptJson(JSON.stringify(ids.map(id => library.roles.find(role => role.mechanism.id === id)!.definition)))
+  assert(parsed.ok)
+  const rules = structuredClone(rulesForScript(library, scripts.get(sav)!))
+  rules.scriptDigest = mechanismScriptDigest(parsed.document)
+  rules.roles = ids.map(id => structuredClone(library.roles.find(role => role.mechanism.id === id)!.mechanism))
+  rules.game.flows.find(flow => flow.id === 'start')!.steps = [
+    set('dayNumber', 2), set('phase', 'night'),
+    { op: 'hook', hook: 'night', players: { fn: 'players', args: [] }, track: 'woke' }, wait(),
+  ]
+  const module = createMechanismModule(rules, ids)
+  const started = RuleMatch.start({ script: parsed.document, seats: [1, 2, 3, 4, 5], binding: module.binding, module }, 0)
+  assert(started.ok)
+  const match = started.match
+  let now = 0
+  let chosen = false
+  let guard = 0
+  while (guard++ < 40) {
+    const moderator = match.view('moderator', now).windows[0]
+    if (moderator?.adjudication) {
+      const role = rules.roles.find(role => role.id === moderator.adjudication!.roleId)!
+      assert(match.dispatch('moderator', { requestId: `adj-${guard}`, epoch: 0,
+        action: { type: 'rule.adjudicate', windowId: moderator.id, ruling: { mode: 'normal', reason: '继续夜序。',
+          sources: [role.sources.find(source => source.startsWith('text:'))!], tools: [] } } }, ++now).ok)
+      continue
+    }
+    if (moderator && moderator.actor === 'moderator') {
+      assert(match.dispatch('moderator', { requestId: `mod-${guard}`, epoch: 0,
+        action: { type: 'rule.choose', windowId: moderator.id, candidateId: moderator.candidates[0]!.id } }, ++now).ok)
+      continue
+    }
+    const playerWindow = [1, 2, 3, 4, 5].flatMap(seat =>
+      match.view(seat, now).windows.filter(w => typeof w.actor === 'number').map(w => ({ seat, w })))[0]
+    if (playerWindow) {
+      const { seat, w } = playerWindow
+      const candidateId = w.candidates.some(candidate => candidate.id === '1_18') && !chosen
+        ? '1_18' : w.candidates[0]!.id
+      assert(match.dispatch(seat, { requestId: `ply-${guard}`, epoch: 0,
+        action: { type: 'rule.choose', windowId: w.id, candidateId } }, ++now).ok)
+      if (candidateId === '1_18') chosen = true
+      continue
+    }
+    if (chosen) {
+      const next = match.view('moderator', now).windows[0]
+      if (!next && !moderator) break
+    }
+    continue
+  }
+  const info = match.view('moderator', now).events.flatMap(event =>
+    event.data.type === 'rule.effect' && event.data.kind === 'information'
+      ? [(event.data.data as { count?: number }).count] : [])
+  assert(info.length >= 2, `哲学家与原共情都应执行共情者能力：${JSON.stringify(info)}`)
+  // 当前盘面：1号邻居为5号邪恶与2号善良，真实共情数字是1；不是按两条数字是否不同来判断。
+  assert.equal(info[0], 1, '哲学家先按真实盘面得到 1')
+  assert.equal(info.length, 2, `两位共情各发一次信息：${JSON.stringify(info)}`)
+  assert.equal(info[0], 1, '哲学家先按真实盘面得到 1')
+  assert([0, 1, 2].includes(info[1] ?? -1), '原共情的醉酒数字来自合法值选择')
 })

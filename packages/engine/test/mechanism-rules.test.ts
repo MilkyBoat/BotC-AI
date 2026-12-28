@@ -390,10 +390,11 @@ test('seven-player evil setup shares teammates and three undealt bluffs only pri
     team: i === 5 ? 'minion' : i === 6 ? 'demon' : 'townsfolk' }))
   const game = fixture(definitions, definitions.map(({ id }) => role(id)),
     definitions.slice(0, 7).map(({ id }) => id), [call('minion-info'), call('demon-info')])
-  for (const id of ['role-8', 'role-9', 'role-10']) game.choose('moderator', id)
   assert.deepEqual(game.effect('evil-team', 6), { demons: [7], minions: [6] })
   assert.deepEqual(game.effect('evil-team', 7), { minions: [6] })
-  assert.deepEqual(game.effect('evil-bluffs', 7), ['role-8', 'role-9', 'role-10'])
+  const bluffs = game.effect('evil-bluffs', 7)
+  assert(Array.isArray(bluffs) && bluffs.length === 3, `应一次给出三名不在场善良角色伪装：${JSON.stringify(bluffs)}`)
+  assert(bluffs.every(id => ['role-8', 'role-9', 'role-10'].includes(String(id))))
   assert.equal(game.effect('evil-team', 1), undefined)
   assert.equal(game.effect('evil-bluffs', 6), undefined)
 })
@@ -417,17 +418,7 @@ test('官方首夜按锚点顺序注入爪牙信息与恶魔信息，且角色�
     ...role(id, id === 'role-clock' || id === 'role-twin' ? { firstNight: [emit('first-night-acted', id)] } : {}),
   })), dealt.map(({ id }) => id), [set('dayNumber', 1), set('phase', 'night'),
     { op: 'hook', hook: 'firstNight', players: expr('players'), track: 'woke' }])
-  // 主持逐个挑出三名不在场善良角色作为恶魔伪装，三个选择属于邪恶信息流内部准备。
-  let at = 0
-  for (let pick = 0; pick < 3; pick++) {
-    const window = game.match.view('moderator', at).windows[0]
-    assert(window && window.actor === 'moderator', `第 ${pick + 1} 个伪装选择应打开主持选择`)
-    const candidate = window.candidates[0]!.id
-    at += 1
-    assert(game.match.dispatch('moderator', { requestId: `bluff-${pick}`, epoch: 0,
-      action: { type: 'rule.choose', windowId: window.id, candidateId: candidate } }, at).ok)
-  }
-  game.advance(at)
+  // 伪装由固定规则一次挑出三名不在场善良角色，不再逐个打开主持选择。
   const order = game.effects().map(item => item.kind === 'first-night-acted' ? String(item.data) : item.kind)
   const minion = order.indexOf('evil-team')
   const bluff = order.indexOf('evil-bluffs')
@@ -620,4 +611,234 @@ test('提前未提交的选票不在共享思考中途公屏确认，轮到座�
   assert.equal(confirms.length, 1)
   assert.deepEqual((confirms[0]!.data as { seat: number }).seat, 4)
   assert.equal((confirms[0]!.data as { status: string }).status, 'unsubmitted')
+})
+
+test('白天主动技能脱离开日钩子：按权威阶段开窗，换阶段撤销未提交技能且不污染主流程', () => {
+  const baseSteps: Step[] = [set('dayNumber', 1), set('phase', 'day'), set('discussionEndsAt', 100_000), set('nominationsEndAt', 200_000),
+    { op: 'choose', actor: 'moderator', candidates: ['继续日间主流程'], save: 'main', timeoutMs: 600_000 }]
+  const savant = role('savant', { day: [{ op: 'choose', actor, candidates: ['拜访', '放弃'], save: 'visit', timeoutMs: 120_000 }, { op: 'if', test: expr('eq', get('visit'), '拜访'), yes: [set('savant-used', true)], no: [] }] })
+  savant.dayPhase = 'private'
+  const juggler = role('juggler', { day: [{ op: 'choose', actor, candidates: ['公开猜测', '跳过'], save: 'juggles', timeoutMs: 120_000 }] })
+  juggler.dayPhase = 'public'
+  const parsed = parseScriptJson(JSON.stringify([
+    { id: 'savant', name: 'savant', team: 'townsfolk', ability: '测试' },
+    { id: 'juggler', name: 'juggler', team: 'townsfolk', ability: '测试' },
+    { id: 'demon', name: 'demon', team: 'demon', ability: '测试' }, { id: 'a', name: 'a', team: 'townsfolk', ability: '测试' }, { id: 'b', name: 'b', team: 'townsfolk', ability: '测试' },
+  ]))
+  assert(parsed.ok)
+  const game = structuredClone(base)
+  game.flows.find(flow => flow.id === 'start')!.steps = baseSteps
+  const module = createMechanismModule({ format: 'mechanism-rules/1', scriptDigest: mechanismScriptDigest(parsed.document),
+    inputs: ['script:fixture.json'], game, roles: [savant, juggler, role('demon'), role('a'), role('b')] }, ['savant', 'juggler', 'demon', 'a', 'b'])
+  const started = RuleMatch.start({ script: parsed.document, seats: [1, 2, 3, 4, 5], binding: module.binding, module }, 0)
+  assert(started.ok)
+  const match = started.match
+  assert.equal(match.view('moderator', 0).windows.some(w => w.dayPhase), false, '未进入白天阶段前不开放主动技能')
+  const mainWindow = match.view('moderator', 0).windows[0]!
+  assert.equal(match.beginDayPhase('private', 1_000), true)
+  const open = match.view(1, 1_000).windows.find(w => w.dayPhase === 'private')
+  assert(open, '私聊阶段向博学者开窗')
+  assert.equal(open.expiresAt, 100_000, '窗口期限夹到当前阶段结束')
+  assert(match.dispatch(1, { requestId: 'private-open', epoch: 0, action: { type: 'rule.choose', windowId: open.id, candidateId: '拜访' } }, 2_000).ok)
+  const restored = match.view('moderator', 2_000).windows.find(w => w.candidates.some(c => c.id === '继续日间主流程'))
+  assert(restored, '主日流程窗口在技能结束后恢复')
+  assert.notEqual(restored.id, mainWindow.id, '恢复的主日窗口改用新 ID')
+  assert.equal(match.beginDayPhase('public', 3_000), true)
+  assert.equal(match.view(1, 3_000).windows.some(w => w.dayPhase === 'private'), false, '换阶段后旧私聊窗口撤销')
+  const publicWindow = match.view(2, 3_000).windows.find(w => w.dayPhase === 'public')
+  assert(publicWindow, '公聊阶段向杂耍艺人开窗')
+  assert.equal(match.dispatch(2, { requestId: 'public-open', epoch: 0, action: { type: 'rule.choose', windowId: publicWindow.id, candidateId: '跳过' } }, 3_100).ok, true)
+  assert.equal(match.beginDayPhase('nomination', 4_000), false)
+  assert.equal(match.view(2, 4_000).windows.some(w => w.dayPhase), false, '提名阶段不保留白天主动技能')
+  assert(match.view('moderator', 4_000).windows.some(w => w.candidates.some(c => c.id === '继续日间主流程')))
+})
+
+test('白天主动技能跨阶段截止：提交返回失败且不写入答案或消耗技能', () => {
+  const savant = role('savant', { day: [
+    { op: 'choose', actor, candidates: ['私下拜访', '放弃'], save: 'visit', timeoutMs: 120_000 },
+    { op: 'if', test: expr('eq', get('visit'), '私下拜访'), yes: [set('savant-used', true)], no: [] },
+  ] })
+  savant.dayPhase = 'private'
+  const parsed = parseScriptJson(JSON.stringify([
+    { id: 'savant', name: 'savant', team: 'townsfolk', ability: '测试' },
+    { id: 'demon', name: 'demon', team: 'demon', ability: '测试' }, { id: 'a', name: 'a', team: 'townsfolk', ability: '测试' }, { id: 'b', name: 'b', team: 'townsfolk', ability: '测试' },
+  ]))
+  assert(parsed.ok)
+  const game = structuredClone(base)
+  game.flows.find(flow => flow.id === 'start')!.steps = [set('dayNumber', 1), set('phase', 'day'), set('discussionEndsAt', 10_000), set('nominationsEndAt', 20_000),
+    { op: 'choose', actor: 'moderator', candidates: ['继续日间主流程'], save: 'main', timeoutMs: 600_000 }]
+  const module = createMechanismModule({ format: 'mechanism-rules/1', scriptDigest: mechanismScriptDigest(parsed.document),
+    inputs: ['script:fixture.json'], game, roles: [savant, role('demon'), role('a'), role('b')] }, ['savant', 'demon', 'a', 'b'])
+  const started = RuleMatch.start({ script: parsed.document, seats: [1, 2, 3, 4], binding: module.binding, module }, 0)
+  assert(started.ok)
+  const match = started.match
+  assert.equal(match.beginDayPhase('private', 0), true)
+  const window = match.view(1, 0).windows.find(w => w.dayPhase === 'private')!
+  assert.equal(match.dispatch(1, { requestId: 'late-day-skill', epoch: 0, action: { type: 'rule.choose', windowId: window.id, candidateId: '私下拜访' } }, 10_000).ok, false, '阶段截止后提交失败')
+  assert.equal(match.beginDayPhase('public', 10_000), false)
+  assert.equal(match.view(1, 10_000).windows.some(w => w.dayPhase === 'private'), false)
+})
+
+
+test('哲学家复制顺序按原槽重排：顺位 5→8→10，场上有 8 时复制先于原 8', () => {
+  const definitions = [
+    { id: '3_63', team: 'townsfolk', ability: '测试', otherNight: 2 },
+    { id: 'r5', team: 'townsfolk', ability: '测试', otherNight: 5 },
+    { id: 'r8', team: 'townsfolk', ability: '测试', otherNight: 8 },
+    { id: 'r10', team: 'townsfolk', ability: '测试', otherNight: 10 },
+    { id: 'demon', team: 'demon', ability: '测试', otherNight: 1 },
+  ]
+  const parsed = parseScriptJson(JSON.stringify(definitions.map(d => ({ ...d, name: d.id }))))
+  assert(parsed.ok)
+  const philosopher = role('3_63', {
+    night: [
+      { op: 'choose', actor, candidates: ['r8'], save: '3_63:1:selected', timeoutMs: 10_000 },
+      { op: 'ability', target: actor, role: get('3_63:1:selected') },
+      { op: 'schedule', target: actor, hook: 'night' },
+    ],
+  })
+  const acted = (roleId: string): RoleMechanism => role(roleId, { night: [emit('acted-' + roleId, actor)] })
+  const rules = structuredClone(base)
+  rules.flows.find(flow => flow.id === 'start')!.steps = [
+    set('dayNumber', 2), set('phase', 'night'),
+    { op: 'hook', hook: 'night', players: expr('players'), track: 'woke' },
+    { op: 'choose', actor: 'moderator', candidates: ['继续'], save: 'continued', timeoutMs: 600_000 },
+  ]
+  const module = createMechanismModule({ format: 'mechanism-rules/1', scriptDigest: mechanismScriptDigest(parsed.document),
+    inputs: ['script:fixture.json'], game: rules,
+    roles: [philosopher, acted('r5'), acted('r8'), acted('r10'), role('demon')] }, definitions.map(item => item.id))
+  const started = RuleMatch.start({ script: parsed.document, seats: [1, 2, 3, 4, 5], binding: module.binding, module }, 0)
+  assert(started.ok)
+  const match = started.match
+  let now = 0
+  const pick = match.view(1, now).windows.find(w => w.candidates.some(c => c.id === 'r8'))!
+  assert(match.dispatch(1, { requestId: 'phil-pick', epoch: 0,
+    action: { type: 'rule.choose', windowId: pick.id, candidateId: 'r8' } }, ++now).ok)
+  const actedOrder = match.view('moderator', now).events.flatMap(event => {
+    if (event.data.type !== 'rule.effect') return []
+    const kind = event.data.kind
+    return kind.startsWith('acted-') ? [{ kind, actor: event.data.data }] : []
+  })
+  assert.deepEqual(actedOrder.map(item => [item.kind, item.actor]), [
+    ['acted-r5', 2], ['acted-r8', 1], ['acted-r8', 3], ['acted-r10', 4],
+  ], '按 5→复制8→原8→10 执行')
+})
+
+test('哲学家复制未在场角色仍在原顺位槽执行：5→8→10 不缺 8', () => {
+  const definitions = [
+    { id: '3_63', team: 'townsfolk', ability: '测试', otherNight: 2 },
+    { id: 'r5', team: 'townsfolk', ability: '测试', otherNight: 5 },
+    { id: 'r10', team: 'townsfolk', ability: '测试', otherNight: 10 },
+    { id: 'r8', team: 'townsfolk', ability: '测试', otherNight: 8 },
+    { id: 'demon', team: 'demon', ability: '测试', otherNight: 1 },
+  ]
+  const parsed = parseScriptJson(JSON.stringify(definitions.map(d => ({ ...d, name: d.id }))))
+  assert(parsed.ok)
+  const philosopher = role('3_63', {
+    night: [
+      { op: 'choose', actor, candidates: ['r8'], save: '3_63:1:selected', timeoutMs: 10_000 },
+      { op: 'ability', target: actor, role: get('3_63:1:selected') },
+      { op: 'schedule', target: actor, hook: 'night' },
+    ],
+  })
+  const acted = (roleId: string): RoleMechanism => role(roleId, { night: [emit('acted-' + roleId, actor)] })
+  const rules = structuredClone(base)
+  rules.flows.find(flow => flow.id === 'start')!.steps = [
+    set('dayNumber', 2), set('phase', 'night'),
+    { op: 'hook', hook: 'night', players: expr('players'), track: 'woke' },
+    { op: 'choose', actor: 'moderator', candidates: ['继续'], save: 'continued', timeoutMs: 600_000 },
+  ]
+  // r8 在规则池但不在发牌阵容中（由角色能力选择后克隆使用）。
+  const module = createMechanismModule({ format: 'mechanism-rules/1', scriptDigest: mechanismScriptDigest(parsed.document),
+    inputs: ['script:fixture.json'], game: rules,
+    roles: [philosopher, acted('r5'), acted('r10'), acted('r8'), role('demon')] }, ['3_63', 'r5', 'r10', 'demon'])
+  const started = RuleMatch.start({ script: parsed.document, seats: [1, 2, 3, 4], binding: module.binding, module }, 0)
+  assert(started.ok)
+  const match = started.match
+  let now = 0
+  const pick = match.view(1, now).windows.find(w => w.candidates.some(c => c.id === 'r8'))!
+  assert(match.dispatch(1, { requestId: 'phil-copy', epoch: 0,
+    action: { type: 'rule.choose', windowId: pick.id, candidateId: 'r8' } }, ++now).ok)
+  const actedOrder = match.view('moderator', now).events.flatMap(event => {
+    if (event.data.type !== 'rule.effect') return []
+    const kind = event.data.kind
+    return kind.startsWith('acted-') ? [{ kind, actor: event.data.data }] : []
+  })
+  assert.deepEqual(actedOrder.map(item => [item.kind, item.actor]), [
+    ['acted-r5', 2], ['acted-r8', 1], ['acted-r10', 3],
+  ], '未在场角色复制能力仍按原顺位 8 执行')
+})
+
+test('白天两个角色都可提交：A 完成后 B 仍在，切阶段后 A 的已用状态不回滚', () => {
+  const definitions = [
+    { id: 'savant', team: 'townsfolk', ability: '测试' },
+    { id: 'observer', team: 'townsfolk', ability: '测试' },
+    { id: 'reporter', team: 'townsfolk', ability: '测试' },
+    { id: 'demon', team: 'demon', ability: '测试' },
+  ]
+  const parsed = parseScriptJson(JSON.stringify(definitions.map(d => ({ ...d, name: d.id }))))
+  assert(parsed.ok)
+  const savant = role('savant', { day: [
+    { op: 'choose', actor, candidates: ['拜访', '放弃'], save: 'visit', timeoutMs: 10_000 },
+    { op: 'if', test: expr('eq', get('visit'), '拜访'), yes: [set('savant-used', true)], no: [] },
+  ] })
+  savant.dayPhase = 'private'
+  const observer = role('observer', { day: [{ op: 'choose', actor, candidates: ['继续', '放弃'], save: 'obs', timeoutMs: 10_000 }] })
+  observer.dayPhase = 'private'
+  const reporter = role('reporter', { day: [emit('savant-check', get('savant-used'))] })
+  reporter.dayPhase = 'public'
+  const rules = structuredClone(base)
+  rules.flows.find(flow => flow.id === 'start')!.steps = [
+    set('dayNumber', 1), set('phase', 'day'), set('discussionEndsAt', 100_000), set('nominationsEndAt', 200_000),
+    { op: 'choose', actor: 'moderator', candidates: ['继续日间主流程'], save: 'main', timeoutMs: 600_000 },
+  ]
+  const module = createMechanismModule({ format: 'mechanism-rules/1', scriptDigest: mechanismScriptDigest(parsed.document),
+    inputs: ['script:fixture.json'], game: rules, roles: [savant, observer, reporter, role('demon')] }, definitions.map(d => d.id))
+  const started = RuleMatch.start({ script: parsed.document, seats: [1, 2, 3, 4], binding: module.binding, module }, 0)
+  assert(started.ok)
+  const match = started.match
+  assert.equal(match.beginDayPhase('private', 1_000), true)
+  const aWindow = match.view(1, 1_000).windows.find(w => w.dayPhase === 'private')!
+  assert(match.dispatch(1, { requestId: 'a-submit', epoch: 0,
+    action: { type: 'rule.choose', windowId: aWindow.id, candidateId: '拜访' } }, 1_100).ok)
+  const bWindow = match.view(2, 1_100).windows.find(w => w.dayPhase === 'private')
+  assert(bWindow, 'A 完成后 B 仍拿到技能入口')
+  assert.equal(match.beginDayPhase('public', 2_000), true)
+  assert.equal(match.view(2, 2_000).windows.some(w => w.dayPhase === 'private'), false, '切阶段后 B 的未完成窗口撤销')
+  const checks = match.view('moderator', 2_000).events.flatMap(event =>
+    event.data.type === 'rule.effect' && event.data.kind === 'savant-check' ? [event.data.data] : [])
+  assert(checks.includes(true), `A 已完成的状态不应因阶段切换回滚：${JSON.stringify(checks)}`)
+})
+
+test('白天同阶段 B 可先提交，不覆盖 A 的在途窗口；A 之后仍可完成', () => {
+  const definitions = [
+    { id: 'first', team: 'townsfolk', ability: '测试' },
+    { id: 'second', team: 'townsfolk', ability: '测试' },
+    { id: 'demon', team: 'demon', ability: '测试' },
+  ]
+  const parsed = parseScriptJson(JSON.stringify(definitions.map(d => ({ ...d, name: d.id }))))
+  assert(parsed.ok)
+  const first = role('first', { day: [{ op: 'choose', actor, candidates: ['提交', '放弃'], save: 'first', timeoutMs: 10_000 }, emit('first-done', actor)] })
+  first.dayPhase = 'private'
+  const second = role('second', { day: [{ op: 'choose', actor, candidates: ['提交', '放弃'], save: 'second', timeoutMs: 10_000 }, emit('second-done', actor)] })
+  second.dayPhase = 'private'
+  const rules = structuredClone(base)
+  rules.flows.find(flow => flow.id === 'start')!.steps = [
+    set('dayNumber', 1), set('phase', 'day'), set('discussionEndsAt', 100_000), set('nominationsEndAt', 200_000),
+    { op: 'choose', actor: 'moderator', candidates: ['继续日间主流程'], save: 'main', timeoutMs: 600_000 },
+  ]
+  const module = createMechanismModule({ format: 'mechanism-rules/1', scriptDigest: mechanismScriptDigest(parsed.document),
+    inputs: ['script:fixture.json'], game: rules, roles: [first, second, role('demon')] }, definitions.map(d => d.id))
+  const started = RuleMatch.start({ script: parsed.document, seats: [1, 2, 3], binding: module.binding, module }, 0)
+  assert(started.ok)
+  const match = started.match
+  assert.equal(match.beginDayPhase('private', 1_000), true)
+  const a = match.view(1, 1_000).windows.find(w => w.dayPhase === 'private')!
+  const b = match.view(2, 1_000).windows.find(w => w.dayPhase === 'private')!
+  assert(a && b, '两个角色同时获得各自独立入口')
+  assert(match.dispatch(2, { requestId: 'b-first', epoch: 0,
+    action: { type: 'rule.choose', windowId: b.id, candidateId: '提交' } }, 1_100).ok)
+  assert(match.view(1, 1_100).windows.some(w => w.id === a.id), 'A 的原窗口未被 B 提交覆盖')
+  assert(match.dispatch(1, { requestId: 'a-next', epoch: 0,
+    action: { type: 'rule.choose', windowId: a.id, candidateId: '提交' } }, 1_200).ok)
 })

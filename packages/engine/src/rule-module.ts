@@ -1,6 +1,6 @@
 import { isRuleId } from '../../contracts/src/rules.ts'
 import type { AdjudicationRejection } from '../../contracts/src/index.ts'
-import type { Json, RuleAudience, RuleEffectEvent, RuleRuling, RuleWindow } from '../../contracts/src/rules.ts'
+import type { Json, RuleAudience, RuleDayPhase, RuleEffectEvent, RuleRuling, RuleWindow } from '../../contracts/src/rules.ts'
 import type { ScriptDocument } from '../../script-format/src/index.ts'
 
 export interface RuleBinding {
@@ -61,6 +61,8 @@ export interface RuleModule<State> {
   daySummary?(state: State): { publicAlive: number[]; nominators: number[]; pendingExecution: number | null }
   /** 房间在自由讨论结束、真正开放提名时重算当天引擎计时，返回新的提名截止。 */
   reanchorDay?(state: State, now: number): number | null
+  /** 房间进入开日私聊、公聊或提名时调用；引擎只在该阶段开启对应白天主动技能。 */
+  beginDayPhase?(state: State, phase: RuleDayPhase, now: number): RuleTransition<State> | null
 }
 
 export interface RuleMatchConfig<State> extends RuleSetup {

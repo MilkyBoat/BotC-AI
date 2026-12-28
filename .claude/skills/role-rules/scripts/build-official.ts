@@ -381,6 +381,8 @@ function applyPhilosopherAuto(library: RoleLibrary) {
   role.mechanism.steps.night.push(when(granted, [
     ...grantSteps(),
     when(fn('roleActsNight', selected), [{ op: 'schedule', target: who, hook: 'night' }]),
+    when(fn('and', fn('not', fn('roleActsNight', selected)), fn('roleActsFirstNight', selected)),
+      [{ op: 'schedule', target: who, hook: 'firstNight' }]),
   ]))
   role.mechanism.assumptions = ['候选包含规则池中其他镇民和外来者，无论是否在场。暂不使用或超时均保留选择机会。选定后由引擎挂载能力并对在场同角色施加 source-active 醉酒；不改变真实角色和阵营。']
   role.mechanism.adjudication.autoHooks = ['firstNight', 'night']
@@ -820,6 +822,10 @@ export async function buildOfficialLibrary() {
   applyArtistAuto(library)
   applyJugglerAuto(library)
   applyTwinAuto(library)
+  for (const [id, phase] of [['3_62', 'private'], ['3_65', 'private'], ['3_61', 'public'], ['1_12', 'public']] as const) {
+    const role = library.roles.find(item => item.mechanism.id === id)
+    if (role) role.mechanism.dayPhase = phase
+  }
   await saveLibrary('./data/rule/roles.json', readRoleLibrary(library))
   const standard = library.roles.filter(role => role.definition.team !== 'traveler')
   const coverage = { libraryVersion: libraryVersion(library), roles: library.roles.length,

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import { TableRoom } from '../src/table.ts'
+import type { TableProfile } from '../src/table.ts'
 import { createMechanismModule, mechanismScriptDigest, readBaseMechanisms } from '../../engine/src/mechanism-rules.ts'
 import type { MechanismRules } from '../../engine/src/mechanism-schema.ts'
 import { RuleMatch } from '../../engine/src/rule-match.ts'
@@ -279,4 +280,198 @@ test('真实房间接受杂耍艺人 rule.guess，经 aiCommand 与普通 comman
   const accepted = room.aiCommand(1, { requestId: 'guess-ok', epoch: 0, action: { type: 'rule.guess', windowId: window.id, guesses } }, now)
   assert(accepted.ok, JSON.stringify(accepted))
   assert(room.view(1, now).rule!.windows.some(item => item.intent === 'juggler-guesses') === false)
+})
+
+test('结束私聊只表示不再主动发起：别人仍能发来私聊，发送方列表含已结束席位，接收方不再获得发送机会', () => {
+  let now = 10_000
+  const room = new TableRoom('ABCDEF', '私聊收件', profile(), true)
+  assert(room.startAllAi(now))
+  const firstOpp = room.aiView(1, now).agentConversation!
+  assert(firstOpp.actions.some(action => action.type === 'chat.private' && action.seat === 2))
+  assert(room.command(2, { requestId: 'end-private-2', epoch: 0, action: { type: 'chat.end', stage: 'private' } }, now).ok)
+  assert.deepEqual(room.view(1, now).day?.privateEnded, [2])
+  // 2号结束后不能再主动发
+  assert.equal(room.command(2, { requestId: 'send-after-end', epoch: 0, action: { type: 'chat.private', seat: 1, text: '不再主动' } }, now).ok, false)
+  // 1号仍可直接发给已结束私聊的2号，到达2号视图，不因此给2号新发送机会
+  assert(room.command(1, { requestId: 'send-to-ended', epoch: 0, action: { type: 'chat.private', seat: 2, text: '仍可收信' } }, now).ok)
+  assert(room.view(2, now).events.some(event => event.kind === 'chat.private' && event.from === 1 && event.text === '仍可收信'))
+  assert.equal(room.aiView(2, now).agentConversation, undefined, '已结束席位仍可收信但不重新获得发送机会')
+  // 1号自己的私聊机会里仍列出2号作为收信人
+  const oneOpp = room.aiView(1, now).agentConversation
+  assert(oneOpp?.actions.some(action => action.type === 'chat.private' && action.seat === 2))
+})
+
+test('阶段硬截止：到半点仍在私聊的机会立即失效，模型提交旧动作被拒；新阶段公聊机会不受旧请求拖累', () => {
+  let now = 10_000
+  const room = new TableRoom('ABCDEF', '硬截止', profile(), true)
+  assert(room.startAllAi(now))
+  const day = room.view(1, now).day!
+  const oldOpp = room.aiView(1, now).agentConversation!
+  now = day.publicStartsAt
+  room.tick(now)
+  assert.equal(room.view(1, now).day?.stage, 'poll')
+  // 旧私聊机会即使原样送到服务端也被拒绝（硬截止）
+  assert.equal(room.aiConversationCommand(1, { requestId: 'stale-private', epoch: 0,
+    opportunityId: oldOpp.id, action: { type: 'chat.private', seat: 2, text: '迟到' } }, now).ok, false)
+  assert.notEqual(room.aiView(1, now).agentConversation?.id, oldOpp.id)
+  // 新阶段公聊轮询机会即刻可用，不等待旧机会自然过期
+  const pollOpp = room.aiView(1, now).agentConversation
+  assert(pollOpp)
+  assert(pollOpp.actions.some(action => action.type === 'chat.public'))
+})
+
+test('房间在开日、切公聊、进提名调用 beginDayPhase，dayPhase 窗口只在对应阶段可见且可提交', () => {
+  const phases: string[] = []
+  let now = 50_000
+  let windows: import('../../contracts/src/rules.ts').RuleWindow[] = []
+  const publicEvents = [
+    { cursor: 1, data: { type: 'rule.effect' as const, kind: 'phase', data: {
+      phase: 'day', day: 1, dayStartAt: now, publicStartsAt: now + 15_000,
+      discussionEndsAt: now + 30_000, nominationsEndAt: now + 30_000,
+    } } },
+  ]
+  const startWindow = (id: string, phase: 'private' | 'public') => ({
+    id, actor: 1, expiresAt: now + 30_000, dayPhase: phase, prompt: '白天主动技能',
+    candidates: [{ id: '使用', label: '使用' }, { id: '放弃', label: '放弃' }],
+  })
+  const profile: TableProfile = {
+    title: '日间接线', seats: [1, 2, 3],
+    start() {
+      return {
+        dispatch(_actor: unknown, input: unknown) {
+          const record = input as { requestId: string; action: { type: string; windowId?: string; candidateId?: string } }
+          if (record.action.type === 'rule.choose') {
+            const target = windows.find(item => item.id === record.action.windowId)
+            if (!target || !record.action.candidateId || !target.candidates.some(item => item.id === record.action.candidateId)) {
+              return { ok: false as const, code: 'NOT_ALLOWED' as const, requestId: record.requestId }
+            }
+            windows = windows.filter(item => item !== target)
+            return { ok: true as const, requestId: record.requestId, replayed: false }
+          }
+          return { ok: true as const, requestId: record.requestId, replayed: false }
+        },
+        view(_viewer: number) {
+          return { viewer: 1, epoch: 0, cursor: 0, events: [], windows }
+        },
+        publicView: () => ({ cursor: 1, events: publicEvents }),
+        get nextDeadline() { return null },
+        get pendingWindow() { return null },
+        lastChoice: () => null,
+        setExpiryHold() {},
+        daySummary: () => ({ publicAlive: [1, 2, 3], nominators: [], pendingExecution: null }),
+        reanchorDay: (value: number) => value + 15_000,
+        grimoireSnapshot: () => null,
+        stop: () => false,
+        beginDayPhase(phase: 'private' | 'public' | 'nomination', _at: number) {
+          phases.push(phase)
+          if (phase === 'private') windows = [startWindow('private-skill', 'private')]
+          else if (phase === 'public') windows = [startWindow('public-skill', 'public')]
+          else windows = []
+          return true
+        },
+      }
+    },
+  }
+  const room = new TableRoom('ABCDEF', '日间接线', profile, true)
+  assert(room.startAllAi(now))
+  assert.deepEqual(phases, ['private'], '开日进入私聊时通知规则层')
+  let windowsInView = room.view(1, now).rule!.windows
+  assert.deepEqual(windowsInView.map(item => item.id), ['private-skill'])
+  assert.equal(room.aiView(1, now).agentConversation?.expiresAt !== undefined, true, '主动技能窗口不挤掉私聊对话机会')
+  // 私聊阶段可正常提交主动技能
+  assert(room.command(1, { requestId: 'use-private', epoch: 0, action: { type: 'rule.choose', windowId: 'private-skill', candidateId: '使用' } }, now).ok)
+  assert.equal(room.view(1, now).rule!.windows.length, 0)
+  // 到半点切公聊
+  now = publicEvents[0]!.data.data.publicStartsAt
+  room.tick(now)
+  assert.deepEqual(phases, ['private', 'public'])
+  assert.deepEqual(room.view(1, now).rule!.windows.map(item => item.id), ['public-skill'])
+  // 公聊阶段私聊主动技能不再出现也不可提交（即使旧窗口 id 被重放）
+  windows = [startWindow('old-private', 'private')]
+  assert.equal(room.view(1, now).rule!.windows.some(item => item.id === 'old-private'), false)
+  assert.equal(room.command(1, { requestId: 'late-private', epoch: 0, action: { type: 'rule.choose', windowId: 'old-private', candidateId: '使用' } }, now).ok, false)
+  windows = [startWindow('public-skill', 'public')]
+  // 到总点进入提名：公聊主动技能隐藏并拒绝
+  now = publicEvents[0]!.data.data.discussionEndsAt
+  room.tick(now)
+  assert.deepEqual(phases, ['private', 'public', 'nomination'])
+  assert.equal(room.view(1, now).rule!.windows.some(item => item.dayPhase), false)
+  assert.equal(room.command(1, { requestId: 'late-public-skill', epoch: 0, action: { type: 'rule.choose', windowId: 'public-skill', candidateId: '使用' } }, now).ok, false)
+})
+
+test('主持裁定卡住不阻房间进公聊/提名：阶段切换后旧 dayPhase 主持窗口隐藏，迟到提交被拒', () => {
+  let now = 80_000
+  let moderatorWindow: import('../../contracts/src/rules.ts').RuleWindow | null = null
+  const phases: string[] = []
+  const publicEvents = [
+    { cursor: 1, data: { type: 'rule.effect' as const, kind: 'phase', data: {
+      phase: 'day', day: 1, dayStartAt: now, publicStartsAt: now + 15_000,
+      discussionEndsAt: now + 30_000, nominationsEndAt: now + 30_000,
+    } } },
+  ]
+  let dispatched = false
+  const profile: TableProfile = {
+    title: '主持不阻塞', seats: [1, 2, 3],
+    start() {
+      return {
+        dispatch(_actor: unknown, input: unknown) {
+          const record = input as { requestId: string; action: { type: string } }
+          if (record.action.type === 'rule.adjudicate') {
+            if (!moderatorWindow) return { ok: false as const, code: 'NOT_ALLOWED' as const, requestId: record.requestId }
+            dispatched = true
+            moderatorWindow = null
+            return { ok: true as const, requestId: record.requestId, replayed: false }
+          }
+          return { ok: true as const, requestId: record.requestId, replayed: false }
+        },
+        view(viewer: number | 'moderator') {
+          return { viewer, epoch: 0, cursor: 0, events: [],
+            windows: viewer === 'moderator' && moderatorWindow ? [moderatorWindow] : [] }
+        },
+        publicView: () => ({ cursor: 1, events: publicEvents }),
+        get nextDeadline() { return moderatorWindow?.expiresAt ?? null },
+        get pendingWindow() { return moderatorWindow },
+        lastChoice: () => null,
+        setExpiryHold() {},
+        daySummary: () => ({ publicAlive: [1, 2, 3], nominators: [], pendingExecution: null }),
+        reanchorDay: (value: number) => value + 15_000,
+        grimoireSnapshot: () => null,
+        stop: () => false,
+        beginDayPhase(phase: 'private' | 'public' | 'nomination') {
+          phases.push(phase)
+          if (phase === 'private') {
+            moderatorWindow = {
+              id: 'private-adjudication', actor: 'moderator', expiresAt: now + 300_000,
+              dayPhase: 'private', candidates: [], prompt: '技能裁定',
+              adjudication: { seat: 1, roleId: 'fixture', hook: 'day', rules: '规则', reminders: [], sources: ['fixture'] },
+            }
+          } else {
+            moderatorWindow = null
+          }
+          return true
+        },
+      }
+    },
+  }
+  const room = new TableRoom('ABCDEF', '主持不阻塞', profile, true)
+  assert(room.startAllAi(now))
+  assert.equal(room.adjudicatorView(now)?.windows[0]?.id, 'private-adjudication')
+  // 主持迟迟未提交（模拟模型挂起），房间时钟仍按半点推进到公聊
+  now = publicEvents[0]!.data.data.publicStartsAt
+  assert(room.tick(now))
+  assert.deepEqual(phases, ['private', 'public'])
+  assert.equal(room.view(1, now).day?.stage, 'poll')
+  assert.equal(room.adjudicatorView(now)?.windows.some(window => window.id === 'private-adjudication'), false)
+  // 迟到的私聊阶段主持裁定被拒绝，不写回执也不触发 dispatch
+  const late = room.adjudicatorCommand({ requestId: 'late-judge', epoch: 0,
+    action: { type: 'rule.adjudicate', windowId: 'private-adjudication',
+      ruling: { mode: 'normal', reason: '迟到', sources: ['fixture'], tools: [] } } }, now)
+  assert.equal(late.ok, false)
+  assert.equal(['WRONG_PHASE', 'NOT_ALLOWED'].includes(late.code ?? ''), true)
+  assert.equal(dispatched, false)
+  // 到总点仍能正常进提名
+  now = publicEvents[0]!.data.data.discussionEndsAt
+  assert(room.tick(now))
+  assert.equal(room.view(1, now).day?.stage, 'nomination')
+  assert.deepEqual(phases, ['private', 'public', 'nomination'])
 })

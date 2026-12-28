@@ -1592,3 +1592,200 @@ test('私聊多席并发且同席串行：每家会话各自保留单聊说明�
     await runtime.close()
   }
 })
+
+test('阶段转换硬截止：旧私聊机会失效时立即取消挂起模型，不提交迟到动作，下一轮直接取得公聊新机会', { timeout: 8000 }, async () => {
+  const player = fakeRoom(2)
+  player.setDay({
+    day: 1, stage: 'private', publicStartsAt: Date.now() + 30_000,
+    discussionEndsAt: Date.now() + 60_000, nominationsEndsAt: Date.now() + 60_000,
+    remainingNominators: [1, 2, 3], pendingExecution: null,
+  })
+  let conversationId = 'private-2'
+  player.setConversation({ id: conversationId, expiresAt: Date.now() + 20_000,
+    actions: [{ type: 'chat.private', seat: 1 }, { type: 'chat.end', stage: 'private' }] })
+  let started = () => {}
+  const firstStarted = new Promise<void>(resolve => { started = resolve })
+  let cancelled = false
+  const requests: GenerateOptions[] = []
+  const runtime = await createDshRoomRuntime({
+    model: 'fixture',
+    adapter: new DshSyntheticAdapter(options => {
+      requests.push(options)
+      if (requests.length === 1) {
+        started()
+        return new Promise(resolve => options.signal!.addEventListener('abort', () => {
+          cancelled = true
+          resolve({ name: 'botc_chat', args: { choice: 'chat.private:1', text: '迟到的私聊' } })
+        }, { once: true }))
+      }
+      return { name: 'botc_chat', args: { choice: 'chat.public', text: '公聊结论' } }
+    }),
+  })
+  try {
+    const actor = runtime.bind({ port: player.port })
+    await actor.poll()
+    await firstStarted
+    // 到半点切公聊：旧私聊机会失效，新的公聊轮询机会出现
+    player.setDay({
+      day: 1, stage: 'poll', publicStartsAt: Date.now() - 1,
+      discussionEndsAt: Date.now() + 30_000, nominationsEndsAt: Date.now() + 60_000,
+      remainingNominators: [1, 2, 3], pendingExecution: null,
+      speechTurn: { seat: 2, deadline: Date.now() + 20_000 },
+    })
+    conversationId = 'poll-2'
+    player.setConversation({ id: conversationId, expiresAt: Date.now() + 20_000,
+      actions: [{ type: 'chat.public' }, { type: 'speech.skip' }] })
+    // 下一次 poll 发现旧机会已失效，立即 abort；否则模型会一直挂到旧 expiresAt
+    await actor.poll()
+    const cancelStart = Date.now()
+    await actor.whenIdle()
+    assert.equal(cancelled, true, '旧私聊模型被立即取消')
+    assert(Date.now() - cancelStart < 1000, '取消不等待旧窗口剩余 20 秒')
+    const noSocial = [...player.social]
+    assert.deepEqual(noSocial, [], '迟到私聊不提交')
+    // 同一席继续取新阶段公聊机会，不被旧请求阻塞
+    await actor.poll()
+    await actor.whenIdle()
+    assert.equal(requests.length, 2, '新阶段立即产生新模型请求')
+    assert.deepEqual(player.social.map(command => command.action), [{ type: 'chat.public', text: '公聊结论' }])
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('硬窗口截止由运行时定时器触发取消：挂起模型不超过窗口 expiresAt，且不向房间报主动动作', { timeout: 5000 }, async () => {
+  const player = fakeRoom(2, {
+    id: 'short-window', actor: 2, expiresAt: Date.now() + 80,
+    candidates: [{ id: 'valid', label: '合法选项' }],
+  })
+  let cancelled = false
+  const runtime = await createDshRoomRuntime({
+    model: 'fixture',
+    adapter: new DshSyntheticAdapter(options => new Promise(resolve => {
+      options.signal?.addEventListener('abort', () => { cancelled = true; resolve(undefined) }, { once: true })
+    })),
+  })
+  try {
+    const actor = runtime.bind({ port: player.port })
+    const began = Date.now()
+    await actor.poll()
+    await actor.whenIdle()
+    assert.equal(cancelled, true, '窗口到期触发取消')
+    assert(Date.now() - began < 1500)
+    assert.deepEqual(player.commands, [], '到期不提交任何动作')
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('白天主动技能窗口带 dayPhase 与阶段提示，并与私聊对话机会并存；主持裁定提示包含醉毒取有利邪恶与伪装可行性', { timeout: 6000 }, async () => {
+  const player = fakeRoom(2, {
+    id: 'artist-private', actor: 2, expiresAt: Date.now() + 30_000,
+    intent: 'artist-question', speech: true, dayPhase: 'private',
+    candidates: [{ id: '私下提问', label: '私下提问' }, { id: '暂不使用', label: '暂不使用' }],
+    prompt: '私下询问说书人一个是非问题',
+  })
+  player.setDay({
+    day: 1, stage: 'private', publicStartsAt: Date.now() + 30_000,
+    discussionEndsAt: Date.now() + 60_000, nominationsEndsAt: Date.now() + 60_000,
+    remainingNominators: [1, 2, 3], pendingExecution: null,
+  })
+  player.setConversation({ id: 'private-2', expiresAt: Date.now() + 20_000,
+    actions: [{ type: 'chat.private', seat: 1 }, { type: 'chat.end', stage: 'private' }] })
+  const requests: GenerateOptions[] = []
+  const runtime = await createDshRoomRuntime({
+    model: 'fixture',
+    adapter: new DshSyntheticAdapter(options => {
+      requests.push(options)
+      return { name: 'botc_choose', args: { candidateId: '暂不使用' } }
+    }),
+  })
+  try {
+    const actor = runtime.bind({ port: player.port })
+    await actor.poll(); await actor.whenIdle()
+    const text = JSON.stringify(requests[0]?.messages)
+    assert.match(text, /白天主动技能窗口（仅在本日私聊阶段可用/)
+    assert.match(text, /dayPhase/)
+    // 房间快照里规则窗口与私聊对话机会并存，不因有主动技能丢掉对话机会
+    const snapshot = await player.port.read()
+    assert.equal(snapshot?.rule.windows[0]?.dayPhase, 'private')
+    assert.equal(snapshot?.conversation?.actions.some(action => action.type === 'chat.private'), true)
+    assert.equal(requests[0]?.tools?.some(tool => tool.name === 'botc_speak'), true)
+  } finally {
+    await runtime.close()
+  }
+  const moderator = fakeRoom('moderator', moderatorWindow())
+  const moderatorRequests: GenerateOptions[] = []
+  const runtime2 = await createDshRoomRuntime({
+    model: 'fixture',
+    adapter: new DshSyntheticAdapter(options => {
+      moderatorRequests.push(options)
+      return { name: 'botc_rule', args: { mode: 'normal', reason: '无需操作', tools: [] } }
+    }),
+  })
+  try {
+    const actor = runtime2.bind({ port: moderator.port })
+    await actor.poll(); await actor.whenIdle()
+    const text = JSON.stringify(moderatorRequests[0]?.messages)
+    assert.match(text, /醉酒、中毒或类似影响而允许给出错误信息时，优先选择不利于善良、有利于邪恶的结果/)
+    assert.match(text, /不得覆盖规则强制的真、假或固定答案/)
+    assert.match(text, /优先容易冒充且不会立刻露出特征的镇民/)
+  } finally {
+    await runtime2.close()
+  }
+})
+
+test('同席取消必须等旧 DSH 真正空闲：旧轮次扣住 whenIdle 时新窗口不绑定权限不发输入，迟到旧动作不落入新窗口', { timeout: 8000 }, async () => {
+  const player = fakeRoom(2, playerWindow())
+  const requests: GenerateOptions[] = []
+  let releaseOld = () => {}
+  const oldSettled = new Promise<void>(resolve => { releaseOld = resolve })
+  let oldStarted = () => {}
+  const started = new Promise<void>(resolve => { oldStarted = resolve })
+  let oldAborted = false
+  const runtime = await createDshRoomRuntime({
+    model: 'fixture',
+    adapter: new DshSyntheticAdapter(async options => {
+      requests.push(options)
+      if (requests.length === 1) {
+        oldStarted()
+        await new Promise<void>(resolve => options.signal?.addEventListener('abort', () => {
+          oldAborted = true
+          resolve()
+        }, { once: true }))
+        // 模拟旧 DSH 取消后仍未 truly idle：工具/收尾延迟，不能提前让新窗口绑定权限。
+        await oldSettled
+        return undefined
+      }
+      return { name: 'botc_choose', args: { candidateId: 'valid' } }
+    }),
+  })
+  try {
+    const actor = runtime.bind({ port: player.port, onTrace: () => {} })
+    await actor.poll()
+    await started
+    // 切换到新窗口：旧决策失效，开始取消
+    player.setWindow({ id: 'w2', actor: 2, expiresAt: Date.now() + 30_000, candidates: [{ id: 'valid', label: '合法选项' }] })
+    const switchAt = Date.now()
+    await actor.poll()
+    // 旧 DSH 未 truly idle 前，新窗口不能发模型请求，也不能覆盖工具权限
+    for (let index = 0; index < 5; index++) {
+      await new Promise(resolve => setTimeout(resolve, 15))
+      await actor.poll()
+    }
+    assert.equal(oldAborted, true, '旧模型收到取消')
+    assert.equal(requests.length, 1, '旧 whenIdle 未结束前不得启动新模型请求')
+    assert(Date.now() - switchAt >= 60)
+    releaseOld()
+    await actor.whenIdle()
+    await actor.poll()
+    await actor.whenIdle()
+    assert.equal(requests.length, 2, '旧 DSH 真正空闲后才绑定新窗口并发输入')
+    assert.deepEqual(player.commands.map(command => command.action),
+      [{ type: 'rule.choose', windowId: 'w2', candidateId: 'valid' }], '仅新窗口动作提交，迟到旧动作不落入')
+    assert.equal(requests[1]?.tools?.map(tool => tool.name).sort().join(','), 'botc_choose,botc_view')
+  } finally {
+    releaseOld()
+    await runtime.close()
+  }
+})

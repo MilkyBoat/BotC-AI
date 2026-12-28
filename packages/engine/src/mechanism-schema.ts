@@ -7,7 +7,7 @@ export const operations = [
   'get', 'actor', 'players', 'role', 'team', 'name', 'hasHook', 'now', 'roleActsFirstNight',
   'eq', 'not', 'and', 'or', 'gt', 'gte', 'lt', 'lte', 'add', 'sub', 'mul', 'mod', 'min',
   'includes', 'append', 'remove', 'unique', 'take', 'count', 'at', 'record', 'field',
-  'concat', 'indexOf', 'neighbors', 'nearest', 'distance', 'roleIds', 'roleTeam', 'roleName', 'assignable', 'roleActsNight', 'alignment', 'active', 'union',
+  'concat', 'indexOf', 'neighbors', 'nearest', 'distance', 'roleIds', 'roleTeam', 'roleName', 'assignable', 'roleActsNight', 'alignment', 'active', 'union', 'dayPhase',
 ] as const
 type Operation = typeof operations[number]
 export const stepIntents = [
@@ -41,6 +41,8 @@ export type Step =
   | { op: 'stop' }
 export interface RoleMechanism {
   id: string
+  /** 白天主动技能所属阶段；声明后脱离提名菜单，由日间阶段入口统一开启。 */
+  dayPhase?: 'private' | 'public'
   steps: Record<Hook, Step[]>
   sources: string[]
   assumptions: string[]
@@ -105,7 +107,7 @@ const definitions = {
 const roleSchema = (id: object, source: object) => ({
   ...obj({ id, steps: obj(Object.fromEntries(hooks.map(hook => [hook, steps]))),
     sources: arr(source), assumptions: arr(str), gaps: arr(str) }),
-  properties: { id, steps: obj(Object.fromEntries(hooks.map(hook => [hook, steps]))),
+  properties: { id, dayPhase: enm(['private', 'public']), steps: obj(Object.fromEntries(hooks.map(hook => [hook, steps]))),
     sources: arr(source), assumptions: arr(str), gaps: arr(str),
     adjudication: {
       type: 'object', additionalProperties: false, required: ['rules', 'hooks', 'reminders'],

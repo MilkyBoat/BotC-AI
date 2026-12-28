@@ -14,6 +14,8 @@ import { adjudicatorMaterials, seatMaterials, withPublicSpeech } from '../../con
 import { projectEvents } from '../../visibility/src/events.ts'
 
 type TableMatch = Pick<RuleMatch<never>, 'dispatch' | 'view' | 'publicView' | 'nextDeadline' | 'pendingWindow' | 'lastChoice' | 'setExpiryHold' | 'daySummary' | 'reanchorDay' | 'grimoireSnapshot' | 'stop'> & {
+  /** 进入白天阶段时通知规则层开启或结算对应阶段的白天主动技能。 */
+  beginDayPhase?: (phase: 'private' | 'public' | 'nomination', now: number) => boolean
   /** 规则层确认该席位指定窗口没有提交；不产生主动选择或投票。 */
   failWindow?: (actor: number, windowId: string, now: number) => boolean
 }
@@ -241,6 +243,7 @@ export class TableRoom {
     this.#offersThisPhase.clear()
     this.#publicSpeakerIndex = 0
     this.#pushDayEvent({ kind: 'day.private', at: now, day: info.day, deadline: info.discussionEndsAt, publicStartsAt: info.publicStartsAt }, info.day)
+    this.#match?.beginDayPhase?.('private', now)
     this.#refreshDay(now)
   }
 
@@ -304,6 +307,7 @@ export class TableRoom {
     this.#offersThisPhase.clear()
     this.#publicSpeakerIndex = 0
     this.#pushDayEvent({ kind: 'day.poll', at: now, day: day.day, deadline: day.discussionEndsAt }, day.day)
+    this.#match?.beginDayPhase?.('public', now)
     const first = day.seats[0]
     if (first === undefined) { this.#enterFree(now); return }
     day.speechDeadline = Math.min(now + turnDuration(this.#controllerOf(first)), day.discussionEndsAt)
@@ -357,6 +361,7 @@ export class TableRoom {
     day.speechDeadline = null
     this.#conversations.clear()
     this.#offersThisPhase.clear()
+    this.#match?.beginDayPhase?.('nomination', now)
     this.#pushDayEvent({ kind: 'day.nomination', at: now, day: day.day, deadline: day.nominationsEndsAt }, day.day)
     const pending = this.#match?.pendingWindow
     if (pending && hasIntent(pending, 'open-nominations')) {
@@ -416,6 +421,14 @@ export class TableRoom {
       hasIntent(window, 'ballot-intent') || hasIntent(window, 'ballot-confirm')
   }
 
+  /** 白天主动技能只在对应阶段可见与可提交：私聊阶段仅 private，公聊两阶段仅 public，提名阶段均隐藏。 */
+  #isDayPhaseWindowHidden(window: RuleWindow, stage: DayStage | null): boolean {
+    if (!window.dayPhase) return false
+    if (!stage) return true
+    if (window.dayPhase === 'private') return stage !== 'private'
+    return stage !== 'poll' && stage !== 'free'
+  }
+
   command(seat: number, input: unknown, now: number): Receipt {
     const command = parseTableCommand(input)
     if (!command) return { ok: false, code: 'INVALID_COMMAND', requestId: '' }
@@ -440,6 +453,7 @@ export class TableRoom {
       if (this.#day && this.#isDeferredRuleWindow(active ?? { id: '', actor: seat, expiresAt: 0, candidates: [] }, this.#day.stage)) {
         return reject('WRONG_PHASE')
       }
+      if (this.#day && active && this.#isDayPhaseWindowHidden(active, this.#day.stage)) return reject('WRONG_PHASE')
       const nominationWindow = this.#day?.stage === 'nomination' && active &&
         hasIntent(active, 'nomination-turn') ? active : undefined
       const receipt = this.#match.dispatch(seat, { ...command, action }, now)
@@ -550,6 +564,7 @@ export class TableRoom {
     const active = this.#match.view(seat, now).windows.find(window => window.id === windowId)
     if (!active) return reject('NOT_ALLOWED')
     if (this.#day && this.#isDeferredRuleWindow(active, this.#day.stage)) return reject('WRONG_PHASE')
+    if (this.#day && this.#isDayPhaseWindowHidden(active, this.#day.stage)) return reject('WRONG_PHASE')
     if (!this.#match.failWindow) return reject('NOT_ALLOWED')
     const nominationTurn = this.#day?.stage === 'nomination' && this.#isNominationTurn(active)
     if (!this.#match.failWindow(seat, windowId, now)) return reject('NOT_ALLOWED')
@@ -622,7 +637,13 @@ export class TableRoom {
 
   adjudicatorView(now: number) {
     this.#checkFinished(now)
-    const view = this.#match?.view('moderator', now) ?? null
+    this.#syncDay(now)
+    const raw = this.#match?.view('moderator', now) ?? null
+    const stage = this.#day?.stage ?? null
+    const view = raw ? (() => {
+      const windows = raw.windows.filter(window => !this.#isDayPhaseWindowHidden(window, stage))
+      return windows.length === raw.windows.length ? raw : { ...raw, windows }
+    })() : null
     if (view && !view.windows.some(window => window.adjudication)) delete view.grimoire
     if (view && this.#profile.book) {
       const publicSpeech = this.#events.flatMap(({ audience, data, day }) =>
@@ -664,6 +685,13 @@ export class TableRoom {
       return previous === payload ? { ok: true, requestId, replayed: true } : { ok: false, code: 'REQUEST_CONFLICT', requestId }
     }
     if (this.#stopped || this.#finished) return { ok: false, code: 'WRONG_PHASE', requestId }
+    // 主持提交与玩家一样追到当前时间：阶段已推进到公聊/提名时，旧阶段未裁定窗口不得再提交。
+    this.#syncDay(now)
+    if (this.#catchUpDay(now)) return { ok: false, code: 'EXPIRED', requestId }
+    const active = this.#match.view('moderator', now).windows.find(window => window.id === action.windowId)
+    if (this.#day && active && this.#isDayPhaseWindowHidden(active, this.#day.stage)) {
+      return { ok: false, code: 'WRONG_PHASE', requestId }
+    }
     const receipt = this.#match.dispatch('moderator', command, now)
     if (receipt.ok) {
       this.#judgeAccepted.set(key, payload)
@@ -762,7 +790,8 @@ export class TableRoom {
       }
       const peer = action.seat
       if (peer === seat || !this.#members.has(peer)) return 'NOT_ALLOWED'
-      if (day && (day.privateEnded.has(seat) || day.privateEnded.has(peer))) return 'NOT_ALLOWED'
+      // 结束私聊只表示不再主动发起，仍可接收他人的私聊；不会因此重新获得发送机会。
+      if (day && day.privateEnded.has(seat)) return 'NOT_ALLOWED'
       this.#events.push({ audience: [seat, peer], data: { kind: action.type, from: seat, to: peer, at: now, text: action.text }, day: day?.day ?? null })
       if (day) {
         if (this.#externalAi && this.isAiSeat(peer)) this.#offerAiConversation(peer, now, true)
@@ -850,11 +879,9 @@ export class TableRoom {
 
   #availablePrivatePeers(seat: number): number[] {
     const day = this.#day
-    return this.profileSeats.filter(peer => {
-      if (peer === seat || !this.#members.has(peer)) return false
-      if (day) return day.stage !== 'private' || (!day.privateEnded.has(seat) && !day.privateEnded.has(peer))
-      return true
-    })
+    // 结束私聊的席位不再主动发起；对仍在私聊阶段的发送方而言，已结束的席位仍能收信。
+    if (day?.stage === 'private' && day.privateEnded.has(seat)) return []
+    return this.profileSeats.filter(peer => peer !== seat && this.#members.has(peer))
   }
 
   get profileSeats(): readonly number[] { return this.#profile.seats }
@@ -1006,8 +1033,11 @@ export class TableRoom {
   #visibleRule(seat: number, now: number, rule: RuleView | null): RuleView | null {
     if (!rule) return null
     const stage = this.#day?.stage ?? null
-    if (stage === null) return rule
-    const windows = rule.windows.filter(window => !(window.actor === seat && this.#isDeferredRuleWindow(window, stage)))
+    const windows = rule.windows.filter(window => {
+      if (this.#isDayPhaseWindowHidden(window, stage)) return false
+      if (stage !== null && window.actor === seat && this.#isDeferredRuleWindow(window, stage)) return false
+      return true
+    })
     return windows.length === rule.windows.length ? rule : { ...rule, windows }
   }
 

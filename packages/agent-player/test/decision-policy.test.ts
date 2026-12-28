@@ -59,9 +59,11 @@ test('恶魔按感知身份和合法开局材料主动找已知队友私聊，�
   ]))
   assert.match(instruction, /恶魔一侧/)
   assert.match(instruction, /已知队友/)
-  assert.match(instruction, /主动私聊已知队友/)
-  assert.match(instruction, /报告自己的恶魔类型/)
-  assert.match(instruction, /伪装方向/)
+  assert.match(instruction, /直接私聊每位已知队友/)
+  assert.match(instruction, /说明自己的恶魔类型/)
+  assert.match(instruction, /指定一个伪装/)
+  assert.match(instruction, /统一安排伪装|统一安排/)
+  assert.match(instruction, /统一/)
   assert.match(instruction, /提线木偶/)
   assert.match(instruction, /即使该角色实际不在场/)
   assert.match(instruction, /先试探/)
@@ -75,10 +77,10 @@ test('爪牙按合法开局材料主动找恶魔核对不在场身份，不注�
     { ref: 'r:1', kind: 'evil-team', data: { demons: [1], minions: [2] }, note: '开局得知' },
   ]))
   assert.match(instruction, /爪牙一侧/)
-  assert.match(instruction, /主动私聊已知恶魔/)
-  assert.match(instruction, /已知恶魔/)
-  assert.match(instruction, /不在场/)
-  assert.match(instruction, /核对/)
+  assert.match(instruction, /直接私聊已知恶魔/)
+  assert.match(instruction, /只报自己的角色/)
+  assert.match(instruction, /接受指派/)
+  assert.match(instruction, /统一策略/)
   assert.match(instruction, /提线木偶/)
   assert.doesNotMatch(instruction, /1号|2号|\b[12]\b/)
   assert.doesNotMatch(instruction, /目前只有首夜得到的信息|仅有首夜信息/)
@@ -125,7 +127,7 @@ test('evil-team 只有非空有效席位才称已知队友或恶魔，空名单�
   const demon = playerDecisionGuidance(1, materials('demon', [
     { ref: 'r:1', kind: 'evil-team', data: { minions: [] }, note: '开局得知' },
   ]))
-  assert.doesNotMatch(demon, /主动用获准的私聊找已知队友/)
+  assert.doesNotMatch(demon, /直接私聊每位已知队友/)
   assert.match(demon, /没有给出可核对的队友或伪装名单/)
 
   const minion = playerDecisionGuidance(2, materials('minion', [

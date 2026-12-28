@@ -137,6 +137,8 @@ export function observeDshDecision(scope: Context, expectedAgent: Agent, emit: T
       const call = { name: toolName(name), index: calls.size + 1 }
       calls.set(callId, call)
       emit('tool_dispatched', { modelRequest: latestByStep.get(turn + ':' + step), turn, step, tool: call.name, toolIndex: call.index })
+    } else if (event.type === 'compaction/start' || event.type === 'compaction/end' || event.type === 'compaction/summary') {
+      emit('compaction', { phase: event.type.slice('compaction/'.length) })
     } else if (event.type === 'tool/result') {
       const { turn, step, message, error } = event.data
       const call = calls.get(message.toolCallId)

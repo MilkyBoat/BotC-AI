@@ -1,6 +1,6 @@
 import type { Receipt, Rejection } from '../../contracts/src/index.ts'
 import { isRuleId, parseRuleCommand } from '../../contracts/src/rules.ts'
-import type { RuleActor, RuleAudience, RuleEvent, RuleView, RuleViewer, RuleWindow } from '../../contracts/src/rules.ts'
+import type { RuleActor, RuleAudience, RuleDayPhase, RuleEvent, RuleView, RuleViewer, RuleWindow } from '../../contracts/src/rules.ts'
 import { projectEvents } from '../../visibility/src/events.ts'
 import { assessRuleCoverage } from './rule-module.ts'
 import type { RuleCoverageReport, RuleMatchConfig, RuleModule, RuleResolution, RuleTransition } from './rule-module.ts'
@@ -20,6 +20,7 @@ export class RuleMatch<State> {
   #grimoire: RuleModule<State>['grimoire']
   #daySummary: RuleModule<State>['daySummary']
   #reanchorDay: RuleModule<State>['reanchorDay']
+  #beginDayPhase: RuleModule<State>['beginDayPhase']
   #state: State
   #windows = new Map<string, RuleWindow>()
   #usedWindows = new Set<string>()
@@ -38,6 +39,7 @@ export class RuleMatch<State> {
     this.#grimoire = module.grimoire?.bind(module)
     this.#daySummary = module.daySummary?.bind(module)
     this.#reanchorDay = module.reanchorDay?.bind(module)
+    this.#beginDayPhase = module.beginDayPhase?.bind(module)
     const initial = structuredClone(module.initialize(structuredClone({ script, seats }), now))
     this.#state = initial.state
     this.#lastTime = now
@@ -150,6 +152,7 @@ export class RuleMatch<State> {
           (window.maxLength !== undefined && (!Number.isSafeInteger(window.maxLength) || window.maxLength <= 0 || window.maxLength > 100_000)) ||
           (window.intent !== undefined && !['open-nominations', 'nomination-turn', 'nomination-reason',
             'nomination-response', 'ballot-intent', 'ballot-confirm', 'juggler-guesses', 'artist-question'].includes(window.intent)) ||
+          (window.dayPhase !== undefined && !['private', 'public'].includes(window.dayPhase)) ||
           (window.ballotId !== undefined && !isRuleId(window.ballotId)) ||
           windows.has(window.id) || window.id === closedWindowId ||
           (old ? old.actor !== window.actor ||
@@ -314,6 +317,17 @@ export class RuleMatch<State> {
   }
 
   /** 房间开放提名时重算白天计时；被暂缓的开日窗口同步换到新的提名截止。 */
+
+  /** 进入白天的一个阶段；仅由可信房间层在阶段切换时调用。 */
+  beginDayPhase(phase: RuleDayPhase, now: number): boolean {
+    if (!Number.isSafeInteger(now) || now < this.#lastTime || !this.#beginDayPhase) return false
+    this.#advanceExpired(now)
+    const transition = this.#beginDayPhase(structuredClone(this.#state), phase, now)
+    if (!transition) return false
+    this.#commit(structuredClone(transition), now)
+    return true
+  }
+
   reanchorDay(now: number): number | null {
     if (!Number.isSafeInteger(now) || now < this.#lastTime) return null
     const deadline = this.#reanchorDay?.(this.#state, now) ?? null

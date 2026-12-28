@@ -452,7 +452,7 @@
                       "fn": "roleIds",
                       "args": []
                     },
-                    "save": "bluff-role",
+                    "save": "3_63:bluff-role",
                     "steps": [
                       {
                         "op": "if",
@@ -474,7 +474,7 @@
                                     {
                                       "fn": "get",
                                       "args": [
-                                        "bluff-role"
+                                        "3_63:bluff-role"
                                       ]
                                     }
                                   ]
@@ -482,19 +482,80 @@
                               ]
                             },
                             {
-                              "fn": "includes",
+                              "fn": "and",
                               "args": [
-                                [
-                                  "townsfolk",
-                                  "outsider"
-                                ],
                                 {
-                                  "fn": "roleTeam",
+                                  "fn": "eq",
                                   "args": [
                                     {
-                                      "fn": "get",
+                                      "fn": "roleTeam",
                                       "args": [
-                                        "bluff-role"
+                                        {
+                                          "fn": "get",
+                                          "args": [
+                                            "3_63:bluff-role"
+                                          ]
+                                        }
+                                      ]
+                                    },
+                                    "townsfolk"
+                                  ]
+                                },
+                                {
+                                  "fn": "not",
+                                  "args": [
+                                    {
+                                      "fn": "includes",
+                                      "args": [
+                                        [
+                                          "1_22",
+                                          "1_21",
+                                          "1_20",
+                                          "1_19",
+                                          "1_18",
+                                          "1_17",
+                                          "1_16",
+                                          "1_14",
+                                          "1_13",
+                                          "1_12",
+                                          "1_10",
+                                          "1_9",
+                                          "2_47",
+                                          "2_44",
+                                          "2_43",
+                                          "2_42",
+                                          "2_41",
+                                          "2_40",
+                                          "2_39",
+                                          "2_46",
+                                          "2_45",
+                                          "2_38",
+                                          "2_37",
+                                          "2_36",
+                                          "2_35",
+                                          "2_33",
+                                          "2_32",
+                                          "2_30",
+                                          "2_29",
+                                          "2_28",
+                                          "3_72",
+                                          "3_71",
+                                          "3_70",
+                                          "3_69",
+                                          "3_68",
+                                          "3_67",
+                                          "3_66",
+                                          "3_65",
+                                          "3_64",
+                                          "3_61",
+                                          "3_62"
+                                        ],
+                                        {
+                                          "fn": "get",
+                                          "args": [
+                                            "3_63:bluff-role"
+                                          ]
+                                        }
                                       ]
                                     }
                                   ]
@@ -519,7 +580,169 @@
                                 {
                                   "fn": "get",
                                   "args": [
-                                    "bluff-role"
+                                    "3_63:bluff-role"
+                                  ]
+                                }
+                              ]
+                            }
+                          }
+                        ],
+                        "no": []
+                      }
+                    ]
+                  },
+                  {
+                    "op": "each",
+                    "items": {
+                      "fn": "roleIds",
+                      "args": []
+                    },
+                    "save": "3_63:bluff-fallback",
+                    "steps": [
+                      {
+                        "op": "if",
+                        "test": {
+                          "fn": "and",
+                          "args": [
+                            {
+                              "fn": "not",
+                              "args": [
+                                {
+                                  "fn": "includes",
+                                  "args": [
+                                    {
+                                      "fn": "get",
+                                      "args": [
+                                        "setupRoles"
+                                      ]
+                                    },
+                                    {
+                                      "fn": "get",
+                                      "args": [
+                                        "3_63:bluff-fallback"
+                                      ]
+                                    }
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "fn": "eq",
+                              "args": [
+                                {
+                                  "fn": "roleTeam",
+                                  "args": [
+                                    {
+                                      "fn": "get",
+                                      "args": [
+                                        "3_63:bluff-fallback"
+                                      ]
+                                    }
+                                  ]
+                                },
+                                "townsfolk"
+                              ]
+                            }
+                          ]
+                        },
+                        "yes": [
+                          {
+                            "op": "set",
+                            "key": "bluffCandidates",
+                            "value": {
+                              "fn": "append",
+                              "args": [
+                                {
+                                  "fn": "get",
+                                  "args": [
+                                    "bluffCandidates"
+                                  ]
+                                },
+                                {
+                                  "fn": "get",
+                                  "args": [
+                                    "3_63:bluff-fallback"
+                                  ]
+                                }
+                              ]
+                            }
+                          }
+                        ],
+                        "no": []
+                      }
+                    ]
+                  },
+                  {
+                    "op": "each",
+                    "items": {
+                      "fn": "roleIds",
+                      "args": []
+                    },
+                    "save": "3_63:bluff-outsider",
+                    "steps": [
+                      {
+                        "op": "if",
+                        "test": {
+                          "fn": "and",
+                          "args": [
+                            {
+                              "fn": "not",
+                              "args": [
+                                {
+                                  "fn": "includes",
+                                  "args": [
+                                    {
+                                      "fn": "get",
+                                      "args": [
+                                        "setupRoles"
+                                      ]
+                                    },
+                                    {
+                                      "fn": "get",
+                                      "args": [
+                                        "3_63:bluff-outsider"
+                                      ]
+                                    }
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "fn": "eq",
+                              "args": [
+                                {
+                                  "fn": "roleTeam",
+                                  "args": [
+                                    {
+                                      "fn": "get",
+                                      "args": [
+                                        "3_63:bluff-outsider"
+                                      ]
+                                    }
+                                  ]
+                                },
+                                "outsider"
+                              ]
+                            }
+                          ]
+                        },
+                        "yes": [
+                          {
+                            "op": "set",
+                            "key": "bluffCandidates",
+                            "value": {
+                              "fn": "append",
+                              "args": [
+                                {
+                                  "fn": "get",
+                                  "args": [
+                                    "bluffCandidates"
+                                  ]
+                                },
+                                {
+                                  "fn": "get",
+                                  "args": [
+                                    "3_63:bluff-outsider"
                                   ]
                                 }
                               ]
@@ -578,52 +801,6 @@
                     },
                     "steps": [
                       {
-                        "op": "choose",
-                        "actor": "moderator",
-                        "candidates": {
-                          "fn": "get",
-                          "args": [
-                            "bluffCandidates"
-                          ]
-                        },
-                        "save": "bluffChoice",
-                        "timeoutMs": 120000
-                      },
-                      {
-                        "op": "if",
-                        "test": {
-                          "fn": "eq",
-                          "args": [
-                            {
-                              "fn": "get",
-                              "args": [
-                                "bluffChoice"
-                              ]
-                            },
-                            null
-                          ]
-                        },
-                        "yes": [
-                          {
-                            "op": "set",
-                            "key": "bluffChoice",
-                            "value": {
-                              "fn": "at",
-                              "args": [
-                                {
-                                  "fn": "get",
-                                  "args": [
-                                    "bluffCandidates"
-                                  ]
-                                },
-                                0
-                              ]
-                            }
-                          }
-                        ],
-                        "no": []
-                      },
-                      {
                         "op": "set",
                         "key": "evilBluffs",
                         "value": {
@@ -636,9 +813,15 @@
                               ]
                             },
                             {
-                              "fn": "get",
+                              "fn": "at",
                               "args": [
-                                "bluffChoice"
+                                {
+                                  "fn": "get",
+                                  "args": [
+                                    "bluffCandidates"
+                                  ]
+                                },
+                                0
                               ]
                             }
                           ]
@@ -657,9 +840,15 @@
                               ]
                             },
                             {
-                              "fn": "get",
+                              "fn": "at",
                               "args": [
-                                "bluffChoice"
+                                {
+                                  "fn": "get",
+                                  "args": [
+                                    "bluffCandidates"
+                                  ]
+                                },
+                                0
                               ]
                             }
                           ]
@@ -1507,67 +1696,6 @@
                 ]
               },
               {
-                "op": "if",
-                "test": {
-                  "fn": "and",
-                  "args": [
-                    {
-                      "fn": "hasHook",
-                      "args": [
-                        {
-                          "fn": "get",
-                          "args": [
-                            "dayActor"
-                          ]
-                        },
-                        "day"
-                      ]
-                    },
-                    {
-                      "fn": "not",
-                      "args": [
-                        {
-                          "fn": "includes",
-                          "args": [
-                            {
-                              "fn": "get",
-                              "args": [
-                                "daySkillsUsed"
-                              ]
-                            },
-                            {
-                              "fn": "get",
-                              "args": [
-                                "dayActor"
-                              ]
-                            }
-                          ]
-                        }
-                      ]
-                    }
-                  ]
-                },
-                "yes": [
-                  {
-                    "op": "set",
-                    "key": "dayChoices",
-                    "value": {
-                      "fn": "append",
-                      "args": [
-                        {
-                          "fn": "get",
-                          "args": [
-                            "dayChoices"
-                          ]
-                        },
-                        "发动技能"
-                      ]
-                    }
-                  }
-                ],
-                "no": []
-              },
-              {
                 "op": "choose",
                 "actor": {
                   "fn": "get",
@@ -1606,91 +1734,34 @@
                 "prompt": "选择一名玩家提名，或跳过提名"
               },
               {
+                "op": "set",
+                "key": "dayTurnOpen",
+                "value": false
+              },
+              {
                 "op": "if",
                 "test": {
-                  "fn": "eq",
+                  "fn": "includes",
                   "args": [
+                    {
+                      "fn": "players",
+                      "args": []
+                    },
                     {
                       "fn": "get",
                       "args": [
                         "dayChoice"
                       ]
-                    },
-                    "发动技能"
+                    }
                   ]
                 },
                 "yes": [
                   {
-                    "op": "set",
-                    "key": "daySkillsUsed",
-                    "value": {
-                      "fn": "append",
-                      "args": [
-                        {
-                          "fn": "get",
-                          "args": [
-                            "daySkillsUsed"
-                          ]
-                        },
-                        {
-                          "fn": "get",
-                          "args": [
-                            "dayActor"
-                          ]
-                        }
-                      ]
-                    }
-                  },
-                  {
-                    "op": "hook",
-                    "hook": "day",
-                    "players": [
-                      {
-                        "fn": "get",
-                        "args": [
-                          "dayActor"
-                        ]
-                      }
-                    ],
-                    "track": null
-                  },
-                  {
                     "op": "call",
-                    "flow": "check-win"
+                    "flow": "nominate"
                   }
                 ],
-                "no": [
-                  {
-                    "op": "set",
-                    "key": "dayTurnOpen",
-                    "value": false
-                  },
-                  {
-                    "op": "if",
-                    "test": {
-                      "fn": "includes",
-                      "args": [
-                        {
-                          "fn": "players",
-                          "args": []
-                        },
-                        {
-                          "fn": "get",
-                          "args": [
-                            "dayChoice"
-                          ]
-                        }
-                      ]
-                    },
-                    "yes": [
-                      {
-                        "op": "call",
-                        "flow": "nominate"
-                      }
-                    ],
-                    "no": []
-                  }
-                ]
+                "no": []
               }
             ]
           }
@@ -12760,7 +12831,8 @@
           "公开事件只表示玩家的射击声明，不确认其身份。",
           "当前会话复核：暂不使用或超时不消耗能力，并撤销本日菜单使用记录，之后可再发动；其他玩家的假射击声明属于公聊，不作为真实猎手技能结算。"
         ],
-        "gaps": []
+        "gaps": [],
+        "dayPhase": "public"
       },
       "scope": [
         "1_82",
@@ -38067,7 +38139,8 @@
           "autoHooks": [
             "day"
           ]
-        }
+        },
+        "dayPhase": "private"
       }
     },
     {
@@ -39937,6 +40010,72 @@
                     }
                   ],
                   "no": []
+                },
+                {
+                  "op": "if",
+                  "test": {
+                    "fn": "and",
+                    "args": [
+                      {
+                        "fn": "not",
+                        "args": [
+                          {
+                            "fn": "roleActsNight",
+                            "args": [
+                              {
+                                "fn": "get",
+                                "args": [
+                                  {
+                                    "fn": "concat",
+                                    "args": [
+                                      "3_63:",
+                                      {
+                                        "fn": "actor",
+                                        "args": []
+                                      },
+                                      ":selected"
+                                    ]
+                                  }
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "fn": "roleActsFirstNight",
+                        "args": [
+                          {
+                            "fn": "get",
+                            "args": [
+                              {
+                                "fn": "concat",
+                                "args": [
+                                  "3_63:",
+                                  {
+                                    "fn": "actor",
+                                    "args": []
+                                  },
+                                  ":selected"
+                                ]
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  "yes": [
+                    {
+                      "op": "schedule",
+                      "target": {
+                        "fn": "actor",
+                        "args": []
+                      },
+                      "hook": "firstNight"
+                    }
+                  ],
+                  "no": []
                 }
               ],
               "no": []
@@ -40495,7 +40634,8 @@
           "autoHooks": [
             "day"
           ]
-        }
+        },
+        "dayPhase": "private"
       }
     },
     {
@@ -41035,7 +41175,8 @@
             "dawn",
             "dayEnd"
           ]
-        }
+        },
+        "dayPhase": "public"
       }
     },
     {

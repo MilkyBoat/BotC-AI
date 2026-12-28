@@ -3,6 +3,7 @@ import type { AdjudicatorMaterials } from './materials.ts'
 
 export type RuleViewer = number | 'moderator'
 export type RuleActor = RuleViewer | 'system'
+export type RuleDayPhase = 'private' | 'public' | 'nomination'
 export type RuleAudience = 'public' | readonly RuleViewer[]
 
 export interface RuleCandidate {
@@ -72,6 +73,8 @@ export interface RuleWindow {
   prompt?: string
   /** 机制步骤的可选结构化用途，避免房间层依赖展示文案判断窗口职责。 */
   intent?: 'open-nominations' | 'nomination-turn' | 'nomination-reason' | 'nomination-response' | 'ballot-intent' | 'ballot-confirm' | 'juggler-guesses' | 'artist-question'
+  /** 白天主动技能所属阶段；房间只在对应阶段向本席展示并允许提交。 */
+  dayPhase?: 'private' | 'public'
   /** 同一次正常提名投票的稳定标识；意向和按座次确认窗口共用。 */
   ballotId?: string
   /** 本次投票的权威上下文摘要：供玩家快速判断，不替代公开事件。 */
