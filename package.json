@@ -9,11 +9,12 @@
   "scripts": {
     "check": "pnpm typecheck && pnpm test && pnpm --filter @evolving/web build && node tooling/check-docs.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "node --test packages/*/test/*.test.ts apps/server/test/*.test.ts apps/agent-worker/test/*.test.ts .claude/skills/role-rules/test/*.test.ts",
+    "test": "node --test packages/*/test/*.test.ts apps/server/test/*.test.ts apps/agent-worker/test/*.test.ts .claude/skills/role-rules/test/*.test.ts tooling/replay-markdown.test.mjs",
     "simulate": "node packages/simulation/src/play.ts",
     "script:check": "node packages/engine/src/inspect-script.ts",
     "script:play": "node tooling/rules/play-rules.ts",
-    "rules:simulate": "node tooling/rules/simulate-library.ts"
+    "rules:simulate": "node tooling/rules/simulate-library.ts",
+    "replay:md": "node tooling/replay-markdown.mjs"
   },
   "devDependencies": {
     "@types/node": "24.10.1",
