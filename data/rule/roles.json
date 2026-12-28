@@ -742,7 +742,7 @@
                         "dayStartingAlive"
                       ]
                     },
-                    40000
+                    30000
                   ]
                 }
               ]
@@ -797,11 +797,29 @@
                     }
                   ],
                   [
-                    "discussionEndsAt",
+                    "dayStartAt",
+                    {
+                      "fn": "get",
+                      "args": [
+                        "dayStartAt"
+                      ]
+                    }
+                  ],
+                  [
+                    "publicStartsAt",
                     {
                       "fn": "get",
                       "args": [
                         "discussionEndsAt"
+                      ]
+                    }
+                  ],
+                  [
+                    "discussionEndsAt",
+                    {
+                      "fn": "get",
+                      "args": [
+                        "nominationsEndAt"
                       ]
                     }
                   ],
@@ -1699,7 +1717,7 @@
                       ]
                     },
                     "save": "nominationReason",
-                    "timeoutMs": 60000,
+                    "timeoutMs": 30000,
                     "intent": "nomination-reason",
                     "prompt": "公开说明提名理由，或跳过"
                   },
@@ -1876,7 +1894,7 @@
                       ]
                     },
                     "save": "nominationResponse",
-                    "timeoutMs": 60000,
+                    "timeoutMs": 30000,
                     "intent": "nomination-response",
                     "prompt": "公开回应本次提名，或跳过"
                   },

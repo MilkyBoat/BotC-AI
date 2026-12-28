@@ -33,7 +33,7 @@ export function Participants({ view }: { view: TableView }) {
           <span className="seat-status">
             {member.seat === view.host ? '房主' : member.controller === 'ai' ? 'AI 玩家' : '玩家'}
             {view.phase === 'lobby' && (member.ready ? ' · 已准备' : ' · 待准备')}
-            {view.day?.stage === 'free' && view.day.freePassed?.includes(member.seat) && ' · 已放弃私聊'}
+            {view.day?.passed?.includes(member.seat) && ` · 已结束${view.day.stage === 'private' ? '私聊' : '公聊'}`}
           </span>
         </div>
       </li>)}
@@ -59,8 +59,8 @@ export function Conversation({ view, submit, disabled }: PanelProps) {
     ? view.members.filter(member => member.seat !== view.viewer).map(member => member.seat)
     : []
   const peer = selectedPeer !== null && peers.includes(selectedPeer) ? selectedPeer : null
-  const canPass = view.day?.stage === 'free' && view.phase === 'playing' &&
-    !view.day.freePassed?.includes(view.viewer)
+  const canPass = view.day && ['private', 'poll', 'free'].includes(view.day.stage) &&
+    view.phase === 'playing' && !view.day.passed?.includes(view.viewer)
   const channel = peer === null ? 'public' : String(peer)
   const draft = drafts[channel] ?? ''
   const audience = peer === null ? '全桌' : seatName(view, peer)
@@ -109,7 +109,7 @@ export function Conversation({ view, submit, disabled }: PanelProps) {
         <label htmlFor="message">消息</label>
         <span>发给 {audience}</span>
         {canPass && <button className="quiet" type="button" disabled={disabled}
-          onClick={() => void submit({ type: 'chat.pass' })}>放弃本阶段私聊</button>}
+          onClick={() => void submit({ type: 'chat.end', stage: view.day?.stage === 'private' ? 'private' : 'public' })}>{view.day?.stage === 'private' ? '结束本阶段私聊' : '结束本阶段公聊'}</button>}
       </div>
       <div className="compose-line">
         <input id="message" value={draft} maxLength={300} onChange={({ target }) => {
@@ -148,11 +148,9 @@ export function phaseLabel(view: TableView) {
 }
 
 function dayStageLine(day: NonNullable<TableView['day']>, view: TableView): string {
-  if (day.stage === 'speech' && day.speechTurn) return `逐席公屏发言 · 轮到 ${seatName(view, day.speechTurn.seat)}`
-  if (day.stage === 'free') {
-    const passed = day.freePassed ?? []
-    return passed.length ? `自由公聊与私聊 · 已放弃 ${passed.length} 人` : '自由公聊与私聊'
-  }
+  if (day.stage === 'private') return `私聊阶段 · 已结束 ${day.privateEnded?.length ?? 0} 人`
+  if (day.stage === 'poll' && day.speechTurn) return `公聊轮询 · 轮到 ${seatName(view, day.speechTurn.seat)}`
+  if (day.stage === 'free') return `自由公聊 · 已结束 ${day.publicEnded?.length ?? 0} 人`
   const onlySelf = day.remainingNominators.length === 1 && day.remainingNominators[0] === view.viewer
   const remaining = day.remainingNominators.length === 0
     ? '本日已无席位可提名'
@@ -242,7 +240,7 @@ export function RulePanel({ view, disabled, submit }: PanelProps) {
   const dayStatus = view.day
     ? dayStageLine(view.day, view)
     : view.phase !== 'ended' && dayEvent?.type === 'rule.effect' && (dayEvent.kind === 'phase' && fields(dayEvent.data).phase === 'day'
-      ? '自由讨论，等待房主开启提名。'
+      ? '开日讨论进行中。'
       : ['nomination-turn', 'ballot-opened', 'ballot-result', 'nomination-reason',
         'nomination-response', 'ballot-intent', 'ballot-confirm', 'ballot-confirmed'].includes(dayEvent.kind)
         ? ruleEventLine(dayEvent, view) : '')
@@ -266,7 +264,7 @@ export function RulePanel({ view, disabled, submit }: PanelProps) {
         ? <DayCountdown nominationsEndAt={view.day.nominationsEndsAt} />
         : dayStatus && typeof dayTiming.nominationsEndAt === 'number' &&
           <DayCountdown nominationsEndAt={dayTiming.nominationsEndAt} />}
-      {view.day?.stage === 'speech' && view.day.speechTurn?.seat === view.viewer &&
+      {view.day?.stage === 'poll' && view.day.speechTurn?.seat === view.viewer &&
         <button disabled={disabled} onClick={() => void submit({ type: 'speech.skip' })}>跳过本轮发言</button>}
       {dayStatus && lastBallot && lastBallot !== dayEvent && <p className="seat-status">上轮投票 · {ruleEventLine(lastBallot, view)}</p>}
       {windows.length === 0 && <p className="empty">当前没有待提交的动作。</p>}

@@ -662,7 +662,7 @@ test('全 AI 自由阶段直达私聊：无需邀请，配额公平且旁观隔�
   assert.doesNotMatch(JSON.stringify(outsider), /约三号|回复二号/)
 })
 
-test('全 AI 放弃私聊需全员才提前提名，单席未提交或机会过期不冒充放弃', async t => {
+test('全 AI 先全员结束私聊进轮询，再逐个轮询并全员结束进提名；单席未提交或旧机会不冒充主动结束', async t => {
   const playerAgentToken = 'test-ai-rotation'
   let time = 10_000
   const { RuleMatch } = await import('../../../packages/engine/src/rule-match.ts')
@@ -677,7 +677,8 @@ test('全 AI 放弃私聊需全员才提前提名，单席未提交或机会过�
       state: null,
       windows: [{ id: 'day-window', actor: 1, expiresAt: now + 3_600_000, candidates: [{ id: 'wait', label: '等待' }] }],
       events: [{ audience: 'public' as const, data: { type: 'rule.effect' as const, kind: 'phase', data: {
-        phase: 'day', day: 1, discussionEndsAt: now + 180_000, nominationsEndsAt: now + 360_000,
+        phase: 'day', day: 1, dayStartAt: now, publicStartsAt: now + 120_000,
+        discussionEndsAt: now + 360_000, nominationsEndsAt: now + 360_000,
       } } }],
     }),
     resolve: () => ({ state: null, windows: [], events: [] }),
@@ -704,37 +705,46 @@ test('全 AI 放弃私聊需全员才提前提名，单席未提交或机会过�
   const failed = async (seat: number, windowId: string, requestId: string): Promise<Receipt> =>
     await (await fetch(`${base}/internal/rooms/${roomId}/player-agents/${seat}/decision-failed`, { method: 'POST', headers,
       body: JSON.stringify({ requestId, epoch: 0, windowId }) })).json() as Receipt
-  const pass = async (seat: number) => {
-    const opportunity = (await view(seat)).agentConversation
-    assert(opportunity)
-    assert((await social(seat, opportunity.id, { type: 'chat.pass' }, `pass-${seat}`)).ok)
+
+  // 开日所有存活 AI 都有直达私聊机会，全员可并行看到。
+  const initial = await Promise.all(seats.map(seat => view(seat)))
+  assert(initial.every(current => current.day?.stage === 'private'))
+  assert(initial.every(current => current.agentConversation?.actions.some(action => action.type === 'chat.private')))
+  assert(initial.every(current => current.agentConversation?.actions.some(action => action.type === 'chat.end' && action.stage === 'private')))
+  for (const seat of seats) {
+    const opportunity = initial[seat - 1]!.agentConversation!
+    assert((await social(seat, opportunity.id, { type: 'chat.end', stage: 'private' }, `end-private-${seat}`)).ok)
   }
-  {
-    const first = await view(1)
-    assert.equal(first.day?.stage, 'speech')
-    const opportunity = first.agentConversation
-    assert(opportunity)
-    assert(opportunity.actions.some(action => action.type === 'speech.skip'))
-    time += 10
-    assert((await failed(1, opportunity.id, 'failed-1')).ok, '发言机会未提交应推进到下一位，不冒充主动跳过')
-    assert.equal((await view(1)).day?.stage, 'speech')
-    assert((await view(1)).events.some(event => event.kind === 'speech.unsubmitted' && event.seat === 1))
-    assert(!(await view(1)).events.some(event => event.kind === 'speech.skip' && event.seat === 1))
-  }
+  assert.equal((await view(1)).day?.stage, 'poll')
+
+  // 轮询阶段单席依次发言；未提交只记未提交，不冒充主动跳过。
+  const first = await view(1)
+  assert.equal(first.day?.stage, 'poll')
+  const opportunity = first.agentConversation
+  assert(opportunity)
+  assert(opportunity.actions.some(action => action.type === 'speech.skip'))
+  time += 10
+  assert((await failed(1, opportunity.id, 'failed-1')).ok)
+  assert.equal((await view(1)).day?.stage, 'poll')
+  assert((await view(1)).events.some(event => event.kind === 'speech.unsubmitted' && event.seat === 1))
+  assert(!(await view(1)).events.some(event => event.kind === 'speech.skip' && event.seat === 1))
   for (const seat of [2, 3]) {
     const current = await view(seat)
     assert.equal(current.day?.speechTurn?.seat, seat)
-    const opportunity = current.agentConversation
-    assert(opportunity)
-    assert((await social(seat, opportunity.id, { type: 'speech.skip' }, `skip-${seat}`)).ok)
+    const currentOpportunity = current.agentConversation
+    assert(currentOpportunity)
+    assert((await social(seat, currentOpportunity.id, { type: 'speech.skip' }, `skip-${seat}`)).ok)
   }
-  assert.equal((await view(1)).day?.stage, 'free')
-  await pass(1)
-  assert.equal((await view(1)).day?.stage, 'free', '未全员放弃时保持自由阶段')
-  await pass(2)
-  assert.equal((await view(1)).day?.stage, 'free')
-  await pass(3)
-  assert.equal((await view(1)).day?.stage, 'nomination', '全体当前参与者放弃后提前进提名')
+  // 轮询结束进入自由公聊；各席都有实际公聊机会，再全员结束公聊提前进提名。
+  const free = await Promise.all(seats.map(seat => view(seat)))
+  assert(free.every(current => current.day?.stage === 'free'))
+  assert(free.every(current => current.agentConversation?.actions.some(action => action.type === 'chat.public')))
+  assert(free.every(current => current.agentConversation?.actions.some(action => action.type === 'chat.end' && action.stage === 'public')))
+  for (const seat of seats) {
+    const current = free[seat - 1]!.agentConversation!
+    assert((await social(seat, current.id, { type: 'chat.end', stage: 'public' }, `end-public-${seat}`)).ok)
+  }
+  assert.equal((await view(1)).day?.stage, 'nomination')
 
   const unauthorized = await fetch(`${base}/internal/rooms/${roomId}/player-agents/1/decision-failed`, {
     method: 'POST', headers: { ...json, Cookie: 'tampered' }, body: JSON.stringify({ requestId: 'x', epoch: 0, windowId: 'y' }),

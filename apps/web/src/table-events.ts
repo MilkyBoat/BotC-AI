@@ -121,8 +121,10 @@ export function tableEventLine(event: TableEvent, view: TableView): string | nul
   if (event.kind === 'speech.skip') return `${seatName(view, event.seat)} 跳过了本轮发言`
   if (event.kind === 'speech.timeout') return `${seatName(view, event.seat)} 发言超时`
   if (event.kind === 'speech.unsubmitted') return `${seatName(view, event.seat)} 未提交发言`
-  if (event.kind === 'day.free') return '进入自由公聊与私聊'
-  if (event.kind === 'chat.pass') return `${seatName(view, event.seat)} 放弃了本阶段私聊`
+  if (event.kind === 'day.private') return '进入私聊阶段'
+  if (event.kind === 'day.poll') return '进入公聊轮询发言'
+  if (event.kind === 'day.free') return '进入自由公聊'
+  if (event.kind === 'chat.end') return `${seatName(view, event.seat)} 结束了${event.stage === 'private' ? '私聊' : '公聊'}`
   if (event.kind === 'day.nomination') return '进入提名倒计时'
   if (event.kind === 'nomination.skip') return `${seatName(view, event.seat)} 放弃今天的提名`
   if (event.kind === 'nomination.timeout') return `${seatName(view, event.seat)} 提名超时`

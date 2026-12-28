@@ -158,7 +158,8 @@ function publicHostStageFingerprint(view: { phase: string; day?: PublicHostView[
     stage: day.stage,
     speechSeat: day.speechTurn?.seat ?? null,
     speechDeadline: day.speechTurn?.deadline ?? null,
-    freeEndsAt: day.freeEndsAt ?? null,
+    publicStartsAt: day.publicStartsAt,
+    discussionEndsAt: day.discussionEndsAt,
     remainingNominators: day.remainingNominators,
     pendingExecution: day.pendingExecution,
   })

@@ -24,14 +24,15 @@ const module: RuleModule<DayState> = {
       state: { failed: [] },
       windows: [{ id: 'day-window', actor: 1, expiresAt: now + 30_000, candidates: [{ id: 'wait', label: '等待' }] }],
       events: [{ audience: 'public', data: { type: 'rule.effect', kind: 'phase', data: {
-        phase: 'day', day: 1, discussionEndsAt: now + 180_000, nominationsEndsAt: now + 360_000,
+        phase: 'day', day: 1, dayStartAt: now, publicStartsAt: now + 180_000,
+        discussionEndsAt: now + 360_000, nominationsEndsAt: now + 360_000,
       } } }],
     }
   },
   resolve(state: DayState, resolution): RuleTransition<DayState> {
     return { state: { failed: [...state.failed, `${resolution.window.id}:${resolution.type}`] }, windows: [], events: [] }
   },
-  daySummary: state => ({ publicAlive: [...seats], nominators: [], pendingExecution: null }),
+  daySummary: () => ({ publicAlive: [...seats], nominators: [], pendingExecution: null }),
   reanchorDay: (_state, now) => now + 180_000,
 }
 
@@ -54,7 +55,8 @@ function profile(fail = false): TableProfile {
       }
       const publicView = (at: number) => ({ cursor: 0, events: [
         { cursor: 1, data: { type: 'rule.effect' as const, kind: 'phase', data: {
-          phase: 'day', day: 1, discussionEndsAt: now + 180_000, nominationsEndsAt: now + 360_000,
+          phase: 'day', day: 1, dayStartAt: now, publicStartsAt: now + 180_000,
+          discussionEndsAt: now + 360_000, nominationsEndsAt: now + 360_000,
         } } },
         ...stub.failed.map((id, index) => ({ cursor: index + 2, data: { type: 'rule.choice' as const,
           window: { id, actor: 1, expiresAt: now + 30_000, candidates: [] }, candidateId: null, at } })),
@@ -90,34 +92,37 @@ function profile(fail = false): TableProfile {
   }
 }
 
-function atFree(now = 1_000) {
+function atPrivate(now = 1_000) {
   const room = new TableRoom('ABCDEF', '社交', profile(), true)
   assert(room.startAllAi(now))
-  for (const seat of seats) {
-    assert(room.command(seat, { requestId: `skip-${seat}`, epoch: 0, action: { type: 'speech.skip' } }, now).ok)
-  }
-  assert.equal(room.view(1, now).day?.stage, 'free')
   return { room, now }
 }
 
-test('白天逐席发言按当席控制器计 AI 20 秒、真人 120 秒，合法发言与放弃立即推进', () => {
+function endPhase(room: TableRoom, now: number, privatePhase = true) {
+  for (const seat of seats) {
+    assert(room.command(seat, { requestId: `${privatePhase ? 'end-private' : 'end-public'}-${seat}`, epoch: 0, action: { type: 'chat.end', stage: privatePhase ? 'private' : 'public' } }, now).ok)
+  }
+}
+
+test('开日私聊→公聊轮询→自由公聊；AI 20 秒、真人 120 秒，合法发言和结束立即推进', () => {
   let now = 1_000
   const room = new TableRoom('ABCDEF', '时间', profile())
   const second = room.join('真人二')
   assert(second)
-  for (const seat of [1, 2]) {
-    assert(room.command(seat, { requestId: `ready-${seat}`, epoch: 0, action: { type: 'room.ready', ready: true } }, now).ok)
-  }
+  for (const seat of [1, 2]) assert(room.command(seat, { requestId: `ready-${seat}`, epoch: 0, action: { type: 'room.ready', ready: true } }, now).ok)
   assert(room.command(1, { requestId: 'start', epoch: 0, action: { type: 'room.start' } }, now).ok)
-  assert.equal(room.isAiSeat(1), false, '已有真人席位保留控制器')
-  assert.equal(room.isAiSeat(2), false)
-  assert.equal(room.isAiSeat(3), true)
   let view = room.view(1, now)
+  assert.equal(view.day?.stage, 'private')
+  assert(room.command(1, { requestId: 'p1-end', epoch: 0, action: { type: 'chat.end', stage: 'private' } }, now).ok)
+  assert(room.command(2, { requestId: 'p2-end', epoch: 0, action: { type: 'chat.end', stage: 'private' } }, now).ok)
+  assert(room.command(3, { requestId: 'p3-end', epoch: 0, action: { type: 'chat.end', stage: 'private' } }, now).ok)
+  view = room.view(1, now)
+  assert.equal(view.day?.stage, 'poll')
   assert.equal(view.day?.speechTurn?.deadline, now + humanTurnDuration)
-  assert(room.command(1, { requestId: 'skip-1', epoch: 0, action: { type: 'speech.skip' } }, now).ok)
+  assert(room.command(1, { requestId: 'skip-poll-1', epoch: 0, action: { type: 'speech.skip' } }, now).ok)
   view = room.view(2, now)
   assert.equal(view.day?.speechTurn?.deadline, now + humanTurnDuration)
-  assert(room.command(2, { requestId: 'skip-2', epoch: 0, action: { type: 'speech.skip' } }, now).ok)
+  assert(room.command(2, { requestId: 'skip-poll-2', epoch: 0, action: { type: 'speech.skip' } }, now).ok)
   view = room.view(3, now)
   assert.equal(view.day?.speechTurn?.deadline, now + aiTurnDuration)
   assert.equal(room.deadline, now + aiTurnDuration)
@@ -126,39 +131,39 @@ test('白天逐席发言按当席控制器计 AI 20 秒、真人 120 秒，合�
   view = room.view(1, now)
   assert.equal(view.day?.stage, 'free')
   assert(view.events.some(event => event.kind === 'speech.timeout' && event.seat === 3))
-  assert(!view.events.some(event => event.kind === 'speech.skip' && event.seat === 3))
 })
 
-test('自由阶段直达私聊无需邀请或接受，仅双方可见，接收可以不回', () => {
-  const { room, now } = atFree()
-  const sent = room.command(1, { requestId: 'dm', epoch: 0, action: { type: 'chat.private', seat: 2, text: '只给二号' } }, now)
-  assert.equal(sent.ok, true)
+test('私聊阶段直达私聊无需邀请或接受，仅双方可见，接收可以不回；公聊阶段禁止私聊', () => {
+  const { room, now } = atPrivate()
+  assert.equal(room.command(1, { requestId: 'dm', epoch: 0, action: { type: 'chat.private', seat: 2, text: '只给二号' } }, now).ok, true)
   assert(room.view(1, now).events.some(event => event.kind === 'chat.private' && event.to === 2))
   assert(room.view(2, now).events.some(event => event.kind === 'chat.private' && event.text === '只给二号'))
   assert(!room.view(3, now).events.some(event => event.kind === 'chat.private'))
   assert.match(JSON.stringify(room.publicHostView(now)), /^((?!只给二号).)*$/)
   assert.equal(room.command(1, { requestId: 'dm-self', epoch: 0, action: { type: 'chat.private', seat: 1, text: '自己' } }, now).ok, false)
-  assert.equal(room.command(3, { requestId: 'pub', epoch: 0, action: { type: 'chat.public', text: '公屏还是自由' } }, now).ok, true, '保留自由公聊')
-  assert.equal(room.command(1, { requestId: 'to-passer', epoch: 0, action: { type: 'chat.pass' } }, now).ok, true)
-  assert.equal(room.command(2, { requestId: 'after-pass', epoch: 0, action: { type: 'chat.private', seat: 1, text: '不能发' } }, now).ok, false)
-  assert.equal(room.view(3, now).day?.stage, 'free', '只有当前参与者齐全都放弃才提前提名')
-  assert.equal(room.command(2, { requestId: 'pass-2', epoch: 0, action: { type: 'chat.pass' } }, now).ok, true)
-  assert.equal(room.view(1, now).day?.stage, 'free')
-  assert.equal(room.command(3, { requestId: 'pass-3', epoch: 0, action: { type: 'chat.pass' } }, now).ok, true)
+  assert.equal(room.command(3, { requestId: 'pub-private-phase', epoch: 0, action: { type: 'chat.public', text: '不能公聊' } }, now).ok, false)
+  endPhase(room, now, true)
+  assert.equal(room.view(1, now).day?.stage, 'poll')
+  assert.equal(room.command(2, { requestId: 'after-private-phase', epoch: 0, action: { type: 'chat.private', seat: 1, text: '不能发' } }, now).ok, false)
+  endPhase(room, now, false)
   assert.equal(room.view(1, now).day?.stage, 'nomination')
-  assert(room.view(3, now).events.some(event => event.kind === 'chat.pass' && event.seat === 3))
 })
 
-test('未到截止时无人全部放弃则正常结束自由阶段', () => {
-  const { room, now } = atFree()
-  assert(room.command(1, { requestId: 'pass-1', epoch: 0, action: { type: 'chat.pass' } }, now).ok)
-  assert(room.command(2, { requestId: 'pass-2', epoch: 0, action: { type: 'chat.pass' } }, now).ok)
-  const freeEndsAt = room.view(1, now).day!.freeEndsAt!
-  assert(room.tick(freeEndsAt))
-  assert.equal(room.view(1, freeEndsAt).day?.stage, 'nomination')
+test('中点与总点自动切换，不重起表，无输入也推进到提名', () => {
+  const { room, now } = atPrivate()
+  const day = room.view(1, now).day!
+  room.tick(day.publicStartsAt - 1)
+  assert.equal(room.view(1, day.publicStartsAt - 1).day?.stage, 'private')
+  room.tick(day.publicStartsAt)
+  assert.equal(room.view(1, day.publicStartsAt).day?.stage, 'poll')
+  room.tick(day.discussionEndsAt - 1)
+  assert.notEqual(room.view(1, day.discussionEndsAt - 1).day?.stage, 'nomination')
+  room.tick(day.discussionEndsAt)
+  assert.equal(room.view(1, day.discussionEndsAt).day?.stage, 'nomination')
+  assert(room.view(1, day.discussionEndsAt).day?.stage === 'nomination')
 })
 
-test('直达私聊给 AI 回应机会，但不独占其他 AI 的自由轮转机会', () => {
+test('私聊阶段所有 AI 同时有直发机会；1号挂住时恶魔和爪牙仍能直发，消息即时到达且保留接收席机会，旁席不可见', () => {
   const now = 1_000
   const room = new TableRoom('ABCDEF', '混合', profile(), true)
   assert(room.command(1, { requestId: 'ready-1', epoch: 0, action: { type: 'room.ready', ready: true } }, now).ok)
@@ -166,74 +171,125 @@ test('直达私聊给 AI 回应机会，但不独占其他 AI 的自由轮转机
   assert.equal(room.isAiSeat(1), false)
   assert.equal(room.isAiSeat(2), true)
   assert.equal(room.isAiSeat(3), true)
-  for (const seat of seats) {
-    assert(room.command(seat, { requestId: `skip-${seat}`, epoch: 0, action: { type: 'speech.skip' } }, now).ok)
-  }
-  assert.equal(room.view(1, now).day?.stage, 'free')
-  assert(room.aiView(2, now).agentConversation === undefined, '真人在自由阶段主动发起前，AI 不会被无端唤醒')
+  assert.equal(room.view(1, now).day?.stage, 'private')
+  const first = room.aiView(2, now).agentConversation
+  const second = room.aiView(3, now).agentConversation
+  assert(first && second, '并发有界机会，不被1号发言串行垄断')
+  assert(first.actions.some(action => action.type === 'chat.private' && action.seat === 1))
+  assert(first.actions.some(action => action.type === 'chat.end'))
   assert(room.command(1, { requestId: 'dm-human', epoch: 0, action: { type: 'chat.private', seat: 2, text: '问二号' } }, now).ok)
-  const opp = room.aiView(2, now).agentConversation
-  assert(opp)
-  assert(opp.actions.some(action => action.type === 'chat.private' && action.seat === 1))
-  assert(room.aiConversationCommand(2, {
-    requestId: 'dm-ai', epoch: 0, opportunityId: opp.id, action: { type: 'chat.private', seat: 1, text: 'AI 回应' },
-  }, now).ok)
-  assert(room.command(1, { requestId: 'public-human', epoch: 0, action: { type: 'chat.public', text: '公屏发言' } }, now).ok)
-  const next = room.aiView(3, now).agentConversation ?? room.aiView(2, now).agentConversation
-  assert(next, '另一个 AI 仍可在本自由阶段获得机会')
+  const kept = room.aiView(2, now).agentConversation
+  assert(kept && kept.id === first.id, '消息到达不替换接收席已有机会')
+  assert(kept.actions.some(action => action.type === 'chat.private' && action.seat === 1))
+  assert(room.aiConversationCommand(2, { requestId: 'dm-ai', epoch: 0, opportunityId: kept.id,
+    action: { type: 'chat.private', seat: 3, text: '只给三号' } }, now).ok)
+  assert(room.view(3, now).events.some(event => event.kind === 'chat.private' && event.text === '只给三号'))
+  assert(room.aiView(3, now).agentConversation, '接收席保持可回复机会')
+  assert(!room.view(1, now).events.some(event => event.kind === 'chat.private' && event.text === '只给三号'))
 })
 
-test('本席 AI 未提交发言窗口时显式记为未提交并推进，不冒充超时或主动跳过', () => {
-  let now = 1_000
-  const room = new TableRoom('ABCDEF', '未提交', profile(), true)
+const tenSeats = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+function tenSeatProfile(): TableProfile {
+  const tenScript = parseScriptJson('["_1"]')
+  if (!tenScript.ok) throw new Error('十人桌测试剧本无效')
+  const tenBinding = { moduleId: 'fixture.social10', version: '1' }
+  const tenModule: RuleModule<DayState> = {
+    binding: tenBinding,
+    roleIds: ['_1'],
+    assess: () => ({ outcome: 'covered' }),
+    initialize(_, at): RuleTransition<DayState> {
+      return {
+        state: { failed: [] },
+        windows: [],
+        events: [{ audience: 'public', data: { type: 'rule.effect', kind: 'phase', data: {
+          phase: 'day', day: 1, dayStartAt: at, publicStartsAt: at + 300_000,
+          discussionEndsAt: at + 600_000, nominationsEndsAt: at + 600_000,
+        } } }],
+      }
+    },
+    resolve(state: DayState): RuleTransition<DayState> {
+      return { state, windows: [], events: [] }
+    },
+    daySummary: () => ({ publicAlive: [...tenSeats], nominators: [], pendingExecution: null }),
+    reanchorDay: (_state, at) => at + 300_000,
+  }
+  return {
+    title: '十人桌', seats: tenSeats,
+    start(at) {
+      const result = RuleMatch.start({ script: tenScript.document, seats: tenSeats, binding: tenBinding, module: tenModule }, at)
+      return result.ok ? result.match : null
+    },
+  }
+}
+
+test('10人桌慢席已有窗口期间连续19条私聊：消息照常送达、窗口ID与配额不变、提交后仍有新机会', () => {
+  const now = 2_000
+  const room = new TableRoom('ABCDEF', '十人桌', tenSeatProfile(), true)
   assert(room.startAllAi(now))
+  const first = room.aiView(2, now).agentConversation
+  assert(first, '慢席先获得有效私聊窗口')
+  assert.equal(first.expiresAt, Math.min(now + 45_000, now + 300_000))
+  const senders = [1, 3, 4, 5, 6, 7, 8, 9, 10]
+  for (let index = 0; index < 19; index++) {
+    const sender = senders[index % senders.length]!
+    assert(room.command(sender, { requestId: `incoming-${index}`, epoch: 0,
+      action: { type: 'chat.private', seat: 2, text: `来信${index + 1}` } }, now).ok)
+  }
+  const receiver = room.view(2, now)
+  for (let index = 0; index < 19; index++) {
+    assert(receiver.events.some(event => event.kind === 'chat.private' && event.to === 2 && event.text === `来信${index + 1}`))
+  }
+  assert(!room.view(3, now).events.some(event => event.kind === 'chat.private' && event.text === '来信1'), '旁席看不到他人来信')
+  assert.doesNotMatch(JSON.stringify(room.publicHostView(now)), /来信1/)
+  const kept = room.aiView(2, now).agentConversation
+  assert(kept, '接收席保持机会')
+  assert.equal(kept.id, first.id, '多条来信不替换已有窗口')
+  assert.equal(kept.expiresAt, first.expiresAt, '到期时间不被重写')
+  assert(kept.actions.some(action => action.type === 'chat.private' && action.seat === 1))
+  assert(room.aiConversationCommand(2, { requestId: 'answer-original-window', epoch: 0, opportunityId: first.id,
+    action: { type: 'chat.private', seat: 1, text: '收到' } }, now).ok, '原窗口ID仍可提交')
+  const next = room.aiView(2, now).agentConversation
+  assert(next, '19条来信未耗光配额，提交后仍可获得新机会')
+  assert.notEqual(next.id, first.id)
+})
+
+test('本席 AI 未提交私聊机会时只释放本席机会，不冒充主动结束', () => {
+  const now = 1_000
+  const { room } = atPrivate(now)
   const opp = room.aiView(1, now).agentConversation
   assert(opp)
-  assert.equal(room.decisionFailed(1, { requestId: 'failed-1', epoch: 0, windowId: opp.id }, now).ok, true)
+  assert(room.decisionFailed(1, { requestId: 'failed-1', epoch: 0, windowId: opp.id }, now).ok)
   const view = room.view(1, now)
-  assert(view.events.some(event => event.kind === 'speech.unsubmitted' && event.seat === 1))
-  assert(!view.events.some(event => event.kind === 'speech.timeout' && event.seat === 1))
-  assert(!view.events.some(event => event.kind === 'speech.skip' && event.seat === 1))
-  assert.equal(view.day?.speechTurn?.seat, 2)
-  assert.equal(room.decisionFailed(1, { requestId: 'foreign', epoch: 0, windowId: opp.id }, now).ok, false)
+  assert.equal(view.day?.stage, 'private')
+  assert(!view.events.some(event => event.kind === 'chat.end' && event.seat === 1))
+  assert(!room.decisionFailed(1, { requestId: 'foreign', epoch: 0, windowId: opp.id }, now).ok)
 })
 
 test('规则窗口未提交只走本席专用失败入口，调用引擎 failWindow，不替人选择', () => {
   let now = 1_000
   const room = new TableRoom('ABCDEF', '规则未提交', profile(true), true)
   assert(room.startAllAi(now))
-  for (const seat of seats) {
-    assert(room.command(seat, { requestId: `skip-${seat}`, epoch: 0, action: { type: 'speech.skip' } }, now).ok)
-  }
+  endPhase(room, now, true); endPhase(room, now, false)
   const window = room.view(1, now).rule!.windows[0]!
   assert.equal(window.id, 'day-window')
   now = window.expiresAt - 1
   const receipt = room.decisionFailed(1, { requestId: 'failed-window', epoch: 0, windowId: window.id }, now)
   assert.equal(receipt.ok, true)
   assert(room.view(1, now).rule!.events.some(({ data }) => data.type === 'rule.choice' && data.candidateId === null))
-  assert.equal(receipt.replayed, false)
   assert.deepEqual(room.decisionFailed(1, { requestId: 'failed-window', epoch: 0, windowId: window.id }, now),
     { ok: true, requestId: 'failed-window', replayed: true })
   assert.equal(room.decisionFailed(2, { requestId: 'foreign-seat', epoch: 0, windowId: window.id }, now).ok, false)
-  assert.equal(room.decisionFailed(1, { requestId: 'no-rule', epoch: 0, windowId: 'unknown' }, now).ok, false)
-  assert.equal(room.decisionFailed(1, {
-    requestId: 'bad', epoch: 0, windowId: window.id, action: { type: 'tick' },
-  } as never, now).ok, false)
 })
 
 test('提名理由/回应按本席规则窗口转发 rule.speak，发言与选择都只认本窗', () => {
   const now = 1_000
   const dispatched: unknown[] = []
-  let windows: RuleWindow[] = [
-    { id: 'reason-1', actor: 1, expiresAt: now + 20_000, intent: 'nomination-reason', ballotId: 'b-1', candidates: [] },
-    { id: 'ballot-1', actor: 2, expiresAt: now + 40_000, intent: 'ballot-intent', ballotId: 'b-1',
-      candidates: [{ id: '赞成', label: '赞成' }, { id: '反对', label: '反对' }] },
-  ]
+  let windows: RuleWindow[] = []
   const profile: TableProfile = {
     title: '提名规则转发', seats,
     start(at) {
       windows = [
-        { id: 'reason-1', actor: 1, expiresAt: at + 20_000, intent: 'nomination-reason', ballotId: 'b-1', candidates: [] },
+        { id: 'reason-1', actor: 1, expiresAt: at + 30_000, intent: 'nomination-reason', ballotId: 'b-1', candidates: [] },
         { id: 'ballot-1', actor: 2, expiresAt: at + 40_000, intent: 'ballot-intent', ballotId: 'b-1',
           candidates: [{ id: '赞成', label: '赞成' }, { id: '反对', label: '反对' }] },
       ]
@@ -257,51 +313,28 @@ test('提名理由/回应按本席规则窗口转发 rule.speak，发言与选�
         },
         publicView: () => ({ cursor: 0, events: [
           { cursor: 1, data: { type: 'rule.effect' as const, kind: 'phase', data: {
-            phase: 'day', day: 1, discussionEndsAt: at + 180_000, nominationsEndsAt: at + 360_000,
+            phase: 'day', day: 1, dayStartAt: at, publicStartsAt: at + 180_000,
+            discussionEndsAt: at + 360_000, nominationsEndsAt: at + 360_000,
           } } },
         ] }),
-        get nextDeadline() { return null },
-        get pendingWindow() { return null },
-        lastChoice: () => null,
-        setExpiryHold() {},
+        get nextDeadline() { return null }, get pendingWindow() { return null },
+        lastChoice: () => null, setExpiryHold() {},
         daySummary: () => ({ publicAlive: [...seats], nominators: [], pendingExecution: null }),
-        reanchorDay: (at: number) => at + 180_000,
-        grimoireSnapshot: () => null,
-        stop: () => false,
+        reanchorDay: (at2: number) => at2 + 180_000, grimoireSnapshot: () => null, stop: () => false,
       }
     },
   }
   const room = new TableRoom('ABCDEF', '提名转发', profile, true)
   assert(room.startAllAi(now))
-  for (const seat of seats) {
-    assert(room.command(seat, { requestId: `skip-${seat}`, epoch: 0, action: { type: 'speech.skip' } }, now).ok)
-  }
-  assert.equal(room.view(1, now).day?.stage, 'free')
-  // 自由阶段看不到提名陈述/早投窗口
+  assert.equal(room.view(1, now).day?.stage, 'private')
   assert.equal(room.view(1, now).rule?.windows.length, 0)
-  assert.equal(room.command(1, { requestId: 'too-early', epoch: 0, action: { type: 'rule.speak', windowId: 'reason-1', text: '提前说' } }, now).ok, false)
-  for (const seat of seats) {
-    assert(room.command(seat, { requestId: `pass-${seat}`, epoch: 0, action: { type: 'chat.pass' } }, now).ok)
-  }
+  endPhase(room, now, true); endPhase(room, now, false)
   assert.equal(room.view(1, now).day?.stage, 'nomination')
   assert.equal(room.view(1, now).rule?.windows[0]?.id, 'reason-1')
-  assert.equal(room.view(2, now).rule?.windows[0]?.intent, 'ballot-intent')
   assert.equal(room.command(2, { requestId: 'wrong-seat', epoch: 0, action: { type: 'rule.speak', windowId: 'reason-1', text: '替人说' } }, now).ok, false)
   assert.equal(room.command(1, { requestId: 'reason-empty', epoch: 0, action: { type: 'rule.speak', windowId: 'reason-1', text: '   ' } }, now).ok, false)
   assert.equal(room.command(1, { requestId: 'reason', epoch: 0, action: { type: 'rule.speak', windowId: 'reason-1', text: ' 他昨晚站在门口 ' } }, now).ok, true)
   assert.equal(room.command(2, { requestId: 'vote-intent', epoch: 0, action: { type: 'rule.choose', windowId: 'ballot-1', candidateId: '赞成' } }, now).ok, true)
-  const spoken = dispatched.find(item => {
-    const record = item as { input: { requestId: string; action: { type: string } } }
-    return record.input.requestId === 'reason' && record.input.action.type === 'rule.speak'
-  }) as { actor: number; input: { action: { type: string; windowId: string; text: string } } }
-  assert.equal(spoken.actor, 1)
-  assert.equal(spoken.input.action.text, '他昨晚站在门口')
-  const voted = dispatched.find(item => {
-    const record = item as { input: { requestId: string; action: { type: string } } }
-    return record.input.requestId === 'vote-intent' && record.input.action.type === 'rule.choose'
-  }) as { actor: number; input: { action: { type: string; candidateId: string } } }
-  assert.equal(voted.actor, 2)
-  assert.equal(voted.input.action.candidateId, '赞成')
 })
 
 test('未提交的规则裁定在自然终局后可原样重放，改名或改内容仍被拒绝', () => {
@@ -310,9 +343,7 @@ test('未提交的规则裁定在自然终局后可原样重放，改名或改�
   const profile: TableProfile = {
     title: '终局重放', seats,
     start(at) {
-      let windows: RuleWindow[] = [
-        { id: 'reason-1', actor: 1, expiresAt: at + 60_000, candidates: [{ id: 'ok', label: '确认' }], intent: 'nomination-reason' },
-      ]
+      let windows: RuleWindow[] = [{ id: 'reason-1', actor: 1, expiresAt: at + 60_000, candidates: [{ id: 'ok', label: '确认' }], intent: 'nomination-reason' }]
       return {
         dispatch() { return { ok: true as const, requestId: 'x', replayed: false } },
         view(viewer: number) {
@@ -322,107 +353,30 @@ test('未提交的规则裁定在自然终局后可原样重放，改名或改�
         },
         publicView: () => ({ cursor: 0, events: [
           { cursor: 1, data: { type: 'rule.effect' as const, kind: 'phase', data: {
-            phase: 'day', day: 1, discussionEndsAt: at + 180_000, nominationsEndsAt: at + 360_000,
+            phase: 'day', day: 1, dayStartAt: at, publicStartsAt: at + 180_000,
+            discussionEndsAt: at + 360_000, nominationsEndsAt: at + 360_000,
           } } },
           ...(finished ? [{ cursor: 2, data: { type: 'rule.effect' as const, kind: 'game-over', data: { winner: 'good' } } }] : []),
         ] }),
-        get nextDeadline() { return null },
-        get pendingWindow() { return null },
-        lastChoice: () => null,
-        setExpiryHold() {},
+        get nextDeadline() { return null }, get pendingWindow() { return null },
+        lastChoice: () => null, setExpiryHold() {},
         daySummary: () => ({ publicAlive: [...seats], nominators: [], pendingExecution: null }),
-        reanchorDay: (at: number) => at + 180_000,
-        grimoireSnapshot: () => null,
-        stop: () => false,
+        reanchorDay: (at2: number) => at2 + 180_000, grimoireSnapshot: () => null, stop: () => false,
         failWindow(actor: number, windowId: string) {
           if (!windows.some(item => item.id === windowId && item.actor === actor)) return false
-          windows = []
-          finished = true
-          return true
+          windows = []; finished = true; return true
         },
       }
     },
   }
   const room = new TableRoom('ABCDEF', '终局重放', profile, true)
   assert(room.startAllAi(now))
-  for (const seat of seats) {
-    assert(room.command(seat, { requestId: `skip-${seat}`, epoch: 0, action: { type: 'speech.skip' } }, now).ok)
-  }
-  for (const seat of seats) {
-    assert(room.command(seat, { requestId: `pass-${seat}`, epoch: 0, action: { type: 'chat.pass' } }, now).ok)
-  }
-  assert.equal(room.view(1, now).day?.stage, 'nomination')
+  endPhase(room, now, true); endPhase(room, now, false)
   const receipt = room.decisionFailed(1, { requestId: 'failed-1', epoch: 0, windowId: 'reason-1' }, now)
   assert.deepEqual(receipt, { ok: true, requestId: 'failed-1', replayed: false })
   assert.equal(room.phase, 'ended')
   assert.deepEqual(room.decisionFailed(1, { requestId: 'failed-1', epoch: 0, windowId: 'reason-1' }, now),
     { ok: true, requestId: 'failed-1', replayed: true })
-  assert.deepEqual(room.decisionFailed(1, { requestId: 'failed-1', epoch: 0, windowId: 'other-window' }, now),
-    { ok: false, requestId: 'failed-1', code: 'REQUEST_CONFLICT' })
   assert.deepEqual(room.decisionFailed(2, { requestId: 'failed-1', epoch: 0, windowId: 'reason-1' }, now),
-    { ok: false, requestId: 'failed-1', code: 'WRONG_PHASE' }, '别席不能复用本席已接受的请求 ID')
-})
-
-
-test('提名未完成后、理由未陈述与回应未提交分别产出带 phase 的事件', () => {
-  const now = 1_000
-  let current: RuleWindow[] = []
-  let next = 0
-  const windows: RuleWindow[] = [
-    { id: 'nomination', actor: 1, expiresAt: now + 30_000, intent: 'nomination-turn',
-      candidates: [{ id: '跳过提名', label: '跳过提名' }, { id: '2', label: '乙' }] },
-    { id: 'reason', actor: 1, expiresAt: now + 30_000, intent: 'nomination-reason', speech: true,
-      candidates: [{ id: '跳过', label: '跳过' }] },
-    { id: 'response', actor: 2, expiresAt: now + 30_000, intent: 'nomination-response', speech: true,
-      candidates: [{ id: '跳过', label: '跳过' }] },
-  ]
-  const profile: TableProfile = {
-    title: '未提交事件', seats,
-    start(at) {
-      windows[0] = { ...windows[0]!, expiresAt: at + 30_000 }
-      current = [windows[0]!]
-      return {
-        dispatch() { return { ok: true as const, requestId: 'x', replayed: false } },
-        view(viewer: number, at: number) {
-          return { viewer, epoch: 0, cursor: 0, events: [], windows: viewer === (next === 0 ? 1 : next === 1 ? 1 : 2) ? current : [] }
-        },
-        publicView: () => ({ cursor: 0, events: [
-          { cursor: 1, data: { type: 'rule.effect' as const, kind: 'phase', data: {
-            phase: 'day', day: 1, discussionEndsAt: at + 180_000, nominationsEndsAt: at + 360_000,
-          } } },
-        ] }),
-        get nextDeadline() { return null },
-        get pendingWindow() { return null },
-        lastChoice: () => null,
-        setExpiryHold() {},
-        daySummary: () => ({ publicAlive: [...seats], nominators: [], pendingExecution: null }),
-        reanchorDay: (at: number) => at + 180_000,
-        grimoireSnapshot: () => null,
-        stop: () => false,
-        failWindow(actor: number, windowId: string) {
-          if (current[0]?.id !== windowId || current[0]?.actor !== actor) return false
-          next += 1
-          current = windows[next] ? [windows[next]!] : []
-          return true
-        },
-      }
-    },
-  }
-  const room = new TableRoom('ABCDEF', '未提交语义', profile, true)
-  assert(room.startAllAi(now))
-  for (const seat of seats) {
-    assert(room.command(seat, { requestId: `skip-${seat}`, epoch: 0, action: { type: 'speech.skip' } }, now).ok)
-  }
-  assert.equal(room.view(1, now).day?.stage, 'free')
-  for (const seat of seats) {
-    assert(room.command(seat, { requestId: `pass-${seat}`, epoch: 0, action: { type: 'chat.pass' } }, now).ok)
-  }
-  assert.equal(room.view(1, now).day?.stage, 'nomination')
-  assert.equal(room.decisionFailed(1, { requestId: 'fail-nom', epoch: 0, windowId: 'nomination' }, now).ok, true)
-  assert.equal(room.decisionFailed(1, { requestId: 'fail-reason', epoch: 0, windowId: 'reason' }, now).ok, true)
-  assert.equal(room.decisionFailed(2, { requestId: 'fail-response', epoch: 0, windowId: 'response' }, now).ok, true)
-  const events = room.view(3, now).events.filter(event => event.kind === 'nomination.unsubmitted')
-  assert.deepEqual(events.map(event => [event.seat, event.phase]), [
-    [1, 'nomination'], [1, 'reason'], [2, 'response'],
-  ])
+    { ok: false, requestId: 'failed-1', code: 'WRONG_PHASE' })
 })

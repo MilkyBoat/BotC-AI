@@ -450,8 +450,8 @@ test('发给模型的提示和刷新保留本席旧技能告知与原文引用�
 test('逐席发言使用当前机会并允许主动 skip，真实 day 与提名进度进入模型输入', { timeout: 5000 }, async () => {
   const player = fakeRoom(2)
   player.setDay({
-    day: 1, stage: 'speech', speechTurn: { seat: 2, deadline: Date.now() + 30_000 },
-    nominationsEndsAt: Date.now() + 120_000, remainingNominators: [1, 2, 3], pendingExecution: null,
+    day: 1, stage: 'poll', speechTurn: { seat: 2, deadline: Date.now() + 30_000 },
+    publicStartsAt: Date.now() - 60_000, discussionEndsAt: Date.now() + 120_000, nominationsEndsAt: Date.now() + 120_000, remainingNominators: [1, 2, 3], pendingExecution: null,
   })
   player.setConversation({
     id: 'speech-2', expiresAt: Date.now() + 30_000, actions: [{ type: 'chat.public' }, { type: 'speech.skip' }],
@@ -472,7 +472,7 @@ test('逐席发言使用当前机会并允许主动 skip，真实 day 与提名�
     const text = requests[0]!.messages.flatMap(message => message.content)
       .flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
     assert.match(text, /"day":1/)
-    assert.match(text, /"stage":"speech"/)
+    assert.match(text, /"stage":"poll"/)
     assert.match(text, /"remainingNominators":\[1,2,3\]/)
     assert.match(text, /"pendingExecution":null/)
     assert.match(text, /speech\.skip/)
@@ -485,7 +485,7 @@ test('逐席发言使用当前机会并允许主动 skip，真实 day 与提名�
 test('末席作答前模型看到剩余提名人，已有待处决单独字段不混入', { timeout: 5000 }, async () => {
   const player = fakeRoom(3, { ...playerWindow(), actor: 3 })
   player.setDay({
-    day: 1, stage: 'nomination', nominationsEndsAt: Date.now() + 60_000,
+    day: 1, stage: 'nomination', publicStartsAt: 0, discussionEndsAt: Date.now(), nominationsEndsAt: Date.now() + 60_000,
     remainingNominators: [3], pendingExecution: 2,
   })
   const requests: GenerateOptions[] = []
@@ -516,7 +516,7 @@ test('逐席发言机会优先于规则窗，提名阶段只按房间当前给�
     candidates: [{ id: '开始提名', label: '开始提名' }],
   })
   player.setDay({
-    day: 1, stage: 'nomination', nominationsEndsAt: Date.now() + 90_000,
+    day: 1, stage: 'nomination', publicStartsAt: 0, discussionEndsAt: Date.now(), nominationsEndsAt: Date.now() + 90_000,
     remainingNominators: [2, 3], pendingExecution: null,
   })
   const requests: GenerateOptions[] = []
@@ -601,8 +601,7 @@ test('发言机会也携带材料策略；公开会话输入包含 day 与社交
     perceivedAlignment: 'good',
   })
   player.setDay({
-    day: 1, stage: 'free', freeEndsAt: Date.now() + 30_000,
-    nominationsEndsAt: Date.now() + 120_000, remainingNominators: [1, 2], pendingExecution: null,
+    day: 1, stage: 'free', publicStartsAt: Date.now() - 60_000, discussionEndsAt: Date.now() + 120_000, nominationsEndsAt: Date.now() + 120_000, remainingNominators: [1, 2], pendingExecution: null,
   })
   player.setConversation({
     id: 'free-1', expiresAt: Date.now() + 30_000, actions: [{ type: 'chat.public' }],
@@ -624,7 +623,7 @@ test('发言机会也携带材料策略；公开会话输入包含 day 与社交
     assert.match(text, /善良一侧/)
     assert.match(text, /只在首夜提供信息/)
     assert.match(text, /"stage":"free"/)
-    assert.match(text, /"freeEndsAt":/)
+    assert.match(text, /"discussionEndsAt":/)
     assert.deepEqual(player.social.map(({ action }) => action), [{ type: 'chat.public', text: '公开发言' }])
   } finally {
     await runtime.close()
@@ -1129,7 +1128,7 @@ test('超过20条公聊时仍完整送达当日提名、十席公开跳过、当
 test('最后一席普通 nomination-turn 在30条公聊下仍看到当日全部公开跳过、已完成提名与对应投票结果', { timeout: 5000 }, async () => {
   const player = fakeRoom(10, { id: 'turn-10', actor: 10, expiresAt: Date.now() + 30_000,
     intent: 'nomination-turn', candidates: [{ id: '跳过提名', label: '跳过提名' }, { id: '2', label: '2 号位' }] })
-  player.setDay({ day: 2, stage: 'nomination', nominationsEndsAt: Date.now() + 60_000,
+  player.setDay({ day: 2, stage: 'nomination', publicStartsAt: 0, discussionEndsAt: Date.now(), nominationsEndsAt: Date.now() + 60_000,
     remainingNominators: [10], pendingExecution: 2 })
   const chats: TableEvent[] = Array.from({ length: 30 }, (_, index): TableEvent => ({
     kind: 'chat.public', from: 1 + (index % 10), at: 200 + index, text: `噪声公聊 ${index}`,

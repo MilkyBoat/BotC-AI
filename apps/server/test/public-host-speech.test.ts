@@ -23,7 +23,7 @@ function dayProfile(): TableProfile {
       return {
         state: null, windows: [],
         events: [{ audience: 'public', data: { type: 'rule.effect', kind: 'phase', data: {
-          phase: 'day', day: 1, discussionEndsAt: 100_000, nominationsEndsAt: 200_000,
+          phase: 'day', day: 1, dayStartAt: 0, publicStartsAt: 100_000, discussionEndsAt: 200_000, nominationsEndsAt: 200_000,
         } } }],
       }
     },
@@ -45,7 +45,8 @@ function stageFingerprint(day: NonNullable<TableView['day']>): string {
     stage: day.stage,
     speechSeat: day.speechTurn?.seat ?? null,
     speechDeadline: day.speechTurn?.deadline ?? null,
-    freeEndsAt: day.freeEndsAt ?? null,
+    publicStartsAt: day.publicStartsAt,
+    discussionEndsAt: day.discussionEndsAt,
     remainingNominators: day.remainingNominators,
     pendingExecution: day.pendingExecution,
   })
@@ -150,7 +151,7 @@ test('公开主持写需要真实公开投影的当前白天阶段指纹，去�
   }
   const first = await current()
   assert(first.day)
-  assert.equal(first.day.stage, 'speech')
+  assert.equal(first.day.stage, 'private')
   assert.equal(first.hostSpeech?.length, 0)
   const stage = stageFingerprint(first.day)
   assert.equal((await fetch(commands, {
@@ -177,10 +178,10 @@ test('公开主持写需要真实公开投影的当前白天阶段指纹，去�
   assert.equal(after.hostSpeech?.filter(speech => speech.text === '公开主持提醒').length, 1)
 
   // 时间推进使发言人的轮次变化；旧阶段指纹必须失效，聊天本身不影响阶段指纹。
-  time += 120_000
+  time += 90_000
   const nextTurn = await current()
   assert(nextTurn.day)
-  assert.equal(nextTurn.day.stage, 'speech')
+  assert.equal(nextTurn.day.stage, 'poll')
   assert.notEqual(stageFingerprint(nextTurn.day), stage)
   assert.equal((await fetch(commands, {
     method: 'POST', headers, body: JSON.stringify({ requestId: 'host-turn-old', stage, action: { type: 'host.speak', text: '旧轮次' } }),
@@ -189,23 +190,15 @@ test('公开主持写需要真实公开投影的当前白天阶段指纹，去�
   assert.equal((await fetch(commands, {
     method: 'POST', headers, body: JSON.stringify({ requestId: 'host-turn', stage: turnStage, action: { type: 'host.speak', text: '轮到下一位' } }),
   })).status, 200)
-  time += 30_000
-  const free = await current()
-  assert(free.day)
-  assert.equal(free.day.stage, 'free')
-  const freeStage = stageFingerprint(free.day)
-  const chat = await fetch(`${base}/api/rooms/${roomId}/commands`, {
-    method: 'POST', headers: { ...json, Cookie: cookie },
-    body: JSON.stringify({ requestId: 'public-chat', epoch: 0, action: { type: 'chat.public', text: '公开聊天' } }),
-  })
-  assert.equal((await chat.json() as Receipt).ok, true)
-  const afterChat = await current()
-  assert(afterChat.day)
-  assert.equal(stageFingerprint(afterChat.day), freeStage, '公开聊天不改变当日阶段指纹')
+  const freeDay = nextTurn.day
+  assert(freeDay)
+  assert.equal(freeDay.stage, 'poll')
+  const freeStage = stageFingerprint(freeDay)
   assert.equal((await fetch(commands, {
-    method: 'POST', headers, body: JSON.stringify({ requestId: 'host-free', stage: freeStage, action: { type: 'host.speak', text: '进入自由讨论' } }),
+    method: 'POST', headers, body: JSON.stringify({ requestId: 'host-poll', stage: freeStage, action: { type: 'host.speak', text: '进入自由讨论' } }),
   })).status, 200)
   assert.equal((await current()).hostSpeech?.filter(speech => speech.text === '进入自由讨论').length, 1)
+
 })
 
 test('本机服务为公开主持单独起进程，子进程环境只有公开凭据不含玩家或裁定令牌', async t => {

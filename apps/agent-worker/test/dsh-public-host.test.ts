@@ -14,7 +14,7 @@ function view(overrides: Partial<PublicHostView> = {}): PublicHostView {
     roomId: '0ABC12', title: '公开桌', phase: 'playing',
     members: [{ seat: 1, name: '甲', controller: 'human', ready: true }],
     rule: { cursor: 2, events: [] },
-    day: { day: 1, stage: 'free', nominationsEndsAt: 1000, remainingNominators: [1], pendingExecution: null },
+    day: { day: 1, stage: 'free', publicStartsAt: 500, discussionEndsAt: 1000, nominationsEndsAt: 1000, remainingNominators: [1], pendingExecution: null },
     messages: [{ kind: 'chat.public', from: 1, at: 10, text: '公开讨论' }],
     hostSpeech: [],
     ...overrides,
@@ -112,10 +112,10 @@ test('公开主持端口只访问公开接口，发送 host.speak 并校验响�
   assert(current)
   assert.equal('grimoire' in current, false)
   const stage = {
-    day: 1, stage: 'free' as const, nominationsEndsAt: 1000, remainingNominators: [1], pendingExecution: null,
+    day: 1, stage: 'free' as const, publicStartsAt: 500, discussionEndsAt: 1000, nominationsEndsAt: 1000, remainingNominators: [1], pendingExecution: null,
   }
   const stageFingerprint = JSON.stringify({
-    day: 1, stage: 'free', speechSeat: null, speechDeadline: null, freeEndsAt: null,
+    day: 1, stage: 'free', publicStartsAt: 500, discussionEndsAt: 1000, speechSeat: null, speechDeadline: null,
     remainingNominators: [1], pendingExecution: null,
   })
   const receipt = await hostPort.speak('请大家轮流发言。', stageFingerprint)
@@ -131,7 +131,7 @@ test('公开主持端口只访问公开接口，发送 host.speak 并校验响�
     action: { type: 'host.speak', text: '请大家轮流发言。' },
   })
   assert.equal(publicHostStageFingerprint({ phase: 'playing', day: stage }), stageFingerprint)
-  assert.equal(publicHostStageFingerprint({ phase: 'playing', day: { ...stage, stage: 'speech' } }) !== stageFingerprint, true)
+  assert.equal(publicHostStageFingerprint({ phase: 'playing', day: { ...stage, stage: 'poll' } }) !== stageFingerprint, true)
   assert.equal(publicHostStageFingerprint({ phase: 'playing' }), null)
 })
 

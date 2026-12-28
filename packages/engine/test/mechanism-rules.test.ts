@@ -266,12 +266,12 @@ test('白天按公开存活人数设置提名截止，过期禁止新提名并�
     set('alive', [1, 2, 3, 5]), set('apparentDead', [5]), set('phase', 'day'), call('day'),
   ]).match
   const match = newMatch()
-  const discussionDeadline = 120_000
+  const discussionDeadline = 90_000
   const nominationDeadline = 180_000
   const before = match.view(2, 0)
   assert.deepEqual(before.events.find(({ data }) => data.type === 'rule.effect' && data.kind === 'phase')?.data,
-    { type: 'rule.effect', kind: 'phase', data: { day: 0, phase: 'day',
-      discussionEndsAt: discussionDeadline, nominationsEndAt: nominationDeadline } })
+    { type: 'rule.effect', kind: 'phase', data: { day: 0, phase: 'day', dayStartAt: 0, publicStartsAt: discussionDeadline,
+      discussionEndsAt: nominationDeadline, nominationsEndAt: nominationDeadline } })
   assert.equal(match.view(1, 0).windows[0]?.expiresAt, discussionDeadline)
   const turn = match.view(1, discussionDeadline).windows[0]!
   assert.equal(turn.expiresAt, nominationDeadline)

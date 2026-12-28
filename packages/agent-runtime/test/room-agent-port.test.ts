@@ -76,8 +76,8 @@ test('主持与玩家使用独立端口，鉴权错误不重试也不泄露响�
 
 test('玩家端口透传当前白天进度与社交机会，不修改其他字段', async t => {
   const day: DayStatus = {
-    day: 1, stage: 'speech', speechTurn: { seat: 2, deadline: 500 },
-    nominationsEndsAt: 900, remainingNominators: [1, 2], pendingExecution: null,
+    day: 1, stage: 'poll', speechTurn: { seat: 2, deadline: 500 },
+    publicStartsAt: 200, discussionEndsAt: 900, nominationsEndsAt: 900, remainingNominators: [1, 2], pendingExecution: null,
   }
   const baseUrl = await localServer(t, (request, response) => {
     assert.equal(request.url, `/internal/rooms/${roomId}/player-agents/2/view`)
@@ -89,7 +89,7 @@ test('玩家端口透传当前白天进度与社交机会，不修改其他字�
 
 test('玩家通过独立社交端口重试完全相同的命令', async t => {
   const conversation: AgentConversationOpportunity = {
-    id: 'free-1', expiresAt: 300, actions: [{ type: 'chat.pass' }, { type: 'chat.private', seat: 1 }],
+    id: 'free-1', expiresAt: 300, actions: [{ type: 'chat.end', stage: 'public' }, { type: 'chat.private', seat: 1 }],
   }
   const command: AgentConversationCommand = {
     epoch: 1, requestId: 'private-message', opportunityId: conversation.id,

@@ -1199,8 +1199,7 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
       const alive = list(state.variables.get('alive') ?? []).filter(seat => !statuses(state, 'apparentDead').includes(seat)).length
       if (alive <= 0) return null
       const nominationsEndAt = now + alive * 60_000
-      state.variables.set('dayStartAt', now)
-      state.variables.set('discussionEndsAt', now + alive * 40_000)
+      // 开日的 dayStartAt / discussionEndsAt 已由房间按开日权威值使用；这里只接管提名流程截止。
       state.variables.set('nominationsEndAt', nominationsEndAt)
       return nominationsEndAt
     },

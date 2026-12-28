@@ -3,9 +3,10 @@ import type { SeatMaterials } from './materials.ts'
 import type { RuleView } from './rules.ts'
 import { isRuleId, parseRuleCommand } from './rules.ts'
 
-/** 白天逐席发言/提名陈述与回应共用时限：AI 20 秒，真人 120 秒。 */
+/** 公聊轮询单席上限：AI 20 秒，真人 120 秒；提名陈述与回应另按规则窗口各 30 秒。 */
 export const aiTurnDuration = 20_000
 export const humanTurnDuration = 120_000
+export const nominationSpeechDuration = 30_000
 export function turnDuration(controller: 'human' | 'ai'): number {
   return controller === 'ai' ? aiTurnDuration : humanTurnDuration
 }
@@ -15,7 +16,7 @@ export type TableAction =
   | { type: 'room.start' }
   | { type: 'chat.public'; text: string }
   | { type: 'chat.private'; seat: number; text: string }
-  | { type: 'chat.pass' }
+  | { type: 'chat.end'; stage: 'private' | 'public' }
   | { type: 'speech.skip' }
   | { type: 'rule.choose'; windowId: string; candidateId: string }
   | { type: 'rule.speak'; windowId: string; text: string }
@@ -29,7 +30,7 @@ export interface TableCommand {
 export type AgentConversationAction =
   | { type: 'chat.public' }
   | { type: 'speech.skip' }
-  | { type: 'chat.pass'; seat?: never }
+  | { type: 'chat.end'; stage: 'private' | 'public' }
   | { type: 'chat.private'; seat: number }
   /** 仅为既有 Worker 类型兼容保留；房间不再发出，解析器也拒绝。 */
   | { type: 'chat.reply'; seat: number; accept?: boolean }
@@ -41,7 +42,7 @@ export interface AgentConversationOpportunity {
 }
 
 export type AgentConversationCommandAction =
-  | Extract<TableAction, { type: 'chat.public' | 'chat.private' | 'chat.pass' | 'speech.skip' }>
+  | Extract<TableAction, { type: 'chat.public' | 'chat.private' | 'chat.end' | 'speech.skip' }>
   | { type: 'chat.reply'; seat: number; accept?: boolean }
 
 export interface AgentConversationCommand {
@@ -67,12 +68,19 @@ export interface TableMember {
 
 export interface DayStatus {
   day: number
-  /** speech：按座次公屏轮流；free：自由公聊与直达私聊；nomination：提名倒计时。 */
-  stage: 'speech' | 'free' | 'nomination'
+  /** private：开日直达私聊；poll：公聊轮询；free：公聊自由发言；nomination：提名。 */
+  stage: 'private' | 'poll' | 'free' | 'nomination'
+  /** 开日讨论的共用起算点：到 publicStartsAt 自动进入公聊，到 discussionEndsAt 自动进入提名。 */
+  publicStartsAt: number
+  discussionEndsAt: number
+  /** 公聊轮询阶段当前席位及个人发言截止；不重起开日共用计时。 */
   speechTurn?: { seat: number; deadline: number }
-  freeEndsAt?: number
-  /** 自由阶段已明确放弃本阶段私聊的席位；全部存活席位放弃后提前进入提名。 */
-  freePassed?: number[]
+  /** 本阶段已明确结束的席位；公私阶段分开记录、不相互继承。 */
+  privateEnded?: number[]
+  publicEnded?: number[]
+  /** 当前阶段已结束名单（UI/兼容展示）。 */
+  passed?: number[]
+  /** 进入提名后是提名流程截止；此前与开日讨论总截止一致。 */
   nominationsEndsAt: number
   /** 本日仍可提名的席位，包含当前正在作答的席位。 */
   remainingNominators: number[]
@@ -91,7 +99,9 @@ export type TableEvent =
       | { kind: 'speech.skip'; day: number; seat: number }
       | { kind: 'speech.timeout'; day: number; seat: number }
       | { kind: 'speech.unsubmitted'; day: number; seat: number }
-      | { kind: 'chat.pass'; day: number; seat: number }
+      | { kind: 'chat.end'; day: number; seat: number; stage: 'private' | 'public' }
+      | { kind: 'day.private'; day: number; deadline: number; publicStartsAt: number }
+      | { kind: 'day.poll'; day: number; deadline: number }
       | { kind: 'day.free'; day: number; deadline: number }
       | { kind: 'day.nomination'; day: number; deadline: number }
       | { kind: 'nomination.skip'; day: number; seat: number }
@@ -176,8 +186,9 @@ export function parseTableCommand(value: unknown): TableCommand | null {
       if (hasOnly(action, 'type', 'seat', 'text') && isSeat(seat) && isChatText(text))
         return { requestId, epoch, action: { type, seat, text: text.trim() } }
       break
-    case 'chat.pass':
-      if (hasOnly(action, 'type')) return { requestId, epoch, action: { type } }
+    case 'chat.end':
+      if (hasOnly(action, 'type', 'stage') && (action.stage === 'private' || action.stage === 'public'))
+        return { requestId, epoch, action: { type, stage: action.stage } }
       break
     case 'speech.skip':
       if (hasOnly(action, 'type')) return { requestId, epoch, action: { type } }
@@ -199,7 +210,7 @@ export function parseAgentConversationCommand(value: unknown): AgentConversation
   const command = parseTableCommand({ requestId: value.requestId, epoch: value.epoch, action: value.action })
   if (!command) return null
   const { action } = command
-  if (action.type !== 'chat.public' && action.type !== 'speech.skip' && action.type !== 'chat.pass' &&
+  if (action.type !== 'chat.public' && action.type !== 'speech.skip' && action.type !== 'chat.end' &&
       action.type !== 'chat.private') return null
   return { requestId: command.requestId, epoch: command.epoch, opportunityId: value.opportunityId, action }
 }
