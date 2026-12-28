@@ -100,7 +100,7 @@ test('官方框架向两个角色提供独立的工具和资料，提交最多�
     const playerRequest = requests.find(request => request.tools?.some(tool => tool.name === 'botc_choose'))
     const refereeRequest = requests.find(request => request.tools?.some(tool => tool.name === 'botc_rule'))
     assert.deepEqual(playerRequest?.tools?.map(tool => tool.name).sort(), ['botc_choose', 'botc_view'])
-    assert.deepEqual(refereeRequest?.tools?.map(tool => tool.name).sort(), ['botc_rule', 'botc_view'])
+    assert.deepEqual(refereeRequest?.tools?.map(tool => tool.name).sort(), ['botc_branch', 'botc_rule', 'botc_view'])
     assert.match(JSON.stringify(playerRequest?.messages), /本席文本/)
     assert.doesNotMatch(JSON.stringify(playerRequest?.messages), /GM_ONLY/)
     assert.match(JSON.stringify(refereeRequest?.messages), /GM_ONLY/)
@@ -298,7 +298,7 @@ test('玩家可回查近期上下文外的本席证据，他席引用无法读�
     await actor.poll()
     await actor.whenIdle()
     assert.deepEqual(requests[0]?.tools?.map(tool => tool.name).sort(), ['botc_chat', 'botc_evidence', 'botc_view'])
-    assert.doesNotMatch(JSON.stringify(requests[0]?.messages), /早期合法承诺/)
+    assert.match(JSON.stringify(requests[0]?.messages), /早期合法承诺/)
     assert.match(JSON.stringify(requests[1]?.messages), /早期合法承诺/)
     assert.match(JSON.stringify(requests[1]?.messages), /该引用在当前席位不可用/)
     assert.doesNotMatch(JSON.stringify(requests.map(request => request.messages)), /不能访问的消息/)
@@ -1420,6 +1420,39 @@ test('最后一席普通 nomination-turn 在30条公聊下仍看到当日全部�
     assert.equal(new Set(history).size, history.length)
     assert(payload.publicDialogue.length <= 12)
     assert.equal(history.some(item => item.startsWith('chat.public')), false)
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('同一席位连续两个合法窗口复用同一 session，增量只追加未出现新消息，不重贴固定书', { timeout: 5000 }, async () => {
+  const player = fakeRoom(2, playerWindow())
+  const requests: GenerateOptions[] = []
+  class Recorder extends DshSyntheticAdapter {
+    override stream(options: GenerateOptions) { requests.push(options); return super.stream(options) }
+  }
+  let call = 0
+  const runtime = await createDshRoomRuntime({ model: 'fixture', adapter: new Recorder(() => {
+    call += 1
+    return { name: 'botc_choose', args: { candidateId: 'valid' } }
+  }) })
+  try {
+    const actor = runtime.bind({ port: player.port })
+    await actor.poll(); await actor.whenIdle()
+    const first = actor.sessionId as string
+    player.setWindow({ ...playerWindow(), id: 'window-2' })
+    player.setMessages([
+      { kind: 'chat.public', at: 1, from: 1, text: '本席文本' },
+      { kind: 'chat.public', at: 2, from: 3, text: '第二窗口新增消息' },
+    ])
+    await actor.poll(); await actor.whenIdle()
+    assert.equal(actor.sessionId, first, '跨窗口同席复用会话')
+    const users = requests.at(-1)!.messages.filter(message => message.role === 'user')
+    const last = users.at(-1)!.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
+    assert.match(last, /第二窗口新增消息/)
+    assert.equal(last.includes('"book":'), false)
+    assert.equal(JSON.stringify(requests.at(-1)!.messages).includes('第二窗口新增消息'), true)
+    assert.equal(call >= 2, true)
   } finally {
     await runtime.close()
   }

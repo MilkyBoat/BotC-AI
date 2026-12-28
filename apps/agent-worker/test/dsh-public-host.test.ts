@@ -208,10 +208,9 @@ test('慢公开主持模型不阻塞房间推进，阶段切到提名后旧播�
     const actor = runtime.bind({ port, cooldownMs: 0, onResult: result => results.push(result) })
     await actor.poll()
     await started
-    const readsBefore = reads
     const pollStarted = Date.now()
     await actor.poll()
-    assert.equal(reads, readsBefore, '模型在途时公开主持轮询立即返回，不等待模型')
+    assert.equal(reads, 2, '模型在途时仍可读取最新公开状态')
     assert(Date.now() - pollStarted < 500)
 
     // 房间在模型挂起期间继续推进到提名；公开主持没有权力阻塞或回退阶段。
@@ -220,7 +219,7 @@ test('慢公开主持模型不阻塞房间推进，阶段切到提名后旧播�
       day: { ...initial.day!, stage: 'nomination' },
     })
     await actor.poll()
-    assert.equal(reads, readsBefore, '提名推进不依赖公开主持模型完成')
+    assert.equal(reads, 3, '提名推进不依赖公开主持模型完成')
 
     releaseModel()
     await actor.whenIdle()
@@ -232,6 +231,340 @@ test('慢公开主持模型不阻塞房间推进，阶段切到提名后旧播�
     assert.deepEqual(current.hostSpeech, [], '过期播报不能补发到新阶段')
   } finally {
     releaseModel()
+    await runtime.close()
+  }
+})
+
+test('同一局公开主持复用一条会话，公开历史按增量去重且旧前缀保持不变', { timeout: 5000 }, async () => {
+  const requests: GenerateOptions[] = []
+  let current = view()
+  const port: PublicHostPort = {
+    roomId: current.roomId,
+    async read() { return current },
+    async speak() { return { ok: true, requestId: 'req', replayed: false } },
+  }
+  const runtime = await createDshPublicHostRuntime({
+    model: 'fixture',
+    adapter: new DshSyntheticAdapter(options => {
+      requests.push(options)
+      if (requests.length === 1) return { name: 'botc_host_say', args: { text: '先讨论。' } }
+      return undefined
+    }),
+  })
+  try {
+    const actor = runtime.bind({ port, cooldownMs: 0 })
+    await actor.poll()
+    await actor.whenIdle()
+    await actor.poll()
+    await actor.whenIdle()
+    assert.equal(requests.length, 1, '没有新公开变化不唤醒模型')
+
+    current = view({
+      rule: { cursor: 3, events: [{ cursor: 3, data: { type: 'rule.effect', kind: 'phase', data: { phase: 'nomination' } } }] },
+      messages: [
+        { kind: 'chat.public', from: 1, at: 10, text: '公开讨论' },
+        { kind: 'chat.public', from: 1, at: 20, text: '新增公开讨论' },
+      ],
+    })
+    await actor.poll()
+    await actor.whenIdle()
+    assert.equal(requests.length, 2)
+    const first = requests[0]!
+    const second = requests[1]!
+    assert.equal(first.sessionId, second.sessionId, '同一公开主持整局只使用一条会话')
+    assert.equal(first.sessionId, actor.sessionId)
+    assert.ok(second.messages.length > first.messages.length)
+    assert.deepEqual(second.messages.slice(0, first.messages.length), first.messages, '旧消息前缀原样保留')
+    const firstInput = JSON.stringify(first.messages)
+    const secondInput = JSON.stringify(second.messages)
+    assert.match(firstInput, /公开讨论/)
+    assert.doesNotMatch(secondInput.slice(JSON.stringify(first.messages).length), /"text":"公开讨论"/)
+    const lastUser = second.messages.findLast(message => message.role === 'user')
+    const lastText = lastUser?.content.find(block => block.type === 'text')?.text ?? ''
+    const delta = JSON.parse(lastText) as { publicEvents: { cursor: number }[]; current: { ruleCursor: number } }
+    assert.equal(delta.publicEvents[0]?.cursor, 3)
+    assert.equal(delta.current.ruleCursor, 3)
+    assert.doesNotMatch(secondInput, /HIDDEN_|grimoire|privateChat/)
+    assert.equal(second.tools?.some(tool => tool.name === 'botc_host_say'), true)
+    assert.equal(second.tools?.length, 1)
+    await runtime.close()
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('公开主持一轮超时只取消当前轮，不销毁主线会话，下一公开变化继续使用原会话', { timeout: 5000 }, async () => {
+  const requests: GenerateOptions[] = []
+  let current = view()
+  const results: string[] = []
+  const port: PublicHostPort = {
+    roomId: current.roomId,
+    async read() { return current },
+    async speak() { return { ok: true, requestId: 'req', replayed: false } },
+  }
+  class TimedAdapter extends DshSyntheticAdapter {
+    override stream(options: GenerateOptions) {
+      requests.push(options)
+      if (requests.length === 1) {
+        return (async function* () {
+          await new Promise<void>(resolve => options.signal?.addEventListener('abort', () => resolve(), { once: true }))
+        })()
+      }
+      return super.stream(options)
+    }
+  }
+  const runtime = await createDshPublicHostRuntime({
+    model: 'fixture',
+    adapter: new TimedAdapter(() => ({ name: 'botc_host_say', args: { text: '继续讨论。' } })),
+  })
+  try {
+    const actor = runtime.bind({ port, cooldownMs: 0, turnTimeoutMs: 25, onResult: result => results.push(result) })
+    await actor.poll()
+    await actor.whenIdle()
+    assert.deepEqual(results, ['failed'], '当前一轮超时结束且没有发布')
+    assert.equal(requests.length, 1)
+
+    current = view({ messages: [{ kind: 'chat.public', from: 1, at: 10, text: '公开讨论' }, { kind: 'chat.public', from: 1, at: 30, text: '超时后的新进展' }] })
+    await actor.poll()
+    await actor.whenIdle()
+    assert.equal(requests.length >= 2, true)
+    assert.equal(new Set(requests.map(request => request.sessionId)).size, 1, '超时取消不重开会话')
+    assert.equal(requests[0]?.sessionId, actor.sessionId)
+    assert.match(JSON.stringify(requests[0]?.messages), /公开讨论/)
+    const secondText = JSON.stringify(requests.at(-1)?.messages)
+    assert.doesNotMatch(secondText, /超时后的新进展.*超时后的新进展/)
+    assert.match(secondText, /超时后的新进展/)
+    assert.deepEqual(results, ['failed', 'spoken'])
+    await runtime.close()
+  } finally {
+    await runtime.close()
+  }
+})
+
+
+test('公开主持模型只能看到公开投影，私密字段和混合会话材料不会进入上下文', { timeout: 5000 }, async () => {
+  const requests: GenerateOptions[] = []
+  const secretView = {
+    ...view(),
+    grimoire: { role: 'HIDDEN_ROLE' },
+    materials: { identity: { roleId: 'HIDDEN' } },
+    privateChat: [{ from: 1, to: 2, text: 'HIDDEN_PRIVATE' }],
+    messages: [{ kind: 'chat.public', from: 1, at: 10, text: '公开讨论' }],
+  } as unknown as PublicHostView
+  const port: PublicHostPort = {
+    roomId: secretView.roomId,
+    async read() { return secretView },
+    async speak() { return { ok: true, requestId: 'req', replayed: false } },
+  }
+  const runtime = await createDshPublicHostRuntime({
+    model: 'fixture',
+    adapter: new DshSyntheticAdapter(options => {
+      requests.push(options)
+      return undefined
+    }),
+  })
+  try {
+    const actor = runtime.bind({ port, cooldownMs: 0 })
+    await actor.poll()
+    await actor.whenIdle()
+    assert.equal(requests.length, 1)
+    const text = JSON.stringify(requests[0]?.messages)
+    assert.match(text, /公开讨论/)
+    assert.doesNotMatch(text, /HIDDEN_|grimoire|materials|privateChat/)
+    await runtime.close()
+  } finally {
+    await runtime.close()
+  }
+})
+
+
+test('两条时间与内容相同的公开消息各保留一条，不按位置内容合并', { timeout: 5000 }, async () => {
+  const requests: GenerateOptions[] = []
+  let current = view({
+    messages: [
+      { kind: 'chat.public', from: 1, at: 10, text: '重复内容' },
+      { kind: 'chat.public', from: 1, at: 10, text: '重复内容' },
+    ],
+  })
+  const port: PublicHostPort = {
+    roomId: current.roomId,
+    async read() { return current },
+    async speak() { return { ok: true, requestId: 'req', replayed: false } },
+  }
+  const runtime = await createDshPublicHostRuntime({
+    model: 'fixture',
+    adapter: new DshSyntheticAdapter(options => { requests.push(options); return undefined }),
+  })
+  try {
+    const actor = runtime.bind({ port, cooldownMs: 0 })
+    await actor.poll()
+    await actor.whenIdle()
+    const firstText = requests[0]?.messages.findLast(message => message.role === 'user')?.content.find(block => block.type === 'text')?.text ?? ''
+    const firstDelta = JSON.parse(firstText) as { publicMessages: unknown[] }
+    assert.equal(firstDelta.publicMessages.length, 2)
+
+    current = view({
+      messages: [
+        { kind: 'chat.public', from: 1, at: 10, text: '重复内容' },
+        { kind: 'chat.public', from: 1, at: 10, text: '重复内容' },
+        { kind: 'chat.public', from: 1, at: 20, text: '第三条' },
+      ],
+    })
+    await actor.poll()
+    await actor.whenIdle()
+    assert.equal(requests.length, 2)
+    const secondText = requests[1]?.messages.findLast(message => message.role === 'user')?.content.find(block => block.type === 'text')?.text ?? ''
+    const secondDelta = JSON.parse(secondText) as { publicMessages: { text: string }[] }
+    assert.deepEqual(secondDelta.publicMessages.map(message => message.text), ['第三条'])
+    await runtime.close()
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('房间终局时中止在途公开主持轮次并及时释放会话', { timeout: 5000 }, async () => {
+  let current = view()
+  let cancelled = false
+  let started = () => {}
+  const requestStarted = new Promise<void>(resolve => { started = resolve })
+  const port: PublicHostPort = {
+    roomId: current.roomId,
+    async read() { return current },
+    async speak() { assert.fail('终局后不应公开发言') },
+  }
+  class HangingAdapter extends DshSyntheticAdapter {
+    override stream(options: GenerateOptions) {
+      started()
+      return (async function* () {
+        await new Promise<void>(resolve => options.signal?.addEventListener('abort', () => {
+          cancelled = true
+          resolve()
+        }, { once: true }))
+      })()
+    }
+  }
+  const runtime = await createDshPublicHostRuntime({
+    model: 'fixture',
+    adapter: new HangingAdapter(() => undefined),
+  })
+  try {
+    const actor = runtime.bind({ port, cooldownMs: 0, turnTimeoutMs: 5000 })
+    await actor.poll()
+    await requestStarted
+    current = view({ phase: 'ended' })
+    await actor.poll()
+    await actor.whenIdle()
+    assert.equal(actor.finished, true)
+    assert.equal(cancelled, true)
+    assert.equal(cancelled && actor.finished, true)
+    await runtime.close()
+  } finally {
+    await runtime.close()
+  }
+})
+
+
+test('DSH prepareCall 超时且输入未 commit 时保留增量，下一窗口原样补入同一会话', { timeout: 5000 }, async () => {
+  const requests: GenerateOptions[] = []
+  let current = view()
+  const results: string[] = []
+  class PrepareTimeoutAdapter extends DshSyntheticAdapter {
+    calls = 0
+    override async prepareCall(provider: string, model: string, signal?: AbortSignal) {
+      this.calls += 1
+      if (this.calls === 1) {
+        await new Promise<void>(resolve => signal?.addEventListener('abort', () => resolve(), { once: true }))
+        throw new Error('prepareCall aborted before user/message commit')
+      }
+      return super.prepareCall(provider, model, signal)
+    }
+    override stream(options: GenerateOptions) {
+      requests.push(options)
+      return super.stream(options)
+    }
+  }
+  const adapter = new PrepareTimeoutAdapter(() => undefined)
+  const port: PublicHostPort = {
+    roomId: current.roomId,
+    async read() { return current },
+    async speak() { return { ok: true, requestId: 'req', replayed: false } },
+  }
+  const runtime = await createDshPublicHostRuntime({ model: 'fixture', adapter })
+  try {
+    const actor = runtime.bind({ port, cooldownMs: 0, turnTimeoutMs: 25, onResult: result => results.push(result) })
+    await actor.poll()
+    await actor.whenIdle()
+    assert.equal(adapter.calls, 1, '首次 prepareCall 超时')
+    assert.equal(requests.length, 0, '输入未 commit，没有模型请求')
+    assert.deepEqual(results, ['failed'])
+
+    current = view({
+      messages: [
+        { kind: 'chat.public', from: 1, at: 10, text: '公开讨论' },
+        { kind: 'chat.public', from: 1, at: 30, text: '超时后的新进展' },
+      ],
+    })
+    await actor.poll()
+    await actor.whenIdle()
+    assert.equal(requests.length, 1)
+    assert.equal(requests[0]?.sessionId, actor.sessionId)
+    const input = requests[0]?.messages.findLast(message => message.role === 'user')?.content.find(block => block.type === 'text')?.text ?? ''
+    const delta = JSON.parse(input) as { publicMessages: { text: string }[] }
+    assert.deepEqual(delta.publicMessages.map(message => message.text), ['公开讨论', '超时后的新进展'])
+    assert.deepEqual(results, ['failed', 'silent'])
+    await runtime.close()
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('输入已写入 user/message 后才超时时不重复追加，下一窗口只带新变化', { timeout: 5000 }, async () => {
+  const requests: GenerateOptions[] = []
+  let current = view({
+    messages: [
+      { kind: 'chat.public', from: 1, at: 10, text: '已提交的公开讨论' },
+    ],
+  })
+  class HangingStreamAdapter extends DshSyntheticAdapter {
+    override stream(options: GenerateOptions) {
+      requests.push(options)
+      if (requests.length === 1) {
+        return (async function* () {
+          await new Promise<void>(resolve => options.signal?.addEventListener('abort', () => resolve(), { once: true }))
+        })()
+      }
+      return super.stream(options)
+    }
+  }
+  const port: PublicHostPort = {
+    roomId: current.roomId,
+    async read() { return current },
+    async speak() { return { ok: true, requestId: 'req', replayed: false } },
+  }
+  const runtime = await createDshPublicHostRuntime({
+    model: 'fixture',
+    adapter: new HangingStreamAdapter(() => undefined),
+  })
+  try {
+    const actor = runtime.bind({ port, cooldownMs: 0, turnTimeoutMs: 25 })
+    await actor.poll()
+    await actor.whenIdle()
+    assert.equal(requests.length, 1)
+
+    current = view({
+      messages: [
+        { kind: 'chat.public', from: 1, at: 10, text: '已提交的公开讨论' },
+        { kind: 'chat.public', from: 1, at: 40, text: '下一窗口的新变化' },
+      ],
+    })
+    await actor.poll()
+    await actor.whenIdle()
+    assert.equal(requests.length, 2)
+    const secondInput = requests[1]?.messages.findLast(message => message.role === 'user')?.content.find(block => block.type === 'text')?.text ?? ''
+    const delta = JSON.parse(secondInput) as { publicMessages: { text: string }[] }
+    assert.deepEqual(delta.publicMessages.map(message => message.text), ['下一窗口的新变化'])
+    await runtime.close()
+  } finally {
     await runtime.close()
   }
 })

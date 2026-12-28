@@ -7,14 +7,18 @@ export function readDshOutputBudget(value: string | undefined): number {
   return maxTokens
 }
 
-export type DshReasoning = 'off' | 'low'
+/**
+ * 玩家思考档：off 禁用思考；low 对应 DSH effort low、线上 low；
+ * mid/medium 统一到 DSH effort medium，线上 DeepSeek 映射为 high（官方没有独立中档）；字面 high 不接受。
+ */
+export type DshReasoning = 'off' | 'low' | 'medium'
 
-/** 玩家试局可选 low 思考档；未设置或 off 时沿用禁用思考。 */
 export function readDshReasoning(value: string | undefined): DshReasoning {
   const normalized = value?.trim().toLowerCase()
   if (!normalized || normalized === 'off') return 'off'
   if (normalized === 'low') return 'low'
-  throw new Error('BOTC_MODEL_REASONING 仅支持 off 或 low')
+  if (normalized === 'mid' || normalized === 'medium') return 'medium'
+  throw new Error('BOTC_MODEL_REASONING 仅支持 off、low 或 mid/medium')
 }
 
 /** 私密裁定者可用独立思考档；未设置时沿用玩家档，显式 off 可单独关闭。 */

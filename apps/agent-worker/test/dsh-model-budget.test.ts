@@ -79,8 +79,9 @@ test('BOTC_MODEL_REASONING=low 实际请求开启 thinking 并发送 reasoning_e
   assert.equal(readDshReasoning(undefined), 'off')
   assert.equal(readDshReasoning('off'), 'off')
   assert.equal(readDshReasoning(' LOW '), 'low')
+  assert.equal(readDshReasoning('mid'), 'medium')
+  assert.equal(readDshReasoning('medium'), 'medium')
   assert.throws(() => readDshReasoning('high'), /BOTC_MODEL_REASONING/)
-  assert.throws(() => readDshReasoning('medium'), /BOTC_MODEL_REASONING/)
 
   const requests: { thinking: { type?: string } | undefined; effort: string | undefined }[] = []
   const server = createServer(async (request, response) => {
@@ -138,5 +139,65 @@ test('BOTC_MODEL_REASONING=low 实际请求开启 thinking 并发送 reasoning_e
   for (const request of requests) {
     assert.deepEqual(request.thinking, { type: 'enabled' })
     assert.equal(request.effort, 'low')
+  }
+})
+
+
+test('BOTC_MODEL_REASONING=mid 归一为 DSH medium 并线上发送 reasoning_effort high', { timeout: 8000 }, async t => {
+  const requests: { thinking: { type?: string } | undefined; effort: string | undefined }[] = []
+  const server = createServer(async (request, response) => {
+    const chunks: Buffer[] = []
+    for await (const chunk of request) chunks.push(chunk)
+    const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
+      thinking?: { type?: string }; reasoning_effort?: string
+    }
+    requests.push({ thinking: body.thinking, effort: body.reasoning_effort })
+    response.writeHead(200, { 'Content-Type': 'text/event-stream' })
+    const frame = {
+      id: 'mid-mock', object: 'chat.completion.chunk', created: 1, model: 'fixture',
+      choices: [{ index: 0, delta: { role: 'assistant', content: 'mock' }, finish_reason: 'stop' }],
+    }
+    response.end('data: ' + JSON.stringify(frame) + '\n\ndata: [DONE]\n\n')
+  })
+  server.listen(0, '127.0.0.1')
+  t.after(() => {
+    server.closeAllConnections()
+    server.close()
+  })
+  await once(server, 'listening')
+  const address = server.address()
+  assert(address && typeof address !== 'string')
+  const previousKey = process.env.BOTC_MODEL_API_KEY
+  process.env.BOTC_MODEL_API_KEY = 'local-mid-test'
+  t.after(() => {
+    if (previousKey === undefined) delete process.env.BOTC_MODEL_API_KEY
+    else process.env.BOTC_MODEL_API_KEY = previousKey
+  })
+  const runtime = await createDshRoomRuntime({
+    model: 'test-flash-model', baseUrl: 'http://127.0.0.1:' + address.port + '/v1',
+    reasoning: readDshReasoning('mid'), moderatorReasoning: 'off',
+  })
+  try {
+    let expiresAt = Date.now() + 15_000
+    const actor = runtime.bind({ port: {
+      viewer: 2,
+      async read() {
+        return { rule: { viewer: 2, epoch: 0, cursor: 0, events: [], windows: [{
+          id: 'mid-window', actor: 2, expiresAt, candidates: [{ id: 'fixture', label: '测试候选' }],
+        }] }, messages: [] }
+      },
+      async submit() { assert.fail('只核对请求体') },
+      async failDecision() { return { ok: true, requestId: 'x', replayed: false } },
+    } })
+    await actor.poll()
+    expiresAt = Date.now() - 1
+    await actor.whenIdle()
+  } finally {
+    await runtime.close()
+  }
+  assert(requests.length >= 1)
+  for (const request of requests) {
+    assert.deepEqual(request.thinking, { type: 'enabled' })
+    assert.equal(request.effort, 'high')
   }
 })
