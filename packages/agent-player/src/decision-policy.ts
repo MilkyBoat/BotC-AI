@@ -83,6 +83,15 @@ function commonGuidance(seat: number): string[] {
   ]
 }
 
+/** 公聊轮询只报新增的关键事实，避免把自由讨论的推理压进串行轮询窗口。 */
+export function playerPollGuidance(): string {
+  return [
+    '当前是公聊轮询，每人只有一次，时间宝贵。只决定是否公布一条新的关键信息：身份、技能给出的信息或明确结论。',
+    '有就选 chat.public，用一两句直接说结论；没有新信息就立刻选 speech.skip。不要询问、建议、推理、指控或行动号召，不要重复已经公开的内容，不要寒暄、语气词或角色扮演。',
+    '本次开窗资料已经足够，不要为了决定是否发言反复查资料；推理、指控和讨论留到自由公聊。',
+  ].join(' ')
+}
+
 function evilGuidance(side: Exclude<StrategySide, 'good' | 'neutral'>, materials?: PlayerGuidanceMaterials): string[] {
   const knownTeam = hasKnownSeats(materials, 'minions')
   const knownDemon = hasKnownSeats(materials, 'demons')

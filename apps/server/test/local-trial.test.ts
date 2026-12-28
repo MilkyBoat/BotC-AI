@@ -17,6 +17,7 @@ const env = {
   BOTC_MODEL_API_KEY: 'mock-only',
   BOTC_MODEL_MAX_TOKENS: '6144',
   BOTC_MODEL_REASONING: 'low',
+  BOTC_MODERATOR_MODEL_REASONING: 'off',
   BOTC_DSH_TEST_PARENT_ONLY: 'not-for-worker',
 }
 
@@ -38,6 +39,7 @@ appendFileSync(trace, JSON.stringify({
   hasModel: process.env.BOTC_MODEL_API_KEY === 'mock-only',
   maxTokens: process.env.BOTC_MODEL_MAX_TOKENS,
   reasoning: process.env.BOTC_MODEL_REASONING,
+  moderatorReasoning: process.env.BOTC_MODERATOR_MODEL_REASONING,
   separateTokens: !!process.env.BOTC_PLAYER_AGENT_TOKEN && !!process.env.BOTC_ADJUDICATOR_TOKEN &&
     process.env.BOTC_PLAYER_AGENT_TOKEN !== process.env.BOTC_ADJUDICATOR_TOKEN,
   hasOtherEnv: 'BOTC_DSH_TEST_PARENT_ONLY' in process.env,
@@ -102,7 +104,7 @@ appendFileSync(trace, JSON.stringify({
   const started = await waitForTrace(trace => trace.endsWith('\n'))
   assert.deepEqual(JSON.parse(started), {
     args: ['--room', roomId, '--adjudicator', '--seat', '2', '--seat', '3'],
-    roomUrl: 'http://127.0.0.1:1234', hasModel: true, maxTokens: '6144', reasoning: 'low', separateTokens: true, hasOtherEnv: false,
+    roomUrl: 'http://127.0.0.1:1234', hasModel: true, maxTokens: '6144', reasoning: 'low', moderatorReasoning: 'off', separateTokens: true, hasOtherEnv: false,
   })
   trial.close()
   assert.equal(await waitForTrace(trace => trace.endsWith('stopped\n')), started + 'stopped\n')
@@ -119,7 +121,7 @@ test('真实本机模式把推理档位只传给玩家与裁定共用的 worker�
   await writeFile(worker, `
 import { appendFileSync } from 'node:fs'
 const role = process.argv.includes('--adjudicator') ? 'private' : 'public'
-appendFileSync(${JSON.stringify(trace)}, JSON.stringify({ role, reasoning: process.env.BOTC_MODEL_REASONING ?? null }) + String.fromCharCode(10))
+appendFileSync(${JSON.stringify(trace)}, JSON.stringify({ role, reasoning: process.env.BOTC_MODEL_REASONING ?? null, moderatorReasoning: process.env.BOTC_MODERATOR_MODEL_REASONING ?? null }) + String.fromCharCode(10))
 setInterval(() => {}, 1000)
 `)
   const trial = createLocalTrial({
@@ -128,16 +130,55 @@ setInterval(() => {}, 1000)
   })
   t.after(async () => { trial.close(); await rm(directory, { recursive: true, force: true }) })
   trial.onRoomStarted('0ABC12', [2])
-  let records: { role: string; reasoning: string | null }[] = []
+  let records: { role: string; reasoning: string | null; moderatorReasoning: string | null }[] = []
   for (let attempt = 0; attempt < 80; attempt++) {
     const text = await readFile(trace, 'utf8').catch(() => '')
-    records = text.split('\n').filter(Boolean).map(line => JSON.parse(line) as { role: string; reasoning: string | null })
+    records = text.split('\n').filter(Boolean).map(line => JSON.parse(line) as { role: string; reasoning: string | null; moderatorReasoning: string | null })
     if (records.length >= 2) break
     await delay(25)
   }
   const byRole = Object.fromEntries(records.map(record => [record.role, record.reasoning]))
   assert.equal(byRole.private, 'low')
   assert.equal(byRole.public, null)
+  assert.equal(records.find(record => record.role === 'public')?.moderatorReasoning, null)
+  assert.equal(records.find(record => record.role === 'private')?.moderatorReasoning, 'off')
+})
+
+test('未设置 BOTC_MODERATOR_MODEL_REASONING 时不额外注入，仍沿用玩家档', async t => {
+  const { mkdtemp, readFile, rm, writeFile } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const { setTimeout: delay } = await import('node:timers/promises')
+  const directory = await mkdtemp(join(tmpdir(), 'botc-reasoning-default-'))
+  const trace = join(directory, 'trace')
+  const worker = join(directory, 'worker.mjs')
+  await writeFile(worker, `
+import { appendFileSync } from 'node:fs'
+const role = process.argv.includes('--adjudicator') ? 'private' : 'public'
+appendFileSync(${JSON.stringify(trace)}, JSON.stringify({
+  role,
+  hasModeratorReasoning: 'BOTC_MODERATOR_MODEL_REASONING' in process.env,
+  reasoning: process.env.BOTC_MODEL_REASONING ?? null,
+}) + String.fromCharCode(10))
+setInterval(() => {}, 1000)
+`)
+  const { BOTC_MODERATOR_MODEL_REASONING: _, ...envWithoutModerator } = env
+  const trial = createLocalTrial({
+    host: '127.0.0.1', port: 4322, workerPath: worker, publicHostWorkerPath: worker,
+    publicHost: true, env: envWithoutModerator, developer: undefined,
+  })
+  t.after(async () => { trial.close(); await rm(directory, { recursive: true, force: true }) })
+  trial.onRoomStarted('0ABC13', [2])
+  let records: { role: string; reasoning: string | null; hasModeratorReasoning: boolean }[] = []
+  for (let attempt = 0; attempt < 80; attempt++) {
+    const text = await readFile(trace, 'utf8').catch(() => '')
+    records = text.split('\n').filter(Boolean).map(line => JSON.parse(line) as { role: string; reasoning: string | null; hasModeratorReasoning: boolean })
+    if (records.length >= 2) break
+    await delay(25)
+  }
+  assert.equal(records.find(record => record.role === 'private')?.reasoning, 'low')
+  assert.equal(records.find(record => record.role === 'private')?.hasModeratorReasoning, false)
+  assert.equal(records.find(record => record.role === 'public')?.hasModeratorReasoning, false)
 })
 
 test('真实本机模式要求模型配置且不监听外部地址', () => {

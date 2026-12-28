@@ -1,6 +1,6 @@
 import { isChatText } from './index.ts'
 import type { SeatMaterials } from './materials.ts'
-import type { RuleView } from './rules.ts'
+import type { RuleGuess, RuleView } from './rules.ts'
 import { isRuleId, parseRuleCommand } from './rules.ts'
 
 /** 公聊轮询单席上限：AI 20 秒，真人 120 秒；提名陈述与回应另按规则窗口各 30 秒。 */
@@ -20,6 +20,7 @@ export type TableAction =
   | { type: 'speech.skip' }
   | { type: 'rule.choose'; windowId: string; candidateId: string }
   | { type: 'rule.speak'; windowId: string; text: string }
+  | { type: 'rule.guess'; windowId: string; guesses: readonly RuleGuess[] }
 
 export interface TableCommand {
   requestId: string
@@ -194,7 +195,8 @@ export function parseTableCommand(value: unknown): TableCommand | null {
       if (hasOnly(action, 'type')) return { requestId, epoch, action: { type } }
       break
     case 'rule.choose':
-    case 'rule.speak': {
+    case 'rule.speak':
+    case 'rule.guess': {
       const rule = parseRuleCommand(value)
       if (rule?.action.type === type) return { ...rule, action: rule.action }
       break

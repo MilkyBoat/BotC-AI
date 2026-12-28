@@ -119,9 +119,16 @@ test('提名双方窗口各30秒，投票窗口保持原时长', () => {
   const response = room.view(2, now).rule!.windows[0]!
   assert.equal(response.intent, 'nomination-response')
   assert.equal(response.expiresAt, now + 30_000)
+  assert.equal(room.view(1, now).rule!.windows.some(window => window.intent === 'ballot-intent'), false, 'B陈述完成前不给投票窗口')
+  assert(room.command(2, { requestId: 'response', epoch: 0, action: { type: 'rule.speak', windowId: response.id, text: '回应' } }, now).ok)
   const intent = room.view(1, now).rule!.windows.find(window => window.intent === 'ballot-intent')
   assert(intent)
-  assert.equal(intent.expiresAt, now + 120_000, '意向等待时长未被改成讨论时长')
+  assert.equal(intent.expiresAt, now + 120_000, '投票意向窗长不会提前过期；5秒共享思考由引擎内部计时')
+  now += 5_000
+  room.tick(now)
+  assert(room.view(3, now).rule!.windows.find(window => window.ballotId)?.expiresAt === now + 5_000, '思考结束轮到下一席时仅保留至多5秒等待且沿用原窗口')
+  assert.equal(room.view(3, now).rule!.windows.some(window => window.id.includes('confirm')), false, '不给AI另开确认ID')
+  assert.equal(room.view(1, now).rule!.windows.some(window => window.intent === 'ballot-confirm'), false, '未轮到近期席不抢占其他席的确认窗口')
 })
 
 test('无输入时服务端时钟自动完成中点、总点和进入提名', () => {
@@ -236,4 +243,40 @@ test('旧请求在半点后、总点后以及阶段已结束的真人发言权�
   room.tick(now)
   assert.equal(room.view(1, now).day?.stage, 'nomination')
   assert.equal(room.command(2, { requestId: 'late-public', epoch: 0, action: { type: 'chat.public', text: '总点后不能发' } }, now).ok, false)
+})
+
+test('真实房间接受杂耍艺人 rule.guess，经 aiCommand 与普通 command 提交到引擎并发布公开猜测', async () => {
+  const scriptText = await readFile(new URL('../../../data/script/%23梦殒春宵.json', import.meta.url), 'utf8')
+  const sav = parseScriptJson(scriptText)
+  assert(sav.ok)
+  const { readRoleLibrary, rulesForScript } = await import('../../engine/src/role-library.ts')
+  const library = readRoleLibrary(JSON.parse(await readFile(new URL('../../../data/rule/roles.json', import.meta.url), 'utf8')))
+  const rules = structuredClone(rulesForScript(library, sav.document))
+  rules.game.flows.find(flow => flow.id === 'start')!.steps = [
+    { op: 'set', key: 'dayNumber', value: 1 },
+    { op: 'set', key: 'phase', value: 'day' },
+    { op: 'hook', hook: 'day', players: { fn: 'players', args: [] }, track: null },
+  ]
+  const deal = ['3_61', '3_52', '3_62', '3_64', '3_51']
+  const module = createMechanismModule(rules, deal)
+  const savProfile = {
+    title: '杂耍房间转发', seats: [1, 2, 3, 4, 5],
+    start(now: number) {
+      const started = RuleMatch.start({ script: sav.document, seats: [1, 2, 3, 4, 5], binding: module.binding, module }, now)
+      return started.ok ? started.match : null
+    },
+  }
+  const now = 100_000
+  const room = new TableRoom('ABCDEF', '杂耍转发', savProfile, true)
+  assert(room.startAllAi(now))
+  const window = room.view(1, now).rule!.windows.find(item => item.intent === 'juggler-guesses')
+  assert(window, '真实房间给杂耍艺人一个结构化猜测窗口')
+  const guesses = [{ seat: 1, roleId: '3_61' }, { seat: 2, roleId: '3_62' }]
+  const rejected = room.command(1, { requestId: 'guess-invalid', epoch: 0, action: { type: 'rule.guess', windowId: window.id, guesses: [{ seat: 99, roleId: '3_61' }] } }, now)
+  assert.equal(rejected.ok, false, '非法座位被引擎拒绝且不关闭原窗')
+  // 上面未轮到的非法座席被引擎拒绝，不关闭原窗
+  assert(room.view(1, now).rule!.windows.some(item => item.id === window.id), '非法猜测后窗口仍保留')
+  const accepted = room.aiCommand(1, { requestId: 'guess-ok', epoch: 0, action: { type: 'rule.guess', windowId: window.id, guesses } }, now)
+  assert(accepted.ok, JSON.stringify(accepted))
+  assert(room.view(1, now).rule!.windows.some(item => item.intent === 'juggler-guesses') === false)
 })

@@ -16,7 +16,7 @@ corepack pnpm --filter @evolving/agent-worker dsh --room ABCDEF --seat 2 --stub
 
 DSH 每次模型请求默认最多输出 65,536 token。可用 `BOTC_MODEL_MAX_TOKENS` 指定 1 到 384,000 的整数，实际可用上限由模型接入点决定。本机 `--dsh` 启动同样传递此配置。
 
-本轮玩家试局可用 `BOTC_MODEL_REASONING=low` 开启低强度思考（实际请求为 `thinking: {type: "enabled"}` 与 `reasoning_effort: "low"`）；默认 `off` 禁用思考。`--dsh` 会读取该环境变量。模型正常结束但没有提交合法动作时，会在同一决策、原窗口截止内最多补问 3 次；仍无结果则请求玩家端口的 `decision-failed` 报告本窗口未提交，不代选或代投，也不把它当成主动跳过。
+本轮玩家试局可用 `BOTC_MODEL_REASONING=low` 开启低强度思考（实际请求为 `thinking: {type: "enabled"}` 与 `reasoning_effort: "low"`）；默认 `off` 禁用思考。`--dsh` 会读取该环境变量。`BOTC_MODERATOR_MODEL_REASONING` 可单独覆盖私密裁定者的思考档（同样仅接受 `off` 或 `low`）；未设置时沿用玩家档，显式 `off` 表示裁定者不开启思考。模型正常结束但没有提交合法动作时，会在同一决策、原窗口截止内最多补问 3 次；仍无结果则请求玩家端口的 `decision-failed` 报告本窗口未提交，不代选或代投，也不把它当成主动跳过。
 
 玩家只收到本席有权查看的短历史和候选。普通说书人选择只传候选，私密裁定只传当前窗口和获准魔典。裁定的合法来源由服务端窗口提供。普通日志只保留操作结果类别等诊断，不输出私密材料。明确开启的本机开发者窗口能查看会话正文和魔典，不是普通日志或玩家视图。默认检查使用替身，无需模型密钥。
 

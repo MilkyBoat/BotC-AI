@@ -251,6 +251,7 @@ test('official gunslinger 首个完整计票（不足半数）后可放弃，第
   const confirmAll = (target: number, yesSeats: number[]) => {
     const sorted = [...Array.from({ length: 5 - target }, (_, i) => target + 1 + i),
       ...Array.from({ length: target }, (_, i) => i + 1)]
+    clock += 5_000
     for (const seat of sorted) {
       const window = windowFor(seat, 'ballot-confirm')
       dispatch(seat, { type: 'rule.choose', windowId: window.id, candidateId: yesSeats.includes(seat) ? '赞成' : '反对' })

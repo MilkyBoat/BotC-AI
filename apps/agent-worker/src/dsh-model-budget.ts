@@ -16,3 +16,8 @@ export function readDshReasoning(value: string | undefined): DshReasoning {
   if (normalized === 'low') return 'low'
   throw new Error('BOTC_MODEL_REASONING 仅支持 off 或 low')
 }
+
+/** 私密裁定者可用独立思考档；未设置时沿用玩家档，显式 off 可单独关闭。 */
+export function readModeratorReasoning(value: string | undefined, fallback: DshReasoning): DshReasoning {
+  return value === undefined ? fallback : readDshReasoning(value)
+}

@@ -116,9 +116,10 @@ test('少量技能告知独立于近期窗口，只序列化被取出的结果�
     { kind: 'chat.public', from: 2, at: 1, text: '我是神谕者，得到 99。' },
   ] })
   const skills = evidence.skillResults()
-  assert.deepEqual(skills.map(({ ref }) => ref), [7, 6, 5, 4, 1].map(cursor => `fixture:1:rule:${cursor}`))
-  assert.deepEqual(skills.map(({ text }) => JSON.parse(text)), [data[6]!.data, data[5]!.data, data[4]!.data, data[3]!.data, data[0]!.data])
-  assert(skills.every(item => item.status === 'recorded' && item.audience === 'seat' && item.note?.includes('不代表当前局面')))
+  assert.deepEqual(skills.map(({ ref }) => ref), [8, 7, 6, 5, 4, 1].map(cursor => `fixture:1:rule:${cursor}`))
+  assert.deepEqual(skills.map(({ text }) => JSON.parse(text)), [data[7]!.data, data[6]!.data, data[5]!.data, data[4]!.data, data[3]!.data, data[0]!.data])
+  assert(skills.every(item => item.audience === 'seat' && item.note?.includes('不代表当前局面')))
+  assert.equal(skills[0]?.status, 'claim')
   assert.deepEqual(skills.map(({ ref }) => evidence.get(ref)), skills)
   assert(JSON.stringify(skills).length <= 1600)
   assert(evidence.recent().every(item => !skills.some(({ ref }) => ref === item.ref)))
@@ -130,4 +131,22 @@ test('少量技能告知独立于近期窗口，只序列化被取出的结果�
   for (const denied of [{ ...snapshot, viewer: 'moderator' as const }, { ...snapshot, cursor: snapshot.cursor + 1 }]) {
     assert.deepEqual(createSeatEvidence({ roomId: 'fixture', rule: denied, messages: [] }).skillResults(), [])
   }
+})
+
+test('公共噪音不会挤掉本席技能告知，授权裁定消息也保留在有界摘要中', () => {
+  const data: RuleEffectEvent[] = [
+    { type: 'rule.effect', kind: 'clockmaker', data: { distance: 1 } },
+    { type: 'rule.effect', kind: 'adjudicated-message', data: { text: '主持给你的线索' } },
+    ...Array.from({ length: 30 }, (_, index): RuleEffectEvent => ({ type: 'rule.effect', kind: 'phase', data: { day: index } })),
+  ]
+  const snapshot = { ...rule, cursor: data.length, events: data.map((item, index) => ({ cursor: index + 1, data: item })) }
+  const evidence = createSeatEvidence({ roomId: 'fixture', rule: snapshot, messages: [
+    { kind: 'chat.public', from: 2, at: 1, text: '公聊噪音' },
+  ] })
+  const skills = evidence.skillResults()
+  assert.deepEqual(skills.map(({ ref }) => ref), ['fixture:1:rule:2', 'fixture:1:rule:1'])
+  assert.equal(skills[0]?.status, 'claim')
+  assert.match(skills[0]!.text, /主持给你的线索/)
+  assert.match(skills[0]!.note ?? '', /授权主持/)
+  assert(evidence.recent().some(({ text }) => text.includes('公聊噪音')))
 })

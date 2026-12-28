@@ -100,9 +100,13 @@ function fixture(definitions: { id: string; team?: string; ability?: string; fir
   let now = 0
   const choose = (actor: RuleViewer, candidateId: string) => {
     // 旧用例只关心提名/票数：先穿过提名陈述、回应（明确跳过）与前面座次的默认为反对。
-    for (let guard = 0; guard < 30; guard++) {
+    for (let guard = 0; guard < 60; guard++) {
       const pending = result.match.pendingWindow
-      if (!pending) break
+      if (!pending) {
+        const deadline = result.match.nextDeadline
+        if (deadline !== null && deadline > now) { now = deadline; result.match.view(actor, now); continue }
+        break
+      }
       if (pending.speech) {
         const view = result.match.view(pending.actor, now)
         assert(result.match.dispatch(pending.actor, { requestId: `test-skip-${++now}`, epoch: view.epoch,
@@ -130,7 +134,8 @@ function fixture(definitions: { id: string; team?: string; ability?: string; fir
   const effects = (viewer: RuleViewer = 'moderator') => result.match.view(viewer, now).events.flatMap(({ data }) =>
     data.type === 'rule.effect' ? [data] : [])
   const effect = (kind: string, viewer: RuleViewer = 'moderator'): Value | undefined => effects(viewer).findLast(item => item.kind === kind)?.data as Value | undefined
-  return { match: result.match, choose, effects, effect }
+  const advance = (at: number) => { now = at; return result.match.view(1, at) }
+  return { match: result.match, choose, effects, effect, advance }
 }
 
 const damage = (victim: Expression, cause: Expression = 'demon', source: Expression = actor): Step[] => [
@@ -250,12 +255,15 @@ test('half the living count puts a candidate on the block and dead voters spend 
   game.choose(1, '开始提名')
   game.choose(1, '3')
   for (let player = 1; player <= 6; player++) game.choose(player, player <= 2 ? '赞成' : '反对')
+  game.advance(game.match.nextDeadline ?? 0)
   assert.equal((game.effect('ballot-result') as { player: number; votes: number }).votes, 2)
   game.choose(2, '4')
   for (let player = 1; player <= 6; player++) game.choose(player, player === 5 ? '赞成' : '反对')
   game.choose(3, '2')
   for (const player of [1, 2, 3, 4, 6]) game.choose(player, '反对')
-  assert.equal(game.match.view(5, 1000).windows.length, 0)
+  const finishAt = game.match.nextDeadline
+  if (finishAt !== null) game.advance(finishAt)
+  assert.equal(game.match.view(5, finishAt ?? 0).windows.length, 0)
   game.choose(4, '跳过提名')
   assert.deepEqual(game.effect('player-executed'), { player: 3 })
 })
@@ -291,13 +299,18 @@ test('白天按公开存活人数设置提名截止，过期禁止新提名并�
     assert(match.dispatch(player, { epoch: 0, requestId: `intent-${player}`,
       action: { type: 'rule.choose', windowId: intent.id, candidateId: '反对' } }, at).ok)
   }
+  const opened = match.publicView(at).events.find(e => e.data.type === 'rule.effect' && e.data.kind === 'ballot-opened')
+  const ballot = opened?.data.type === 'rule.effect' ? (opened.data.data as { ballotId?: string }).ballotId : undefined
+  const thinkAt = at + 5_500
+  match.view(1, thinkAt)
   for (const player of [4, 5, 1, 2, 3]) {
-    const confirm = match.view(player, at).windows.find(item => item.intent === 'ballot-confirm')
+    const confirm = match.view(player, thinkAt).windows.find(item => item.intent === 'ballot-confirm')
     if (!confirm) continue
     assert(match.dispatch(player, { epoch: 0, requestId: `confirm-${player}`,
-      action: { type: 'rule.choose', windowId: confirm.id, candidateId: '反对' } }, at).ok)
+      action: { type: 'rule.choose', windowId: confirm.id, candidateId: '反对' } }, thinkAt).ok)
   }
-  const publicEvents = match.publicView(nominationDeadline + 5).events
+  assert(ballot)
+  const publicEvents = match.publicView(nominationDeadline + 30_000).events
   assert(publicEvents.some(({ data }) => data.type === 'rule.effect' && data.kind === 'ballot-result'))
   assert.equal(publicEvents.filter(({ data }) => data.type === 'rule.effect' && data.kind === 'nomination-turn').length, 1)
 
@@ -317,9 +330,10 @@ test('nomination and after-vote hooks expose nominators and adjust valid votes',
   game.choose(1, '3')
   assert.deepEqual(game.effect('nomination-data'), [1, 3])
   for (let player = 1; player <= 4; player++) game.choose(player, player <= 2 ? '赞成' : '反对')
+  game.advance(game.match.nextDeadline ?? 0)
   assert.equal((game.effect('ballot-result') as { player: number; votes: number }).votes, 1)
-  assert.equal(game.match.view(1, 1000).windows.length, 0)
-  assert(!game.match.view(2, 1000).windows[0]?.candidates.some(candidate => candidate.id === '3'))
+  assert.equal(game.match.view(1, 1_000_000).windows.length, 0); game.advance(1_000_000)
+  assert(!game.match.view(2, 1_000_000).windows[0]?.candidates.some(candidate => candidate.id === '3'))
 })
 
 test('a first-nomination execution ends the day without a ballot or second execution', () => {
@@ -434,42 +448,51 @@ test('日终已处决后清空待处决；即使免死未死亡也不再保留�
   assert.deepEqual(game.effect('player-died'), undefined, '未实际死亡')
 })
 
-test('并发投票意向不提前计票，回应后顺时针复用已提交意向并在确认完成后触发一次afterVote', () => {
+test('两段陈述结束后才开放并发意向，共享5秒思考后顺时针复用已提交意向并触发一次afterVote', () => {
   const definitions = Array.from({ length: 6 }, (_, i) => ({ id: `role-${i + 1}`, team: i === 4 ? 'demon' : 'townsfolk' }))
   const game = fixture(definitions, definitions.map(({ id }) => role(id)), undefined,
     [set('phase', 'day'), call('day')])
   game.choose(1, '开始提名')
   game.choose(1, '3')
+  assert.equal(game.match.view(5, 4).windows.some(w => w.intent === 'ballot-intent'), false, 'A 陈述期间尚未开放投票')
   const responsible = game.match.view(1, 4).windows.find(w => w.intent === 'nomination-reason')!
   assert(game.match.dispatch(1, { requestId: 'reason', epoch: 0,
     action: { type: 'rule.speak', windowId: responsible.id, text: '他发言前后矛盾。' } }, 4).ok)
   const response = game.match.view(3, 4).windows.find(w => w.intent === 'nomination-response')!
-  assert(response.speech)
-  // B 回应窗口尚未提交时，多席可并发提前提交公开意向；不显示票数或结算。
-  const ballotId = game.match.view(5, 4).windows.find(w => w.intent === 'ballot-intent')!.ballotId
-  for (const [seat, choice] of [[5, '赞成'], [6, '赞成'], [1, '反对']] as const) {
-    const intent = game.match.view(seat, 4).windows.find(w => w.intent === 'ballot-intent')!
-    assert.equal(intent.ballotId, ballotId)
-    const receipt = game.match.dispatch(seat, { requestId: `intent-${seat}`, epoch: 0,
-      action: { type: 'rule.choose', windowId: intent.id, candidateId: choice } }, 4)
-    assert(receipt.ok, JSON.stringify(receipt))
-  }
-  const beforeResponse = game.match.publicView(4).events.flatMap(({ data }) => data.type === 'rule.effect' ? [data] : [])
-  assert(!beforeResponse.some(item => item.kind === 'ballot-result'))
-  assert.equal(beforeResponse.filter(item => item.kind === 'ballot-intent').length, 3)
+  assert.equal(response.ballotId, responsible.ballotId === undefined ? response.ballotId : responsible.ballotId)
+  assert.equal(game.match.view(5, 4).windows.some(w => w.intent === 'ballot-intent'), false, 'B 回应前不显示投票窗口')
   assert(game.match.dispatch(3, { requestId: 'response', epoch: 0,
     action: { type: 'rule.speak', windowId: response.id, text: '我昨晚确实在场。' } }, 5).ok)
-  // 顺时针从 B 下家 4 号起；5/6/1 已提交的意向直接复用，不再次询问；2/3 按座次确认。
-  for (const seat of [4, 2, 3]) {
-    const confirm = game.match.view(seat, 5).windows.find(w => w.intent === 'ballot-confirm')!
-    assert(confirm, `missing confirm for ${seat}`)
-    assert(game.match.dispatch(seat, { requestId: `confirm-${seat}`, epoch: 0,
-      action: { type: 'rule.choose', windowId: confirm.id, candidateId: seat === 4 ? '赞成' : '反对' } }, 5).ok)
+  // B 回应完成后才开放所有合法席位并发意向。
+  const info = game.match.view(5, 5).windows.find(w => w.intent === 'ballot-intent')!
+  assert(info.ballotId)
+  assert.equal(game.match.publicView(5).events.some(({ data }) => data.type === 'rule.effect' && data.kind === 'ballot-result'), false)
+  for (const [seat, choice] of [[5, '赞成'], [6, '赞成'], [1, '反对']] as const) {
+    const intent = game.match.view(seat, 5).windows.find(w => w.intent === 'ballot-intent')!
+    assert.equal(intent.ballotId, info.ballotId)
+    assert.equal(intent.ballot?.phase, 'think')
+    assert.equal(game.match.dispatch(seat, { requestId: `intent-${seat}`, epoch: 0,
+      action: { type: 'rule.choose', windowId: intent.id, candidateId: choice } }, 5).ok, true)
   }
-  for (const seat of [5, 6, 1]) {
-    assert(!game.match.view(seat, 5).windows.some(w => w.intent === 'ballot-confirm'), `已提交意向 ${seat} 不应重复询问`)
-  }
-  const after = game.match.publicView(5).events.flatMap(({ data }) => data.type === 'rule.effect' ? [data] : [])
+  const beforeGrace = game.match.publicView(9_999).events.flatMap(({ data }) => data.type === 'rule.effect' ? [data] : [])
+  assert.equal(beforeGrace.some(item => item.kind === 'ballot-result'), false)
+  // 5秒共享思考结束后，从 B 下家 4 号开始；已提交的意向直接确认，不再重开窗口。
+  const afterGrace = game.match.publicView(10_005).events.flatMap(({ data }) => data.type === 'rule.effect' ? [data] : [])
+  assert(!!afterGrace.find(item => item.kind === 'ballot-opened')?.data)
+  assert.equal(afterGrace.some(item => item.kind === 'ballot-result'), false)
+  const confirm4 = game.match.view(4, 10_005).windows.find(w => w.intent === 'ballot-confirm')!
+  assert(confirm4)
+  assert(game.match.dispatch(4, { requestId: 'confirm-4', epoch: 0,
+    action: { type: 'rule.choose', windowId: confirm4.id, candidateId: '赞成' } }, 10_005).ok)
+  const confirm2 = game.match.view(2, 10_005).windows.find(w => w.intent === 'ballot-confirm')!
+  assert(confirm2)
+  assert(game.match.dispatch(2, { requestId: 'confirm-2', epoch: 0,
+    action: { type: 'rule.choose', windowId: confirm2.id, candidateId: '反对' } }, 10_005).ok)
+  const confirm3 = game.match.view(3, 10_005).windows.find(w => w.intent === 'ballot-confirm')!
+  assert(confirm3)
+  assert(game.match.dispatch(3, { requestId: 'confirm-3', epoch: 0,
+    action: { type: 'rule.choose', windowId: confirm3.id, candidateId: '反对' } }, 10_005).ok)
+  const after = game.match.publicView(10_005).events.flatMap(({ data }) => data.type === 'rule.effect' ? [data] : [])
   const result = after.find(item => item.kind === 'ballot-result')?.data as Record<string, unknown>
   assert.equal(result.votes, 3)
   assert.equal(result.threshold, 3)
@@ -480,4 +503,28 @@ test('并发投票意向不提前计票，回应后顺时针复用已提交意�
   assert.equal(after.filter(item => item.kind === 'ballot-intent').length, 3)
   assert.equal(after.filter(item => item.kind === 'ballot-result').length, 1)
   assert.equal(result.votes, 3, '提前票复用并补齐确认日志后仍只计一次有效票')
+  assert.equal(result.votes, 3)
+})
+
+test('提前未提交的选票不在共享思考中途公屏确认，轮到座次才写未提交且不新开确认ID', () => {
+  const definitions = Array.from({ length: 6 }, (_, i) => ({ id: `role-${i + 1}`, team: i === 4 ? 'demon' : 'townsfolk' }))
+  const game = fixture(definitions, definitions.map(({ id }) => role(id)), undefined,
+    [set('phase', 'day'), call('day')])
+  game.choose(1, '开始提名')
+  game.choose(1, '3')
+  const reason = game.match.view(1, 4).windows.find(w => w.intent === 'nomination-reason')!
+  assert(game.match.dispatch(1, { requestId: 'r', epoch: 0, action: { type: 'rule.speak', windowId: reason.id, text: '理由' } }, 4).ok)
+  const response = game.match.view(3, 4).windows.find(w => w.intent === 'nomination-response')!
+  assert(game.match.dispatch(3, { requestId: 's', epoch: 0, action: { type: 'rule.speak', windowId: response.id, text: '回应' } }, 5).ok)
+  const intent = game.match.view(4, 5).windows.find(w => w.intent === 'ballot-intent')!
+  assert(game.match.failWindow(4, intent.id, 6))
+  assert.equal(game.match.publicView(6).events.some(({ data }) => data.type === 'rule.effect' && data.kind === 'ballot-confirm'), false,
+    '思考期间未提交不立即发公屏确认')
+  // 思考到期后从 B 下家 4 号开始，轮到 4 号才写未提交确认，且没有重新生成确认窗口。
+  const view = game.match.view(4, 10_005)
+  assert.equal(view.windows.length, 0, '未提交席位不给新确认窗口')
+  const confirms = game.match.publicView(10_005).events.flatMap(({ data }) => data.type === 'rule.effect' && data.kind === 'ballot-confirm' ? [data] : [])
+  assert.equal(confirms.length, 1)
+  assert.deepEqual((confirms[0]!.data as { seat: number }).seat, 4)
+  assert.equal((confirms[0]!.data as { status: string }).status, 'unsubmitted')
 })

@@ -172,3 +172,66 @@ test('夜间或没有白天进度不唤醒公开主持模型，终局后停止�
     await runtime.close()
   }
 })
+
+test('慢公开主持模型不阻塞房间推进，阶段切到提名后旧播报被拒绝且不补发', { timeout: 5000 }, async () => {
+  const initial = view()
+  let current: PublicHostView = initial
+  let reads = 0
+  const attempts: { text: string; stage: string; accepted: boolean }[] = []
+  const results: string[] = []
+  const port: PublicHostPort = {
+    roomId: initial.roomId,
+    async read() { reads += 1; return current },
+    async speak(text, stage) {
+      const accepted = publicHostStageFingerprint(current) === stage
+      attempts.push({ text, stage, accepted })
+      return accepted
+        ? { ok: true, requestId: 'req', replayed: false }
+        : { ok: false, requestId: 'req', code: 'STALE_STAGE' }
+    },
+  }
+  let releaseModel = () => {}
+  const modelGate = new Promise<void>(resolve => { releaseModel = resolve })
+  let signalStarted = () => {}
+  const started = new Promise<void>(resolve => { signalStarted = resolve })
+  const requests: GenerateOptions[] = []
+  const runtime = await createDshPublicHostRuntime({
+    model: 'fixture',
+    adapter: new DshSyntheticAdapter(async options => {
+      requests.push(options)
+      signalStarted()
+      await modelGate
+      return { name: 'botc_host_say', args: { text: '请继续讨论。' } }
+    }),
+  })
+  try {
+    const actor = runtime.bind({ port, cooldownMs: 0, onResult: result => results.push(result) })
+    await actor.poll()
+    await started
+    const readsBefore = reads
+    const pollStarted = Date.now()
+    await actor.poll()
+    assert.equal(reads, readsBefore, '模型在途时公开主持轮询立即返回，不等待模型')
+    assert(Date.now() - pollStarted < 500)
+
+    // 房间在模型挂起期间继续推进到提名；公开主持没有权力阻塞或回退阶段。
+    current = view({
+      rule: { cursor: 3, events: [] },
+      day: { ...initial.day!, stage: 'nomination' },
+    })
+    await actor.poll()
+    assert.equal(reads, readsBefore, '提名推进不依赖公开主持模型完成')
+
+    releaseModel()
+    await actor.whenIdle()
+    assert.equal(requests.length, 1)
+    assert.equal(attempts.length, 1)
+    assert.equal(attempts[0]?.accepted, false, '旧阶段播报在房间已被拒绝')
+    assert.match(attempts[0]?.stage ?? '', /"stage":"free"/)
+    assert.deepEqual(results, ['rejected'])
+    assert.deepEqual(current.hostSpeech, [], '过期播报不能补发到新阶段')
+  } finally {
+    releaseModel()
+    await runtime.close()
+  }
+})

@@ -433,7 +433,7 @@ export class TableRoom {
     if (this.#stopped || this.#finished) return reject('WRONG_PHASE')
     this.#syncDay(now)
     if (this.#catchUpDay(now)) return reject('EXPIRED')
-    if (action.type === 'rule.choose' || action.type === 'rule.speak') {
+    if (action.type === 'rule.choose' || action.type === 'rule.speak' || action.type === 'rule.guess') {
       if (!this.#match) return reject('WRONG_PHASE')
       const active = this.#match.view(seat, now).windows.find(window => window.id === action.windowId)
       if (this.#day && this.#isDeferredRuleWindow(active ?? { id: '', actor: seat, expiresAt: 0, candidates: [] }, this.#day.stage)) {
@@ -462,7 +462,7 @@ export class TableRoom {
     const command = parseRuleCommand(input)
     if (!command) return { ok: false, code: 'INVALID_COMMAND', requestId: '' }
     if (!this.isAiSeat(seat)) return { ok: false, code: 'INVALID_ACTOR', requestId: command.requestId }
-    if (command.action.type !== 'rule.choose' && command.action.type !== 'rule.speak') {
+    if (command.action.type !== 'rule.choose' && command.action.type !== 'rule.speak' && command.action.type !== 'rule.guess') {
       return { ok: false, code: 'NOT_ALLOWED', requestId: command.requestId }
     }
     return this.command(seat, command, now)

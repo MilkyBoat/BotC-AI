@@ -2,6 +2,7 @@
 type Scalar = string | number | boolean | null
 export type Value = Scalar | Value[] | { [key: string]: Value }
 export type Expression = Scalar | Expression[] | { fn: Operation; args: Expression[] }
+export type JugglerGuess = { seat: number; roleId: string }
 export const operations = [
   'get', 'actor', 'players', 'role', 'team', 'name', 'hasHook', 'now', 'roleActsFirstNight',
   'eq', 'not', 'and', 'or', 'gt', 'gte', 'lt', 'lte', 'add', 'sub', 'mul', 'mod', 'min',
@@ -10,7 +11,7 @@ export const operations = [
 ] as const
 type Operation = typeof operations[number]
 export const stepIntents = [
-  'open-nominations', 'nomination-turn', 'nomination-reason', 'nomination-response', 'ballot-intent', 'ballot-confirm',
+  'open-nominations', 'nomination-turn', 'nomination-reason', 'nomination-response', 'ballot-intent', 'ballot-confirm', 'juggler-guesses',
 ] as const
 export type StepIntent = typeof stepIntents[number]
 export const hooks = [
@@ -23,8 +24,9 @@ export type Step =
   | { op: 'emit'; audience: Expression; kind: string; data: Expression }
   | { op: 'choose'; actor: Expression; candidates: Expression; save: string; timeoutMs: Expression; prompt?: Expression; intent?: StepIntent; ballotId?: string }
   | { op: 'say'; actor: Expression; save: string; timeoutMs: Expression; prompt?: Expression; intent?: StepIntent; ballotId?: string; maxLength?: Expression }
-  | { op: 'open-ballot'; target: Expression; voters: Expression; timeoutMs: Expression }
+  | { op: 'open-ballot'; target: Expression; voters: Expression; timeoutMs: Expression; thinkMs?: Expression }
   | { op: 'vote'; target: Expression; voters: Expression; timeoutMs: Expression }
+  | { op: 'guesses'; actor: Expression; max: Expression; save: string; timeoutMs: Expression; prompt?: Expression; seats?: Expression; roles?: Expression }
   | { op: 'if'; test: Expression; yes: Step[]; no: Step[] }
   | { op: 'loop'; test: Expression; steps: Step[] }
   | { op: 'each'; items: Expression; save: string; steps: Step[] }
@@ -83,8 +85,9 @@ const definitions = {
       ...step('say', { actor: expression, save: str, timeoutMs: expression }).properties,
       prompt: expression, intent: enm(stepIntents), ballotId: str, maxLength: expression,
     } },
-    step('open-ballot', { target: expression, voters: expression, timeoutMs: expression }),
+    { ...step('open-ballot', { target: expression, voters: expression, timeoutMs: expression }), properties: { op: enm(['open-ballot']), target: expression, voters: expression, timeoutMs: expression, thinkMs: expression } },
     step('vote', { target: expression, voters: expression, timeoutMs: expression }),
+    { ...step('guesses', { actor: expression, max: expression, save: str, timeoutMs: expression }), properties: { op: enm(['guesses']), actor: expression, max: expression, save: str, timeoutMs: expression, prompt: expression, seats: expression, roles: expression } },
     step('if', { test: expression, yes: steps, no: steps }),
     step('loop', { test: expression, steps }),
     step('each', { items: expression, save: str, steps }),

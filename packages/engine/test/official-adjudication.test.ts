@@ -539,8 +539,8 @@ test('官方涡流无处决白天邪胜：setup 自动写入约束，日终由�
     '日终不再留给主持裁定')
   assert.deepEqual(noExecution.effect('game-over'), { winner: 'evil' }, '清醒健康且无处决时自动判邪恶胜')
   const dead = fixture(sav, deal, [...damage(1), emit('must-not-continue', true), wait()])
-  dead.ruling('3_48', 'checkWin', [], '涡流已死亡，当前不是日终无处决判定。')
   assert.deepEqual(dead.effect('game-over'), { winner: 'good' })
+  assert.equal(dead.effect('must-not-continue'), undefined)
   assert.equal(dead.effect('must-not-continue'), undefined)
 })
 
@@ -1250,4 +1250,50 @@ test('舞蛇人首夜选中真实恶魔后交换角色与阵营，旧恶魔以�
   assert.equal(lastIdentity(1)?.alignment, 'evil')
   assert.equal(lastIdentity(5)?.roleId, '3_70')
   assert.equal(lastIdentity(5)?.alignment, 'good')
+})
+
+
+test('官方城镇公告员提名时按当时身份记账，夜晚只本人知道结果', () => {
+  const deal = ['3_67', '3_52', '3_62', '3_64', '3_51']
+  const game = fixture(sav, deal, [set('dayNumber', 2), set('phase', 'night'),
+    set('nominationLog', [{ fn: 'record', args: [[['day', 1], ['actor', 2], ['team', 'minion']]] }]),
+    hook('night', [1]), emit('after-crier', true), wait()])
+  assert(game.effects(1).some(e => e.kind === 'townCrier' && (e.data as { minionNominated: boolean }).minionNominated))
+  assert(!game.effects(2).some(e => e.kind === 'townCrier'))
+})
+
+test('官方杂耍艺人一次行动提交最多五组猜测，公开后当夜只本人获知正确数', () => {
+  const deal = ['3_61', '3_52', '3_62', '3_64', '3_51']
+  const game = fixture(sav, deal, [set('dayNumber', 1), set('phase', 'day'), hook('day', [1]),
+    set('phase', 'night'), set('dayNumber', 2), hook('night', [1]), wait()])
+  const window = game.view(1).windows.find(w => w.intent === 'juggler-guesses')!
+  assert(window)
+  assert(window.candidates.some(c => c.id === '1'))
+  assert(window.candidates.some(c => c.id === '3_61'))
+  const receipt = game.dispatch(1, { type: 'rule.guess', windowId: window.id, guesses: [
+    { seat: 1, roleId: '3_61' }, { seat: 2, roleId: '3_62' }, { seat: 3, roleId: '3_62' }, { seat: 4, roleId: '3_64' }, { seat: 5, roleId: '3_51' },
+  ] }, game.now() + 1)
+  assert(receipt.ok, JSON.stringify(receipt))
+  assert.equal(game.effect('jugglerCount', 1), 4)
+  assert.equal(game.effect('jugglerCount', 2), undefined)
+  assert(game.effect('publicGuess'))
+})
+
+
+test('麻脸巫婆只在合法造恶魔的夜晚开 beforeDeath 窗，无关白天处决不开空窗', () => {
+  const deal = ['3_52', '3_71', '3_64', '3_62', '3_50']
+  // 白天由其它原因触发全桌 beforeDeath：麻脸尚未行动或当夜未造恶魔，不能打开她的裁定窗口。
+  const day = fixture(sav, deal, [set('dayNumber', 2), set('phase', 'day'),
+    set('victim', 2), set('deathCause', 'execution'), set('deathActor', null),
+    { op: 'hook', hook: 'beforeDeath', players: { fn: 'players', args: [] }, track: null }, emit('day-done', true), wait()])
+  assert.equal(day.view().windows.some(w => w.adjudication?.roleId === '3_52'), false,
+    '无关白天死亡不打开麻脸 beforeDeath 窗口')
+  // 对照：确有当夜造恶魔事实的夜晚仍正常打开，由主持裁量。
+  const night = fixture(sav, deal, [set('dayNumber', 2), set('phase', 'night'),
+    set('pit-hag:created:night', 2), set('pit-hag:created:player', 4), set('pit-hag:created:role', '3_51'),
+    set('victim', 3), set('deathCause', 'demon'), set('deathActor', 4),
+    { op: 'hook', hook: 'beforeDeath', players: { fn: 'players', args: [] }, track: null }, wait()])
+  const window = night.view().windows.find(w => w.adjudication?.roleId === '3_52')
+  assert(window, '当夜造恶魔时保留麻脸 beforeDeath 真裁定窗口')
+  assert.equal(window.adjudication?.hook, 'beforeDeath')
 })

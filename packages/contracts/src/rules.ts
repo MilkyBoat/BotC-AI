@@ -39,15 +39,49 @@ export interface RuleRuling {
   tools: readonly GrimoireTool[]
 }
 
+export interface RuleGuess { seat: number; roleId: string }
+
+export interface BallotContext {
+  ballotId: string
+  target: number
+  voter: number
+  order: readonly number[]
+  position: number
+  votes: number
+  threshold: number
+  pendingSeats: readonly number[]
+  pendingExecution: number | null
+  phase?: 'think' | 'confirm'
+}
+
+export interface NominationContext {
+  actor: number | null
+  target: number | null
+  remainingNominators: readonly number[]
+  pendingExecution: number | null
+  votes: number
+  threshold: number
+  skipped: readonly number[]
+  nominated: readonly number[]
+}
+
 export interface RuleWindow {
   id: string
   actor: RuleViewer
   expiresAt: number
   prompt?: string
   /** 机制步骤的可选结构化用途，避免房间层依赖展示文案判断窗口职责。 */
-  intent?: 'open-nominations' | 'nomination-turn' | 'nomination-reason' | 'nomination-response' | 'ballot-intent' | 'ballot-confirm'
+  intent?: 'open-nominations' | 'nomination-turn' | 'nomination-reason' | 'nomination-response' | 'ballot-intent' | 'ballot-confirm' | 'juggler-guesses'
   /** 同一次正常提名投票的稳定标识；意向和按座次确认窗口共用。 */
   ballotId?: string
+  /** 本次投票的权威上下文摘要：供玩家快速判断，不替代公开事件。 */
+  ballot?: BallotContext
+  /** 当前白天的权威提名摘要（仅提名相关窗口携带）。 */
+  nomination?: NominationContext
+  /** 通用猜测窗口最多允许的组数；用于一次提交的多组猜测。 */
+  maxGuesses?: number
+  /** 引擎内部等待计时窗，不向普通或主持视图暴露。 */
+  timer?: true
   /** 本窗接受 rule.speak 公开陈述（另有 skip 候选），不接受普通选择作为投票。 */
   speech?: true
   /** 陈述正文长度上限（按 Unicode 字符计）。 */
@@ -66,6 +100,7 @@ export interface RuleWindow {
 export type RuleAction =
   | { type: 'rule.choose'; windowId: string; candidateId: string }
   | { type: 'rule.speak'; windowId: string; text: string }
+  | { type: 'rule.guess'; windowId: string; guesses: readonly RuleGuess[] }
   | { type: 'rule.adjudicate'; windowId: string; ruling: RuleRuling }
   | { type: 'rule.intervene'; windowId: string; sourceSeat: number; reason: string }
   | { type: 'tick' }
@@ -91,6 +126,8 @@ export type RuleEvent = RuleEffectEvent | {
   at: number
   /** 仅陈述窗口的本人回执携带正文；公开正文由规则模块的公开事件发布。 */
   text?: string
+  /** 仅结构化多组猜测窗口的本人回执。 */
+  guesses?: readonly RuleGuess[]
 }
 
 export interface RuleView {
@@ -135,6 +172,13 @@ export function parseRuleCommand(value: unknown): RuleCommand | null {
   if (action.type === 'rule.speak' && hasOnly(action, 'type', 'windowId', 'text') &&
       isRuleId(action.windowId) && text(action.text)) {
     return { requestId, epoch, action: { type: 'rule.speak', windowId: action.windowId, text: action.text.trim() } }
+  }
+  if (action.type === 'rule.guess' && hasOnly(action, 'type', 'windowId', 'guesses') &&
+      isRuleId(action.windowId) && Array.isArray(action.guesses) && action.guesses.length <= 5 &&
+      action.guesses.every(item => isRecord(item) && hasOnly(item, 'seat', 'roleId') &&
+        seat(item.seat) && isRuleId(item.roleId))) {
+    return { requestId, epoch, action: { type: 'rule.guess', windowId: action.windowId,
+      guesses: action.guesses.map(item => ({ seat: item.seat as number, roleId: item.roleId as string })) } }
   }
   if (action.type === 'rule.intervene' && hasOnly(action, 'type', 'windowId', 'sourceSeat', 'reason') &&
       isRuleId(action.windowId) && seat(action.sourceSeat) && text(action.reason)) {

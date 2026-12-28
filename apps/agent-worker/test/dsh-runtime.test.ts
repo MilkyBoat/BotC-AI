@@ -7,6 +7,7 @@ import type { AdjudicatorMaterials, SeatMaterials } from '../../../packages/cont
 import { projectEvents } from '../../../packages/visibility/src/events.ts'
 import { createDshRoomRuntime } from '../src/dsh-runtime.ts'
 import { DshSyntheticAdapter } from '../src/dsh-stub.ts'
+import { readModeratorReasoning } from '../src/dsh-model-budget.ts'
 import type { RoomAgentPort } from '../../../packages/agent-runtime/src/room-agent-port.ts'
 
 function fakeRoom(viewer: RuleViewer, initialWindow?: RuleWindow, secret?: string, roomId?: string) {
@@ -446,6 +447,13 @@ test('发给模型的提示和刷新保留本席旧技能告知与原文引用�
   }
 })
 
+test('BOTC_MODERATOR_MODEL_REASONING 可独立于玩家思考档，未设置时沿用玩家档', () => {
+  assert.equal(readModeratorReasoning(undefined, 'low'), 'low')
+  assert.equal(readModeratorReasoning('off', 'low'), 'off')
+  assert.equal(readModeratorReasoning('low', 'off'), 'low')
+  assert.throws(() => readModeratorReasoning('high', 'off'), /BOTC_MODEL_REASONING/)
+})
+
 
 test('逐席发言使用当前机会并允许主动 skip，真实 day 与提名进度进入模型输入', { timeout: 5000 }, async () => {
   const player = fakeRoom(2)
@@ -477,6 +485,48 @@ test('逐席发言使用当前机会并允许主动 skip，真实 day 与提名�
     assert.match(text, /"pendingExecution":null/)
     assert.match(text, /speech\.skip/)
     assert.deepEqual(player.social.map(({ action }) => action), [{ type: 'speech.skip' }])
+    assert.deepEqual(requests[0]?.tools?.map(tool => tool.name), ['botc_chat'], '轮询窗口只保留提交工具')
+    assert.doesNotMatch(text, /"scriptName":"合成剧本"|"publicRules"|"roleCards"/, '轮询输入不重复塞入完整规则书')
+    assert.doesNotMatch(text, /"book":/, '轮询输入不再重复塞入规则书')
+    assert.match(text, /时间宝贵/)
+    assert.match(text, /询问、建议、推理、指控/)
+    assert.match(text, /不要重复已经公开的内容/)
+
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('轮询输入保留本席有界技能结果与授权裁定消息，不被公开噪音挤掉', { timeout: 5000 }, async () => {
+  const player = fakeRoom(2, undefined, undefined, '0ABC12')
+  player.setDay({
+    day: 1, stage: 'poll', speechTurn: { seat: 2, deadline: Date.now() + 20_000 },
+    publicStartsAt: Date.now() - 60_000, discussionEndsAt: Date.now() + 120_000,
+    nominationsEndsAt: Date.now() + 120_000, remainingNominators: [1, 2], pendingExecution: null,
+  })
+  player.setConversation({ id: 'poll-2', expiresAt: Date.now() + 20_000, actions: [{ type: 'chat.public' }, { type: 'speech.skip' }] })
+  player.setProjection({
+    cursor: 35,
+    events: [
+      { cursor: 1, data: { type: 'rule.effect', kind: 'clockmaker', data: { distance: 2 } } },
+      { cursor: 2, data: { type: 'rule.effect', kind: 'adjudicated-message', data: { text: '授权主持给本席的线索' } } },
+      ...Array.from({ length: 33 }, (_, index) => ({ cursor: index + 3,
+        data: { type: 'rule.effect' as const, kind: 'phase', data: { phase: 'day', day: index + 1 } } })),
+    ],
+  })
+  const requests: GenerateOptions[] = []
+  const runtime = await createDshRoomRuntime({ model: 'fixture', adapter: new DshSyntheticAdapter(options => {
+    requests.push(options)
+    return { name: 'botc_chat', args: { choice: 'speech.skip' } }
+  }) })
+  try {
+    const actor = runtime.bind({ port: player.port })
+    await actor.poll()
+    await actor.whenIdle()
+    const text = JSON.stringify(requests[0]!.messages)
+    assert.match(text, /distance/)
+    assert.match(text, /授权主持给本席的线索/)
+    assert.doesNotMatch(text, /"book":|"publicRules":|"roleCards":/)
   } finally {
     await runtime.close()
   }
@@ -505,6 +555,7 @@ test('末席作答前模型看到剩余提名人，已有待处决单独字段�
     assert.match(text, /"stage":"nomination"/)
     assert.match(text, /"remainingNominators":\[3\]/)
     assert.match(text, /"pendingExecution":2/)
+    assert.match(text, /"nomination":\{"day":1,"stage":"nomination"/)
   } finally {
     await runtime.close()
   }
@@ -538,6 +589,181 @@ test('逐席发言机会优先于规则窗，提名阶段只按房间当前给�
     assert.deepEqual(player.commands.map(({ action }) => action), [{
       type: 'rule.choose', windowId: 'open-nomination', candidateId: '开始提名',
     }])
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('杂耍艺人窗口通过 botc_guess 一次提交猜测并透传 rule.guess', { timeout: 5000 }, async () => {
+  const player = fakeRoom(2, {
+    id: 'juggler-2', actor: 2, expiresAt: Date.now() + 30_000, intent: 'juggler-guesses', maxGuesses: 5,
+    candidates: [
+      { id: '提交猜测', label: '提交猜测' },
+      { id: '2', label: '2 号位' },
+      { id: '3', label: '3 号位' },
+      { id: '3_61', label: '杂耍艺人' },
+    ],
+  })
+  const requests: GenerateOptions[] = []
+  const runtime = await createDshRoomRuntime({ model: 'fixture', adapter: new DshSyntheticAdapter(options => {
+    requests.push(options)
+    return { name: 'botc_guess', args: { guesses: [{ seat: 2, roleId: '3_61' }] } }
+  }) })
+  try {
+    const actor = runtime.bind({ port: player.port })
+    await actor.poll()
+    await actor.whenIdle()
+    assert.deepEqual(requests[0]?.tools?.map(tool => tool.name).sort(), ['botc_guess', 'botc_view'])
+    assert.deepEqual(player.commands.map(command => command.action), [{
+      type: 'rule.guess', windowId: 'juggler-2', guesses: [{ seat: 2, roleId: '3_61' }],
+    }])
+    assert.match(JSON.stringify(requests[0]?.messages), /3_61/)
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('杂耍艺人显式零组与明确跳过分开：空数组提交 rule.guess，跳过提交 rule.choose', { timeout: 5000 }, async () => {
+  const window: RuleWindow = {
+    id: 'juggler-2', actor: 2, expiresAt: Date.now() + 30_000, intent: 'juggler-guesses', maxGuesses: 5,
+    candidates: [
+      { id: '提交猜测', label: '提交猜测' }, { id: '跳过', label: '跳过（不公开猜测、不使用能力）' },
+      { id: '2', label: '2 号位' }, { id: '3_61', label: '杂耍艺人' },
+    ],
+  }
+  const zero = fakeRoom(2, { ...window })
+  const skip = fakeRoom(2, { ...window })
+  const zeroRequests: GenerateOptions[] = []
+  const skipRequests: GenerateOptions[] = []
+  const zeroRuntime = await createDshRoomRuntime({ model: 'fixture', adapter: new DshSyntheticAdapter(options => {
+    zeroRequests.push(options)
+    return { name: 'botc_guess', args: { guesses: [] } }
+  }) })
+  const skipRuntime = await createDshRoomRuntime({ model: 'fixture', adapter: new DshSyntheticAdapter(options => {
+    skipRequests.push(options)
+    return { name: 'botc_choose', args: { candidateId: '跳过' } }
+  }) })
+  try {
+    const zeroActor = zeroRuntime.bind({ port: zero.port })
+    await zeroActor.poll()
+    await zeroActor.whenIdle()
+    assert.deepEqual(zero.commands.map(command => command.action), [{
+      type: 'rule.guess', windowId: 'juggler-2', guesses: [],
+    }])
+    const zeroText = JSON.stringify(zeroRequests[0]?.messages)
+    assert.match(zeroText, /公开声明零组猜测/)
+    assert.match(zeroText, /跳过/)
+
+    const skipActor = skipRuntime.bind({ port: skip.port })
+    await skipActor.poll()
+    await skipActor.whenIdle()
+    assert.deepEqual(skip.commands.map(command => command.action), [{
+      type: 'rule.choose', windowId: 'juggler-2', candidateId: '跳过',
+    }])
+    assert.deepEqual(skipRequests[0]?.tools?.map(tool => tool.name).sort(),
+      ['botc_choose', 'botc_guess', 'botc_view'])
+    assert.match(JSON.stringify(skipRequests[0]?.messages), /不使用能力/)
+  } finally {
+    await zeroRuntime.close()
+    await skipRuntime.close()
+  }
+})
+
+test('投票输入把当前轮 A/B 陈述单列，不混入旧轮陈述，缺失时明确标记', { timeout: 5000 }, async () => {
+  const player = fakeRoom(3, { id: 'confirm-3', actor: 3, expiresAt: Date.now() + 30_000,
+    intent: 'ballot-confirm', ballotId: 'b-new', candidates: [{ id: '赞成', label: '赞成' }, { id: '反对', label: '反对' }] })
+  player.setProjection({
+    cursor: 8,
+    events: [
+      { cursor: 1, data: { type: 'rule.effect', kind: 'phase', data: { phase: 'day', day: 1 } } },
+      { cursor: 2, data: { type: 'rule.effect', kind: 'nomination', data: { actor: 1, target: 2, ballotId: 'b-old' } } },
+      { cursor: 3, data: { type: 'rule.effect', kind: 'nomination-reason', data: { actor: 1, target: 2, text: '旧理由', ballotId: 'b-old' } } },
+      { cursor: 4, data: { type: 'rule.effect', kind: 'nomination-response', data: { actor: 2, target: 1, text: '旧回应', ballotId: 'b-old' } } },
+      { cursor: 5, data: { type: 'rule.effect', kind: 'ballot-result', data: { player: 2, votes: 1, ballotId: 'b-old' } } },
+      { cursor: 6, data: { type: 'rule.effect', kind: 'nomination', data: { actor: 2, target: 3, ballotId: 'b-new' } } },
+      { cursor: 7, data: { type: 'rule.effect', kind: 'nomination-reason', data: { actor: 2, target: 3, text: '新理由', ballotId: 'b-new' } } },
+      { cursor: 8, data: { type: 'rule.effect', kind: 'nomination-response', data: { actor: 3, target: 2, text: '新回应', ballotId: 'b-new' } } },
+    ],
+  })
+  const requests: GenerateOptions[] = []
+  const runtime = await createDshRoomRuntime({ model: 'fixture', adapter: new DshSyntheticAdapter(options => {
+    requests.push(options)
+    return { name: 'botc_choose', args: { candidateId: '反对' } }
+  }) })
+  try {
+    const actor = runtime.bind({ port: player.port })
+    await actor.poll()
+    await actor.whenIdle()
+    const input = requests[0]!.messages.flatMap(message => message.content)
+      .flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
+    const payload = JSON.parse(input.slice(input.indexOf('\n{') + 1)) as { currentStatements: string[]; currentStatementsStatus: string }
+    assert.equal(payload.currentStatementsStatus, 'matched-ballotId')
+    assert.equal(payload.currentStatements.length, 2)
+    assert.match(payload.currentStatements.join('\n'), /新理由/)
+    assert.match(payload.currentStatements.join('\n'), /新回应/)
+    assert.doesNotMatch(payload.currentStatements.join('\n'), /旧理由|旧回应/)
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('投票输入在当前轮陈述缺失时明确标记，不把空列表伪装成双方空白', { timeout: 5000 }, async () => {
+  const player = fakeRoom(3, { id: 'confirm-3', actor: 3, expiresAt: Date.now() + 30_000,
+    intent: 'ballot-confirm', ballotId: 'b-new', candidates: [{ id: '赞成', label: '赞成' }, { id: '反对', label: '反对' }] })
+  player.setProjection({
+    cursor: 1,
+    events: [{ cursor: 1, data: { type: 'rule.effect', kind: 'phase', data: { phase: 'day', day: 1 } } }],
+  })
+  const requests: GenerateOptions[] = []
+  const runtime = await createDshRoomRuntime({ model: 'fixture', adapter: new DshSyntheticAdapter(options => {
+    requests.push(options)
+    return { name: 'botc_choose', args: { candidateId: '反对' } }
+  }) })
+  try {
+    const actor = runtime.bind({ port: player.port })
+    await actor.poll()
+    await actor.whenIdle()
+    const input = requests[0]!.messages.flatMap(message => message.content)
+      .flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
+    const payload = JSON.parse(input.slice(input.indexOf('\n{') + 1)) as { currentStatements: string[]; currentStatementsStatus: string }
+    assert.equal(payload.currentStatementsStatus, 'missing')
+    assert.match(payload.currentStatements.join('\n'), /missing:nomination-reason/)
+    assert.match(payload.currentStatements.join('\n'), /missing:nomination-response/)
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('旧数据同一轮多条无 ballotId 陈述无法区分时不混入，明确标记未知当前陈述', { timeout: 5000 }, async () => {
+  const player = fakeRoom(3, { id: 'confirm-3', actor: 3, expiresAt: Date.now() + 30_000,
+    intent: 'ballot-confirm', ballotId: 'b-new', candidates: [{ id: '赞成', label: '赞成' }, { id: '反对', label: '反对' }] })
+  player.setProjection({
+    cursor: 6,
+    events: [
+      { cursor: 1, data: { type: 'rule.effect', kind: 'phase', data: { phase: 'day', day: 1 } } },
+      { cursor: 2, data: { type: 'rule.effect', kind: 'nomination-reason', data: { actor: 1, target: 2, text: '第一轮理由' } } },
+      { cursor: 3, data: { type: 'rule.effect', kind: 'nomination-response', data: { actor: 2, target: 1, text: '第一轮回应' } } },
+      { cursor: 4, data: { type: 'rule.effect', kind: 'nomination-reason', data: { actor: 2, target: 3, text: '第二轮理由' } } },
+      { cursor: 5, data: { type: 'rule.effect', kind: 'nomination-response', data: { actor: 3, target: 2, text: '第二轮回应' } } },
+      { cursor: 6, data: { type: 'rule.effect', kind: 'ballot-opened', data: { player: 3, ballotId: 'b-new' } } },
+    ],
+  })
+  const requests: GenerateOptions[] = []
+  const runtime = await createDshRoomRuntime({ model: 'fixture', adapter: new DshSyntheticAdapter(options => {
+    requests.push(options)
+    return { name: 'botc_choose', args: { candidateId: '反对' } }
+  }) })
+  try {
+    const actor = runtime.bind({ port: player.port })
+    await actor.poll()
+    await actor.whenIdle()
+    const input = requests[0]!.messages.flatMap(message => message.content)
+      .flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
+    const payload = JSON.parse(input.slice(input.indexOf('\n{') + 1)) as { currentStatements: string[]; currentStatementsStatus: string }
+    assert.equal(payload.currentStatementsStatus, 'unknown')
+    assert.equal(payload.currentStatements.length, 1)
+    assert.match(payload.currentStatements[0]!, /无法确认本轮陈述/)
+    assert.doesNotMatch(payload.currentStatements.join('\n'), /第一轮|第二轮/)
   } finally {
     await runtime.close()
   }
@@ -1006,6 +1232,15 @@ test('实际提名理由/回应正文与公开早投结果进入下一席模型�
     assert.ok(payload.publicVoteHistory.some(item => item.startsWith('ballot-intent:')))
     assert.ok(payload.publicVoteHistory.some(item => item.startsWith('ballot-confirm:')))
     assert.ok(payload.publicVoteHistory.some(item => item.includes('"votes":4')))
+    const parsed = JSON.parse(inputText.slice(inputText.indexOf('\n{') + 1)) as {
+      nomination?: { latestBallot?: { votes?: number } }; currentStatements?: string[]
+      ballot?: { phase?: string; ballotId?: string }
+    }
+    assert.equal(parsed.nomination?.latestBallot?.votes, 4)
+    assert.ok(Array.isArray((parsed as { publicDialogue?: string[] }).publicDialogue))
+    assert.ok(((parsed as { publicDialogue?: string[] }).publicDialogue ?? []).length <= 12)
+    assert.equal('evidence' in parsed, false, '投票直接使用已筛选公开记录')
+    assert.deepEqual(parsed.currentStatements?.map(item => item.split(':')[0]), ['nomination-reason', 'nomination-response'])
   } finally {
     await runtime.close()
   }

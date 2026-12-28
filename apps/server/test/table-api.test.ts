@@ -14,6 +14,8 @@ import { createTableApi } from '../src/table-api.ts'
 import { createDeveloperRooms } from '../src/developer-room.ts'
 import { readLocalTableProfile } from '../src/profile-local.ts'
 import { createFixtureProfile } from './fixture.ts'
+import { readFile } from 'node:fs/promises'
+import { parseScriptJson } from '../../../packages/script-format/src/index.ts'
 
 const json = { 'Content-Type': 'application/json' }
 
@@ -755,3 +757,49 @@ test('全 AI 先全员结束私聊进轮询，再逐个轮询并全员结束进�
 function invitedSeat(seat: number): number {
   return seat === 2 ? 3 : 2
 }
+
+test('玩家凭据经 HTTP 桥提交杂耍艺人 rule.guess，鉴权、房间转发与引擎校验完整走通', async t => {
+  const sav = parseScriptJson(await readFile(new URL('../../../data/script/%23梦殒春宵.json', import.meta.url), 'utf8'))
+  assert(sav.ok)
+  const { createMechanismModule, readBaseMechanisms } = await import('../../../packages/engine/src/mechanism-rules.ts')
+  const { readRoleLibrary, rulesForScript } = await import('../../../packages/engine/src/role-library.ts')
+  const { RuleMatch } = await import('../../../packages/engine/src/rule-match.ts')
+  const base = readBaseMechanisms(await readFile(new URL('../../../data/rule/game-mechanisms.json', import.meta.url), 'utf8').then(value => JSON.parse(value)))
+  const library = readRoleLibrary(JSON.parse(await readFile(new URL('../../../data/rule/roles.json', import.meta.url), 'utf8')))
+  const rules = structuredClone(rulesForScript(library, sav.document))
+  rules.game = base
+  rules.game.flows.find(flow => flow.id === 'start')!.steps = [
+    { op: 'set', key: 'dayNumber', value: 1 },
+    { op: 'set', key: 'phase', value: 'day' },
+    { op: 'hook', hook: 'day', players: { fn: 'players', args: [] }, track: null },
+  ]
+  const deal = ['3_61', '3_52', '3_62', '3_64', '3_51']
+  const module = createMechanismModule(rules, deal)
+  const profile = {
+    title: '杂耍 HTTP 真实链路', seats: [1, 2, 3, 4, 5],
+    start(now: number) {
+      const started = RuleMatch.start({ script: sav.document, seats: [1, 2, 3, 4, 5], binding: module.binding, module }, now)
+      return started.ok ? started.match : null
+    },
+  }
+  const playerAgentToken = 'juggler-player-token'
+  const api = await startApi({ profile, playerAgentToken })
+  t.after(api.close)
+  const roomId = api.startAllAiRoom('杂耍 HTTP')
+  const endpoint = `${api.base}/internal/rooms/${roomId}/player-agents/1`
+  const headers = { ...json, Authorization: `Bearer ${playerAgentToken}` }
+  const before = await (await fetch(endpoint + '/view', { headers })).json() as TableView
+  const window = before.rule!.windows.find(item => item.intent === 'juggler-guesses')
+  assert(window)
+  const body = { requestId: 'http-guess', epoch: before.rule!.epoch, action: { type: 'rule.guess', windowId: window.id, guesses: [{ seat: 1, roleId: '3_61' }] } }
+  assert.equal((await fetch(endpoint + '/commands', { method: 'POST', headers: { ...json, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).status, 401,
+    '无玩家凭据被拒绝')
+  const wrong = await fetch(endpoint + '/commands', { method: 'POST', headers: { ...json, Authorization: 'Bearer wrong' }, body: JSON.stringify(body) })
+  assert.equal(wrong.status, 401)
+  const accepted = await fetch(endpoint + '/commands', { method: 'POST', headers, body: JSON.stringify(body) })
+  assert.equal(accepted.status, 200)
+  assert.equal((await accepted.json() as Receipt).ok, true)
+  const after = await (await fetch(endpoint + '/view', { headers })).json() as TableView
+  assert.equal(after.rule!.windows.some(item => item.intent === 'juggler-guesses'), false)
+  assert(after.rule!.events.some(({ data }) => data.type === 'rule.effect' && data.kind === 'publicGuess'))
+})

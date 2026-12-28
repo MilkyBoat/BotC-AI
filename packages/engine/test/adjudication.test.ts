@@ -224,7 +224,7 @@ test('holdWin 同时暂停普通善恶胜利且不阻止后续 checkWin 裁定',
   for (const alive of [[1, 2, 3, 4], [1, 5]]) await t.test(alive.includes(5) ? '阻止普通邪胜' : '阻止普通善胜', () => {
     const game = fixture([mediatedWin('judge', ['setup', 'checkWin']), ...ordinary()], [
       set('alive', alive), { op: 'call', flow: 'check-win' }, emit('held', true), wait(),
-      { op: 'call', flow: 'check-win' }, wait(),
+      set('testTick', 2), { op: 'call', flow: 'check-win' }, wait(),
     ])
     game.adjudicate([{ op: 'holdWin', hold: true }])
     assert.equal(game.window().adjudication!.hook, 'checkWin')

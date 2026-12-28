@@ -26,6 +26,11 @@ interface EvidenceLimits {
 const skillResultLimits = new Map([
   ['clockmaker', 1], ['dreamer', 2], ['oracle', 2],
 ])
+/** 授权主持通过 adjudicated-message 发来的本席线索；与结构化技能结果一起进入有界技能摘要。 */
+function skillResultLimit(kind: string): number | undefined {
+  if (kind === 'adjudicated-message') return 6
+  return skillResultLimits.get(kind)
+}
 /** 开局由引擎告知的内容，角色或阵营之后可能变化。 */
 const openingKnowledge = new Set(['evil-team', 'evil-bluffs'])
 /** 只发给主持的内部裁定过程，不属于本席可引用的材料。 */
@@ -62,12 +67,13 @@ export function createSeatEvidence({ roomId, rule, messages }: EvidenceSnapshot)
         index.set(ref, data)
         recentFacts.push(ref)
         if (recentFacts.length > 3) recentFacts.shift()
-        const limit = skillResultLimits.get(data.kind)
+        const limit = skillResultLimit(data.kind)
         if (limit === undefined) continue
-        const entries = skills.get(data.kind) ?? []
+        const bucket = data.kind === 'adjudicated-message' ? 'adjudicated-message' : data.kind
+        const entries = skills.get(bucket) ?? []
         entries.push({ cursor, ref })
         if (entries.length > limit) entries.shift()
-        skills.set(data.kind, entries)
+        skills.set(bucket, entries)
       }
     }
   }
@@ -78,7 +84,8 @@ export function createSeatEvidence({ roomId, rule, messages }: EvidenceSnapshot)
     if (!('type' in entry)) return structuredClone(entry)
     const { kind, data } = entry
     const note = openingKnowledge.has(kind) ? '开局时得知，角色或阵营之后可能已变化'
-      : skillResultLimits.has(kind) ? '这是当时收到的技能信息，可能受醉酒、中毒或剧本规则影响，不代表当前局面。'
+      : kind === 'adjudicated-message' ? '这是授权主持当时发出的消息，需结合其他证据判断，不代表当前局面。'
+      : skillResultLimit(kind) !== undefined ? '这是当时收到的技能信息，可能受醉酒、中毒或剧本规则影响，不代表当前局面。'
       : undefined
     // 只序列化实际选入提示或按引用读取的规则事件。
     return {
