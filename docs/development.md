@@ -65,7 +65,7 @@ corepack pnpm rules:simulate './data/script/#梦殒春宵.json' --library ./data
 corepack pnpm replay:md /path/to/run-dir
 ```
 
-`rules:simulate` 是现有的规则冒烟命令；`--all-ai` 是现有的本机试局入口。它们不等于规划中的[本地全 AI 模拟器](architecture/README.md#本地全-ai-模拟器规划)，后者还需接入界面、自动运行与归档。
+`rules:simulate` 是现有的规则冒烟命令；`--all-ai` 是现有的本机试局入口。它们不等于规划中的[本地全 AI 模拟器](architecture/README.md#本地全-ai-模拟器规划)，后者是纯本地工具，还需接通自动运行与现有导出工具，不做在线页面。
 
 规则导入、版本和硬编码边界见[规则架构](architecture/rules.md)；回放导出、权限、本机归档的模型用量与备注用法见 [复盘工具说明](../tooling/README.md)。本机归档目录不提交到 Git。
 
