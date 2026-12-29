@@ -1,0 +1,1847 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
+import type { RuleCommand, RuleEffectEvent, RuleView, RuleViewer, RuleWindow } from '../../../packages/contracts/src/rules.ts'
+import type { AgentConversationCommand, AgentConversationOpportunity, DayStatus, TableEvent } from '../../../packages/contracts/src/table.ts'
+import type { AdjudicatorMaterials, SeatMaterials } from '../../../packages/contracts/src/materials.ts'
+import { projectEvents } from '../../../packages/visibility/src/events.ts'
+import { createDshRoomRuntime } from '../src/dsh-runtime.ts'
+import { DshSyntheticAdapter } from '../src/dsh-stub.ts'
+import { readModeratorReasoning } from '../src/dsh-model-budget.ts'
+import type { RoomAgentPort } from '../../../packages/agent-runtime/src/room-agent-port.ts'
+import { readStrategyLibrary, selectPlayerStrategy, selectAdjudicatorStrategy, selectPublicHostStrategy } from '../../../packages/agent-player/src/strategy-library.ts'
+import { readFileSync } from 'node:fs'
+
+const strategyLibrary = readStrategyLibrary(JSON.parse(readFileSync(new URL('../../../data/rule/strategies.json', import.meta.url), 'utf8')))
+const playerStrategy = selectPlayerStrategy(strategyLibrary)
+const adjudicatorStrategy = selectAdjudicatorStrategy(strategyLibrary, ['fixture', '3_52'])
+const strategyBook = { format: 'table-book/1' as const, scriptName: '合成剧本', rulesVersion: 'fixture/1',
+  publicRules: ['公开规则'], winConditions: ['公开胜负'], roleCards: [{ id: 'townsfolk', name: '镇民甲', team: '镇民', ability: '首夜得到一条信息。' }] }
+
+function fakeRoom(viewer: RuleViewer, initialWindow?: RuleWindow, secret?: string, roomId?: string) {
+  let window = initialWindow
+  let conversation: AgentConversationOpportunity | undefined
+  let materials: SeatMaterials | AdjudicatorMaterials | undefined
+  let epoch = 1
+  let projection: Pick<RuleView, 'cursor' | 'events'> = { cursor: 0, events: [] }
+  let messages: TableEvent[] = viewer === 'moderator' ? [] : [{ kind: 'chat.public', at: 1, from: 1, text: '本席文本' }]
+  let day: DayStatus | undefined
+  const commands: RuleCommand[] = []
+  const social: AgentConversationCommand[] = []
+  const failed: string[] = []
+  const port: RoomAgentPort = {
+    viewer,
+    ...(roomId ? { roomId } : {}),
+    async read() {
+      return {
+        rule: {
+          viewer, epoch, ...projection, windows: window ? [window] : [],
+          ...(secret ? { grimoire: { secret } } : {}),
+        },
+        messages,
+        ...(day ? { day } : {}),
+        ...(conversation ? { conversation } : {}),
+        ...(materials ? { materials } : {}),
+      }
+    },
+    async submit(command) {
+      commands.push(command)
+      return { ok: true, requestId: command.requestId, replayed: false }
+    },
+    async submitConversation(command) {
+      social.push(command)
+      return { ok: true, requestId: command.requestId, replayed: false }
+    },
+    async failDecision(command) {
+      failed.push(command.windowId)
+      return { ok: true, requestId: command.requestId, replayed: false }
+    },
+  }
+  return {
+    port, commands, social, failed,
+    setWindow: (next: RuleWindow) => { window = next },
+    setConversation: (next: AgentConversationOpportunity) => { conversation = next },
+    setProjection: (next: typeof projection) => { projection = next },
+    setMessages: (next: TableEvent[]) => { messages = next },
+    setMaterials: (next: SeatMaterials | AdjudicatorMaterials) => { materials = next },
+    setDay: (next: DayStatus) => { day = next },
+    replaceController: () => { epoch += 1 },
+  }
+}
+
+function playerWindow(): RuleWindow {
+  return { id: 'player-window', expiresAt: Date.now() + 30000, actor: 2, candidates: [{ id: 'valid', label: '合法选项' }] }
+}
+
+function moderatorWindow(): RuleWindow {
+  const adjudication = {
+    seat: 3, roleId: 'fixture', hook: 'setup', rules: '合成测试规则', reminders: [], sources: ['fixture'],
+  }
+  return { id: 'private-window', expiresAt: Date.now() + 30000, actor: 'moderator', candidates: [], adjudication }
+}
+
+test('官方框架向两个角色提供独立的工具和资料，提交最多一次', { timeout: 5000 }, async () => {
+  const player = fakeRoom(2, playerWindow())
+  const referee = fakeRoom('moderator', moderatorWindow(), 'GM_ONLY')
+  const requests: GenerateOptions[] = []
+  const runtime = await createDshRoomRuntime({
+    model: 'fixture',
+    adapter: new DshSyntheticAdapter(options => {
+      requests.push(options)
+      if (options.tools?.some(tool => tool.name === 'botc_rule')) {
+        return [
+          { name: 'botc_choose', args: { candidateId: 'valid' } },
+          { name: 'shell', args: {} },
+          { name: 'botc_rule', args: { mode: 'normal', reason: '合成裁定', tools: [] } },
+          { name: 'botc_rule', args: { mode: 'normal', reason: '重复裁定', tools: [] } },
+        ]
+      }
+      return [{ name: 'botc_rule', args: {} }, { name: 'botc_choose', args: { candidateId: 'valid' } }]
+    }),
+  })
+  try {
+    const playerActor = runtime.bind({ port: player.port })
+    const refereeActor = runtime.bind({ port: referee.port })
+    await Promise.all([playerActor.poll(), refereeActor.poll()])
+    await Promise.all([playerActor.whenIdle(), refereeActor.whenIdle()])
+    assert.equal(requests.length, 2)
+    const playerRequest = requests.find(request => request.tools?.some(tool => tool.name === 'botc_choose'))
+    const refereeRequest = requests.find(request => request.tools?.some(tool => tool.name === 'botc_rule'))
+    assert.deepEqual(playerRequest?.tools?.map(tool => tool.name).sort(), ['botc_choose', 'botc_view'])
+    assert.deepEqual(refereeRequest?.tools?.map(tool => tool.name).sort(), ['botc_branch', 'botc_rule', 'botc_view'])
+    assert.match(JSON.stringify(playerRequest?.messages), /本席文本/)
+    assert.doesNotMatch(JSON.stringify(playerRequest?.messages), /GM_ONLY/)
+    assert.match(JSON.stringify(refereeRequest?.messages), /GM_ONLY/)
+    assert.doesNotMatch(JSON.stringify(refereeRequest?.messages), /本席文本/)
+    assert.deepEqual(player.commands.map(command => command.action), [
+      { type: 'rule.choose', windowId: 'player-window', candidateId: 'valid' },
+    ])
+    assert.deepEqual(referee.commands.map(command => command.action), [{
+      type: 'rule.adjudicate', windowId: 'private-window',
+      ruling: { mode: 'normal', reason: '合成裁定', tools: [], sources: ['fixture'] },
+    }])
+    await Promise.all([playerActor.poll(), refereeActor.poll()])
+    assert.equal(requests.length, 2)
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('控权切换只取消失效席位，不提交迟到动作', { timeout: 5000 }, async () => {
+  const player = fakeRoom(2, playerWindow())
+  const referee = fakeRoom('moderator', moderatorWindow(), 'GM_ONLY')
+  let started = () => {}
+  const playerStarted = new Promise<void>(resolve => { started = resolve })
+  let cancelled = false
+  const runtime = await createDshRoomRuntime({
+    model: 'fixture',
+    adapter: new DshSyntheticAdapter(options => {
+      if (options.tools?.some(tool => tool.name === 'botc_rule')) {
+        return { name: 'botc_rule', args: { mode: 'normal', reason: '合成裁定', tools: [] } }
+      }
+      started()
+      return new Promise(resolve => options.signal!.addEventListener('abort', () => {
+        cancelled = true
+        resolve({ name: 'botc_choose', args: { candidateId: 'valid' } })
+      }, { once: true }))
+    }),
+  })
+  try {
+    const playerActor = runtime.bind({ port: player.port })
+    const refereeActor = runtime.bind({ port: referee.port })
+    await Promise.all([playerActor.poll(), refereeActor.poll()])
+    await playerStarted
+    player.replaceController()
+    await playerActor.poll()
+    await Promise.all([playerActor.whenIdle(), refereeActor.whenIdle()])
+    assert.equal(cancelled, true)
+    assert.deepEqual(player.commands, [])
+    assert.equal(referee.commands.length, 1)
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('明确拒绝后允许在原裁定窗口修正，接受后拦截重复提交', async () => {
+  const referee = fakeRoom('moderator', moderatorWindow())
+  const submit = referee.port.submit
+  referee.port.submit = async command => {
+    assert.equal(command.action.type, 'rule.adjudicate')
+    if (command.action.ruling.tools.length) {
+      referee.commands.push(command)
+      return { ok: false, requestId: command.requestId, code: 'NOT_ALLOWED', adjudication: { issue: 'hook', operation: 1 } }
+    }
+    return submit(command)
+  }
+  const runtime = await createDshRoomRuntime({
+    model: 'fixture',
+    adapter: new DshSyntheticAdapter(() => [
+      { name: 'botc_rule', args: { mode: 'normal', reason: '原提案', tools: [{ op: 'death', target: 3, prevent: true }] } },
+      { name: 'botc_rule', args: { mode: 'normal', reason: '修正提案', tools: [] } },
+      { name: 'botc_rule', args: { mode: 'normal', reason: '重复提案', tools: [] } },
+    ]),
+  })
+  try {
+    const results: string[] = []
+    const actor = runtime.bind({ port: referee.port, onResult: result => results.push(result) })
+    await actor.poll()
+    await actor.whenIdle()
+    assert.deepEqual(results, ['rejected', 'settled'])
+    assert.equal(referee.commands.length, 2)
+    assert.equal(referee.commands[0]?.requestId, referee.commands[1]?.requestId)
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('对话只提供当前席位可见资料，授权收件人只提交一次', { timeout: 5000 }, async () => {
+  const player = fakeRoom(2)
+  player.setConversation({
+    id: 'incoming-1', expiresAt: Date.now() + 30000, actions: [{ type: 'chat.private', seat: 1 }],
+  })
+  player.setMessages([
+    { kind: 'chat.public', from: 3, at: 1, text: '公开资料' },
+    { kind: 'chat.private', from: 1, to: 2, at: 2, text: '授权私聊' },
+    { kind: 'chat.private', from: 1, to: 3, at: 3, text: '他席私聊' },
+  ])
+  const requests: GenerateOptions[] = []
+  const runtime = await createDshRoomRuntime({
+    model: 'fixture',
+    adapter: new DshSyntheticAdapter(options => {
+      requests.push(options)
+      return [
+        { name: 'botc_choose', args: { candidateId: 'invalid' } },
+        { name: 'botc_chat', args: { choice: 'chat.private:3', text: '非法收件人' } },
+        { name: 'botc_chat', args: { choice: 'chat.private:1', text: '请说一下你的依据。' } },
+        { name: 'botc_chat', args: { choice: 'chat.private:1', text: '重复动作' } },
+      ]
+    }),
+  })
+  try {
+    const actor = runtime.bind({ port: player.port })
+    await actor.poll()
+    await actor.whenIdle()
+    await actor.poll()
+    assert.equal(requests.length, 1)
+    assert.deepEqual(requests[0]?.tools?.map(tool => tool.name).sort(), ['botc_chat', 'botc_view'])
+    const input = JSON.stringify(requests[0]?.messages)
+    assert.match(input, /授权私聊/)
+    assert.doesNotMatch(input, /他席私聊/)
+    assert.deepEqual(player.commands, [])
+    assert.deepEqual(player.social.map(({ opportunityId, epoch, action }) => ({ opportunityId, epoch, action })), [{
+      opportunityId: 'incoming-1', epoch: 1, action: { type: 'chat.private', seat: 1, text: '请说一下你的依据。' },
+    }])
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('新的规则窗口取消同席在途发言，随后按规则候选提交', { timeout: 5000 }, async () => {
+  const player = fakeRoom(2)
+  player.setConversation({
+    id: 'public-trigger', expiresAt: Date.now() + 30000, actions: [{ type: 'chat.public' }],
+  })
+  let started = () => {}
+  const conversationStarted = new Promise<void>(resolve => { started = resolve })
+  let cancelled = false
+  const runtime = await createDshRoomRuntime({
+    model: 'fixture',
+    adapter: new DshSyntheticAdapter(options => {
+      if (options.tools?.some(tool => tool.name === 'botc_choose')) {
+        return { name: 'botc_choose', args: { candidateId: 'valid' } }
+      }
+      started()
+      return new Promise(resolve => options.signal!.addEventListener('abort', () => {
+        cancelled = true
+        resolve({ name: 'botc_chat', args: { choice: 'chat.public', text: '窗口已失效' } })
+      }, { once: true }))
+    }),
+  })
+  try {
+    const actor = runtime.bind({ port: player.port })
+    await actor.poll()
+    await conversationStarted
+    player.setWindow(playerWindow())
+    await actor.poll()
+    await actor.whenIdle()
+    assert.equal(cancelled, true)
+    assert.deepEqual(player.social, [])
+    await actor.poll()
+    await actor.whenIdle()
+    assert.equal(player.commands.length, 1)
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('玩家可回查近期上下文外的本席证据，他席引用无法读取', { timeout: 5000 }, async () => {
+  const player = fakeRoom(2, undefined, undefined, '0ABC12')
+  player.setConversation({
+    id: 'public-trigger', expiresAt: Date.now() + 30000, actions: [{ type: 'chat.public' }],
+  })
+  player.setMessages([
+    { kind: 'chat.private', from: 1, to: 2, at: 1, text: '早期合法承诺' },
+    { kind: 'chat.private', from: 1, to: 3, at: 2, text: '不能访问的消息' },
+    ...Array.from({ length: 12 }, (_, index): TableEvent => ({
+      kind: 'chat.public', from: 1, at: index + 3, text: `近期线索 ${index}`,
+    })),
+  ])
+  const requests: GenerateOptions[] = []
+  class RecordingAdapter extends DshSyntheticAdapter {
+    override stream(options: GenerateOptions) {
+      requests.push(options)
+      return super.stream(options)
+    }
+  }
+  const runtime = await createDshRoomRuntime({
+    model: 'fixture',
+    adapter: new RecordingAdapter(() => [
+      { name: 'botc_evidence', args: { ref: '0ABC12:3:chat:1' } },
+      { name: 'botc_evidence', args: { ref: '0ABC12:2:chat:1' } },
+      { name: 'botc_chat', args: { choice: 'chat.public', text: '我想核对一条线索。' } },
+    ]),
+  })
+  try {
+    const actor = runtime.bind({ port: player.port })
+    await actor.poll()
+    await actor.whenIdle()
+    assert.deepEqual(requests[0]?.tools?.map(tool => tool.name).sort(), ['botc_chat', 'botc_evidence', 'botc_view'])
+    assert.match(JSON.stringify(requests[0]?.messages), /早期合法承诺/)
+    assert.match(JSON.stringify(requests[1]?.messages), /早期合法承诺/)
+    assert.match(JSON.stringify(requests[1]?.messages), /该引用在当前席位不可用/)
+    assert.doesNotMatch(JSON.stringify(requests.map(request => request.messages)), /不能访问的消息/)
+    assert.equal(player.social.length, 1)
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('模型实际输入带上本桌公开规则和本席感知身份，裁定只带当次授权材料', { timeout: 5000 }, async () => {
+  const book = {
+    format: 'table-book/1' as const, scriptName: '合成剧本', rulesVersion: 'fixture/1',
+    publicRules: ['公开规则甲'], winConditions: ['公开胜负乙'],
+    roleCards: [
+      { id: 'saint', name: '圣人', team: '外来者', ability: '公开角色卡上的圣人技能。' },
+      { id: 'imp', name: '小恶魔', team: '恶魔', ability: '公开角色卡上的小恶魔技能。' },
+      { id: 'oracle', name: '神谕者', team: '镇民', ability: '公开角色卡上的神谕者技能。' },
+    ],
+  }
+  const player = fakeRoom(2, playerWindow())
+  player.port.read = ((read) => async (signal?: AbortSignal) => {
+    const snapshot = await read(signal)
+    return snapshot && {
+      ...snapshot,
+      materials: { book, identity: { roleId: 'imp', name: '小恶魔', ability: book.roleCards[1]!.ability },
+        openingKnowledge: [{ ref: '0ABC12:2:rule:2', kind: 'evil-team', data: { minions: [3] }, note: '开局时得知，之后可能已变化' }] } satisfies SeatMaterials,
+    }
+  })(player.port.read.bind(player.port))
+  const referee = fakeRoom('moderator', moderatorWindow(), 'GM_ONLY')
+  referee.port.read = ((read) => async (signal?: AbortSignal) => {
+    const snapshot = await read(signal)
+    return snapshot && { ...snapshot, materials: { book, adjudication: { seat: 3, roleId: 'fixture', hook: 'setup', sources: ['fixture'] } } satisfies AdjudicatorMaterials }
+  })(referee.port.read.bind(referee.port))
+  const requests: GenerateOptions[] = []
+  const runtime = await createDshRoomRuntime({
+    model: 'fixture',
+    adapter: new DshSyntheticAdapter(options => {
+      requests.push(options)
+      if (options.tools?.some(tool => tool.name === 'botc_rule')) {
+        return { name: 'botc_rule', args: { mode: 'normal', reason: '合成裁定', tools: [] } }
+      }
+      return { name: 'botc_choose', args: { candidateId: 'valid' } }
+    }),
+  })
+  try {
+    const playerActor = runtime.bind({ port: player.port })
+    const refereeActor = runtime.bind({ port: referee.port })
+    await Promise.all([playerActor.poll(), refereeActor.poll()])
+    await Promise.all([playerActor.whenIdle(), refereeActor.whenIdle()])
+    const playerText = JSON.stringify(requests.find(request => request.tools?.some(tool => tool.name === 'botc_choose'))?.messages)
+    const refereeText = JSON.stringify(requests.find(request => request.tools?.some(tool => tool.name === 'botc_rule'))?.messages)
+    for (const text of [playerText, refereeText]) {
+      assert.match(text, /公开规则甲/)
+      assert.match(text, /公开胜负乙/)
+      assert.match(text, /公开角色卡上的圣人技能/)
+      assert.match(text, /公开角色卡上的神谕者技能/)
+      assert.match(text, /publicRules/)
+      assert.match(text, /公开规则甲/)
+      assert.match(text, /公开胜负乙/)
+    }
+    assert.match(playerText, /perceivedIdentity/)
+    assert.match(playerText, /公开角色卡上的小恶魔技能/)
+    assert.match(playerText, /openingKnowledge/)
+    assert.match(playerText, /0ABC12:2:rule:2/)
+    assert.match(playerText, /可能已变化/)
+    assert.doesNotMatch(playerText, /GM_ONLY|合成测试规则/)
+    assert.match(refereeText, /GM_ONLY/)
+    assert.doesNotMatch(refereeText, /公开角色卡上的小恶魔技能.*"identity"|"identity":/)
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('发给模型的提示和刷新保留本席旧技能告知与原文引用，第三席无法读取', { timeout: 5000 }, async () => {
+  const player = fakeRoom(2, playerWindow(), '不得进入模型的魔典', '0ABC12')
+  const other = fakeRoom(3, { ...playerWindow(), actor: 3 }, undefined, '0ABC12')
+  const log: { audience: 'public' | number[]; data: RuleEffectEvent }[] = [
+    { audience: [2], data: { type: 'rule.effect', kind: 'clockmaker', data: { distance: 2 } } },
+    { audience: [2], data: { type: 'rule.effect', kind: 'dreamer', data: { player: 7, goodRole: 'sage', evilRole: 'witch' } } },
+    { audience: [2], data: { type: 'rule.effect', kind: 'oracle', data: { evilDead: 1 } } },
+  ]
+  const noise = (count: number) => Array.from({ length: count }, (_, i) => ({
+    audience: 'public' as const, data: { type: 'rule.effect' as const, kind: 'phase', data: { day: i, text: `规则噪声${i}` } },
+  }))
+  log.push(...noise(60))
+  player.setProjection(projectEvents(log, 2))
+  other.setProjection(projectEvents(log, 3))
+  const requests: GenerateOptions[] = []
+  class RecordingAdapter extends DshSyntheticAdapter {
+    override stream(options: GenerateOptions) {
+      requests.push(options)
+      return super.stream(options)
+    }
+  }
+  const runtime = await createDshRoomRuntime({
+    model: 'fixture',
+    adapter: new RecordingAdapter(options => {
+      // 每个新决策的首次模型输入都有 user 消息；先推进视图，刷新应读取新结果。
+      if (options.messages.length === 2) {
+        if (requests.length === 1) {
+          log.push({ audience: [2], data: { type: 'rule.effect', kind: 'oracle', data: { evilDead: 3 } } }, ...noise(60))
+          player.setProjection(projectEvents(log, 2))
+          other.setProjection(projectEvents(log, 3))
+        }
+        return [
+          { name: 'botc_view', args: {} },
+          { name: 'botc_evidence', args: { ref: '0ABC12:2:rule:1' } },
+        ]
+      }
+      // 同决策补问只写文字不提交会耗尽重试，这里补问时给出合法动作。
+      return { name: 'botc_choose', args: { candidateId: 'valid' } }
+    }),
+  })
+  function payload(text: string) {
+    return JSON.parse(text.slice(text.indexOf('\n') + 1))
+  }
+  function texts(options: GenerateOptions, role: 'user' | 'tool') {
+    return options.messages.filter(message => message.role === role)
+      .flatMap(message => message.content.flatMap(block => block.type === 'text' ? [block.text] : []))
+  }
+  try {
+    const actor = runtime.bind({ port: player.port })
+    await actor.poll()
+    await actor.whenIdle()
+    // 第一次决策：初次工具查询后模型结束未提交，同窗口补问后提交。
+    assert.equal(requests.length, 4)
+    const initial = payload(texts(requests[0]!, 'user')[0]!)
+    assert.deepEqual(initial.skillResults.map(({ text }: { text: string }) => JSON.parse(text)), [
+      { evilDead: 1 }, { player: 7, goodRole: 'sage', evilRole: 'witch' }, { distance: 2 },
+    ])
+    assert(initial.recent.every(({ cursor }: { cursor: number }) => cursor > 3))
+    const renewed = texts(requests[1]!, 'tool')
+    const refreshed = payload(renewed[0]!)
+    assert.equal(refreshed.skillResults[0].ref, '0ABC12:2:rule:64')
+    assert.deepEqual(JSON.parse(refreshed.skillResults[0].text), { evilDead: 3 })
+    assert.deepEqual(refreshed.skillResults.slice(1), initial.skillResults)
+    assert.deepEqual(JSON.parse(renewed[1]!), initial.skillResults[2], '引用返回原来那条告知')
+
+    const thirdSeat = runtime.bind({ port: other.port })
+    await thirdSeat.poll()
+    await thirdSeat.whenIdle()
+    assert.equal(requests.length, 8)
+    assert.equal(payload(texts(requests[4]!, 'user')[0]!).skillResults, undefined)
+    const otherTools = texts(requests[5]!, 'tool')
+    assert.equal(payload(otherTools[0]!).skillResults, undefined)
+    assert.equal(otherTools[1], '该引用在当前席位不可用。')
+    assert.doesNotMatch(JSON.stringify(requests.slice(4).map(request => request.messages)), /distance|evilDead|goodRole|evilRole/)
+    assert.doesNotMatch(JSON.stringify(requests.map(request => request.messages)), /不得进入模型的魔典|规则噪声0"/)
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('私密裁定窗口只向模型暴露 allowedOps 允许的操作，并带窗口约束说明', { timeout: 5000 }, async () => {
+  const adjudication = {
+    seat: 3, roleId: 'fixture', hook: 'day', rules: '合成测试规则', reminders: [], sources: ['fixture'],
+    allowedOps: ['mark', 'message'] as const, constraints: ['不能附带失控状态'] as const,
+  }
+  const referee = fakeRoom('moderator', {
+    id: 'restricted-window', expiresAt: Date.now() + 30_000, actor: 'moderator', candidates: [], adjudication,
+  })
+  const requests: GenerateOptions[] = []
+  const runtime = await createDshRoomRuntime({
+    model: 'fixture',
+    adapter: new DshSyntheticAdapter(options => {
+      requests.push(options)
+      return { name: 'botc_rule', args: { mode: 'normal', reason: '按窗口权限处理', tools: [] } }
+    }),
+  })
+  try {
+    const actor = runtime.bind({ port: referee.port })
+    await actor.poll()
+    await actor.whenIdle()
+    const tool = requests[0]?.tools?.find(item => item.name === 'botc_rule')
+    const parameters = tool?.parameters as { properties?: { tools?: { items?: { oneOf?: { properties?: { op?: { const?: string } } }[] } } } }
+    const ops = parameters?.properties?.tools?.items?.oneOf?.map(branch => branch.properties?.op?.const).sort()
+    assert.deepEqual(ops, ['mark', 'message'])
+    const prompt = requests[0]!.messages.flatMap(message => message.content)
+      .flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
+    assert.match(prompt, /"allowedOps":\["mark","message"\]/)
+    assert.match(prompt, /不能附带失控状态/)
+    assert.deepEqual(referee.commands.map(command => command.action), [{
+      type: 'rule.adjudicate', windowId: 'restricted-window',
+      ruling: { mode: 'normal', reason: '按窗口权限处理', tools: [], sources: ['fixture'] },
+    }])
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('BOTC_MODERATOR_MODEL_REASONING 可独立于玩家思考档，未设置时沿用玩家档', () => {
+  assert.equal(readModeratorReasoning(undefined, 'low'), 'low')
+  assert.equal(readModeratorReasoning('off', 'low'), 'off')
+  assert.equal(readModeratorReasoning('low', 'off'), 'low')
+  assert.equal(readModeratorReasoning('high', 'off'), 'high')
+  assert.throws(() => readModeratorReasoning('max', 'off'), /BOTC_MODEL_REASONING/)
+})
+
+
+test('逐席发言使用当前机会并允许主动 skip，真实 day 与提名进度进入模型输入', { timeout: 5000 }, async () => {
+  const player = fakeRoom(2)
+  player.setMaterials({ strategy: playerStrategy } as unknown as SeatMaterials)
+  player.setDay({
+    day: 1, stage: 'poll', speechTurn: { seat: 2, deadline: Date.now() + 30_000 },
+    publicStartsAt: Date.now() - 60_000, discussionEndsAt: Date.now() + 120_000, nominationsEndsAt: Date.now() + 120_000, remainingNominators: [1, 2, 3], pendingExecution: null,
+  })
+  player.setConversation({
+    id: 'speech-2', expiresAt: Date.now() + 30_000, actions: [{ type: 'chat.public' }, { type: 'speech.skip' }],
+  })
+  const requests: GenerateOptions[] = []
+  const runtime = await createDshRoomRuntime({
+    model: 'fixture',
+    adapter: new DshSyntheticAdapter(options => {
+      requests.push(options)
+      return { name: 'botc_chat', args: { choice: 'speech.skip' } }
+    }),
+  })
+  try {
+    const actor = runtime.bind({ port: player.port })
+    await actor.poll()
+    await actor.whenIdle()
+    assert.equal(requests.length, 1)
+    const text = requests[0]!.messages.flatMap(message => message.content)
+      .flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
+    assert.match(text, /"day":1/)
+    assert.match(text, /"stage":"poll"/)
+    assert.match(text, /"remainingNominators":\[1,2,3\]/)
+    assert.match(text, /"pendingExecution":null/)
+    assert.match(text, /speech\.skip/)
+    assert.deepEqual(player.social.map(({ action }) => action), [{ type: 'speech.skip' }])
+    assert.deepEqual(requests[0]?.tools?.map(tool => tool.name), ['botc_chat'], '轮询窗口只保留提交工具')
+    assert.doesNotMatch(text, /"scriptName":"合成剧本"|"publicRules"|"roleCards"/, '轮询输入不重复塞入完整规则书')
+    assert.doesNotMatch(text, /"book":/, '轮询输入不再重复塞入规则书')
+    assert.match(text, /只决定是否公布一条新的关键信息/)
+    assert.match(text, /没有新信息就跳过/)
+
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('轮询输入保留本席有界技能结果与授权裁定消息，不被公开噪音挤掉', { timeout: 5000 }, async () => {
+  const player = fakeRoom(2, undefined, undefined, '0ABC12')
+  player.setDay({
+    day: 1, stage: 'poll', speechTurn: { seat: 2, deadline: Date.now() + 20_000 },
+    publicStartsAt: Date.now() - 60_000, discussionEndsAt: Date.now() + 120_000,
+    nominationsEndsAt: Date.now() + 120_000, remainingNominators: [1, 2], pendingExecution: null,
+  })
+  player.setConversation({ id: 'poll-2', expiresAt: Date.now() + 20_000, actions: [{ type: 'chat.public' }, { type: 'speech.skip' }] })
+  player.setProjection({
+    cursor: 35,
+    events: [
+      { cursor: 1, data: { type: 'rule.effect', kind: 'clockmaker', data: { distance: 2 } } },
+      { cursor: 2, data: { type: 'rule.effect', kind: 'adjudicated-message', data: { text: '授权主持给本席的线索' } } },
+      ...Array.from({ length: 33 }, (_, index) => ({ cursor: index + 3,
+        data: { type: 'rule.effect' as const, kind: 'phase', data: { phase: 'day', day: index + 1 } } })),
+    ],
+  })
+  const requests: GenerateOptions[] = []
+  const runtime = await createDshRoomRuntime({ model: 'fixture', adapter: new DshSyntheticAdapter(options => {
+    requests.push(options)
+    return { name: 'botc_chat', args: { choice: 'speech.skip' } }
+  }) })
+  try {
+    const actor = runtime.bind({ port: player.port })
+    await actor.poll()
+    await actor.whenIdle()
+    const text = JSON.stringify(requests[0]!.messages)
+    assert.match(text, /distance/)
+    assert.match(text, /授权主持给本席的线索/)
+    assert.doesNotMatch(text, /"book":|"publicRules":|"roleCards":/)
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('末席作答前模型看到剩余提名人，已有待处决单独字段不混入', { timeout: 5000 }, async () => {
+  const player = fakeRoom(3, { ...playerWindow(), actor: 3 })
+  player.setDay({
+    day: 1, stage: 'nomination', publicStartsAt: 0, discussionEndsAt: Date.now(), nominationsEndsAt: Date.now() + 60_000,
+    remainingNominators: [3], pendingExecution: 2,
+  })
+  const requests: GenerateOptions[] = []
+  const runtime = await createDshRoomRuntime({
+    model: 'fixture',
+    adapter: new DshSyntheticAdapter(options => {
+      requests.push(options)
+      return { name: 'botc_choose', args: { candidateId: 'valid' } }
+    }),
+  })
+  try {
+    const actor = runtime.bind({ port: player.port })
+    await actor.poll()
+    await actor.whenIdle()
+    const text = requests[0]!.messages.flatMap(message => message.content)
+      .flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
+    assert.match(text, /"stage":"nomination"/)
+    assert.match(text, /"remainingNominators":\[3\]/)
+    assert.match(text, /"pendingExecution":2/)
+    assert.match(text, /"nomination":\{"day":1,"stage":"nomination"/)
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('逐席发言机会优先于规则窗，提名阶段只按房间当前给出的规则窗提交', { timeout: 5000 }, async () => {
+  const player = fakeRoom(2, {
+    id: 'open-nomination', actor: 2, expiresAt: Date.now() + 30_000,
+    candidates: [{ id: '开始提名', label: '开始提名' }],
+  })
+  player.setDay({
+    day: 1, stage: 'nomination', publicStartsAt: 0, discussionEndsAt: Date.now(), nominationsEndsAt: Date.now() + 90_000,
+    remainingNominators: [2, 3], pendingExecution: null,
+  })
+  const requests: GenerateOptions[] = []
+  const runtime = await createDshRoomRuntime({
+    model: 'fixture',
+    adapter: new DshSyntheticAdapter(options => {
+      requests.push(options)
+      if (options.tools?.some(tool => tool.name === 'botc_choose')) {
+        return { name: 'botc_choose', args: { candidateId: '开始提名' } }
+      }
+      return { name: 'botc_chat', args: { choice: 'chat.public', text: '发言' } }
+    }),
+  })
+  try {
+    const actor = runtime.bind({ port: player.port })
+    await actor.poll()
+    await actor.whenIdle()
+    assert.equal(requests[0]?.tools?.some(tool => tool.name === 'botc_choose'), true)
+    assert.deepEqual(player.commands.map(({ action }) => action), [{
+      type: 'rule.choose', windowId: 'open-nomination', candidateId: '开始提名',
+    }])
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('杂耍艺人窗口通过 botc_guess 一次提交猜测并透传 rule.guess', { timeout: 5000 }, async () => {
+  const player = fakeRoom(2, {
+    id: 'juggler-2', actor: 2, expiresAt: Date.now() + 30_000, input: 'guess', visibility: 'public', maxGuesses: 5,
+    guessSeats: ['2', '3'], guessRoles: ['3_61'],
+    candidates: [
+      { id: '提交猜测', label: '提交猜测' },
+      { id: '2', label: '2 号位' },
+      { id: '3', label: '3 号位' },
+      { id: '3_61', label: '杂耍艺人' },
+    ],
+  })
+  const requests: GenerateOptions[] = []
+  const runtime = await createDshRoomRuntime({ model: 'fixture', adapter: new DshSyntheticAdapter(options => {
+    requests.push(options)
+    return { name: 'botc_guess', args: { guesses: [{ seat: 2, roleId: '3_61' }] } }
+  }) })
+  try {
+    const actor = runtime.bind({ port: player.port })
+    await actor.poll()
+    await actor.whenIdle()
+    assert.deepEqual(requests[0]?.tools?.map(tool => tool.name).sort(), ['botc_guess', 'botc_view'])
+    assert.deepEqual(player.commands.map(command => command.action), [{
+      type: 'rule.guess', windowId: 'juggler-2', guesses: [{ seat: 2, roleId: '3_61' }],
+    }])
+    assert.match(JSON.stringify(requests[0]?.messages), /3_61/)
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('杂耍艺人显式零组与明确跳过分开：空数组提交 rule.guess，跳过提交 rule.choose', { timeout: 5000 }, async () => {
+  const window: RuleWindow = {
+    id: 'juggler-2', actor: 2, expiresAt: Date.now() + 30_000, input: 'guess', visibility: 'public', maxGuesses: 5,
+    guessSeats: ['2'], guessRoles: ['3_61'],
+    candidates: [
+      { id: '提交猜测', label: '提交猜测' }, { id: '跳过', label: '跳过' },
+      { id: '2', label: '2 号位' }, { id: '3_61', label: '杂耍艺人' },
+    ],
+  }
+  const zero = fakeRoom(2, { ...window, visibility: 'private', candidates: window.candidates.map(candidate =>
+    candidate.id === '跳过' ? { ...candidate, label: '跳过（不公开猜测、不使用能力）' } : candidate) })
+  const skip = fakeRoom(2, { ...window })
+  const zeroRequests: GenerateOptions[] = []
+  const skipRequests: GenerateOptions[] = []
+  const zeroRuntime = await createDshRoomRuntime({ model: 'fixture', adapter: new DshSyntheticAdapter(options => {
+    zeroRequests.push(options)
+    return { name: 'botc_guess', args: { guesses: [] } }
+  }) })
+  const skipRuntime = await createDshRoomRuntime({ model: 'fixture', adapter: new DshSyntheticAdapter(options => {
+    skipRequests.push(options)
+    return [
+      ...['2', '3_61', '提交猜测'].map(candidateId => ({ name: 'botc_choose', args: { candidateId } })),
+      { name: 'botc_choose', args: { candidateId: '跳过' } },
+    ]
+  }) })
+  try {
+    const zeroActor = zeroRuntime.bind({ port: zero.port })
+    await zeroActor.poll()
+    await zeroActor.whenIdle()
+    assert.deepEqual(zero.commands.map(command => command.action), [{
+      type: 'rule.guess', windowId: 'juggler-2', guesses: [],
+    }])
+    const zeroText = JSON.stringify(zeroRequests[0]?.messages)
+    assert.match(zeroText, /提交零组猜测，不等于跳过/)
+    assert.match(zeroText, /私下猜测窗口/)
+    assert.doesNotMatch(zeroText, /公开猜测|提交猜测/)
+
+    const skipActor = skipRuntime.bind({ port: skip.port })
+    await skipActor.poll()
+    await skipActor.whenIdle()
+    assert.deepEqual(skip.commands.map(command => command.action), [{
+      type: 'rule.choose', windowId: 'juggler-2', candidateId: '跳过',
+    }])
+    assert.deepEqual(skipRequests[0]?.tools?.map(tool => tool.name).sort(),
+      ['botc_choose', 'botc_guess', 'botc_view'])
+    assert.match(JSON.stringify(skipRequests[0]?.messages), /不使用能力/)
+  } finally {
+    await zeroRuntime.close()
+    await skipRuntime.close()
+  }
+})
+
+test('投票输入把当前轮 A/B 陈述单列，不混入旧轮陈述，缺失时明确标记', { timeout: 5000 }, async () => {
+  const player = fakeRoom(3, { id: 'confirm-3', actor: 3, expiresAt: Date.now() + 30_000,
+    intent: 'ballot-confirm', ballotId: 'b-new', candidates: [{ id: '赞成', label: '赞成' }, { id: '反对', label: '反对' }] })
+  player.setProjection({
+    cursor: 8,
+    events: [
+      { cursor: 1, data: { type: 'rule.effect', kind: 'phase', data: { phase: 'day', day: 1 } } },
+      { cursor: 2, data: { type: 'rule.effect', kind: 'nomination', data: { actor: 1, target: 2, ballotId: 'b-old' } } },
+      { cursor: 3, data: { type: 'rule.effect', kind: 'nomination-reason', data: { actor: 1, target: 2, text: '旧理由', ballotId: 'b-old' } } },
+      { cursor: 4, data: { type: 'rule.effect', kind: 'nomination-response', data: { actor: 2, target: 1, text: '旧回应', ballotId: 'b-old' } } },
+      { cursor: 5, data: { type: 'rule.effect', kind: 'ballot-result', data: { player: 2, votes: 1, ballotId: 'b-old' } } },
+      { cursor: 6, data: { type: 'rule.effect', kind: 'nomination', data: { actor: 2, target: 3, ballotId: 'b-new' } } },
+      { cursor: 7, data: { type: 'rule.effect', kind: 'nomination-reason', data: { actor: 2, target: 3, text: '新理由', ballotId: 'b-new' } } },
+      { cursor: 8, data: { type: 'rule.effect', kind: 'nomination-response', data: { actor: 3, target: 2, text: '新回应', ballotId: 'b-new' } } },
+    ],
+  })
+  const requests: GenerateOptions[] = []
+  const runtime = await createDshRoomRuntime({ model: 'fixture', adapter: new DshSyntheticAdapter(options => {
+    requests.push(options)
+    return { name: 'botc_choose', args: { candidateId: '反对' } }
+  }) })
+  try {
+    const actor = runtime.bind({ port: player.port })
+    await actor.poll()
+    await actor.whenIdle()
+    const input = requests[0]!.messages.flatMap(message => message.content)
+      .flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
+    const payload = JSON.parse(input.slice(input.indexOf('\n{') + 1)) as { currentStatements: string[]; currentStatementsStatus: string }
+    assert.equal(payload.currentStatementsStatus, 'matched-ballotId')
+    assert.equal(payload.currentStatements.length, 2)
+    assert.match(payload.currentStatements.join('\n'), /新理由/)
+    assert.match(payload.currentStatements.join('\n'), /新回应/)
+    assert.doesNotMatch(payload.currentStatements.join('\n'), /旧理由|旧回应/)
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('投票输入在当前轮陈述缺失时明确标记，不把空列表伪装成双方空白', { timeout: 5000 }, async () => {
+  const player = fakeRoom(3, { id: 'confirm-3', actor: 3, expiresAt: Date.now() + 30_000,
+    intent: 'ballot-confirm', ballotId: 'b-new', candidates: [{ id: '赞成', label: '赞成' }, { id: '反对', label: '反对' }] })
+  player.setProjection({
+    cursor: 1,
+    events: [{ cursor: 1, data: { type: 'rule.effect', kind: 'phase', data: { phase: 'day', day: 1 } } }],
+  })
+  const requests: GenerateOptions[] = []
+  const runtime = await createDshRoomRuntime({ model: 'fixture', adapter: new DshSyntheticAdapter(options => {
+    requests.push(options)
+    return { name: 'botc_choose', args: { candidateId: '反对' } }
+  }) })
+  try {
+    const actor = runtime.bind({ port: player.port })
+    await actor.poll()
+    await actor.whenIdle()
+    const input = requests[0]!.messages.flatMap(message => message.content)
+      .flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
+    const payload = JSON.parse(input.slice(input.indexOf('\n{') + 1)) as { currentStatements: string[]; currentStatementsStatus: string }
+    assert.equal(payload.currentStatementsStatus, 'missing')
+    assert.match(payload.currentStatements.join('\n'), /missing:nomination-reason/)
+    assert.match(payload.currentStatements.join('\n'), /missing:nomination-response/)
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('旧数据同一轮多条无 ballotId 陈述无法区分时不混入，明确标记未知当前陈述', { timeout: 5000 }, async () => {
+  const player = fakeRoom(3, { id: 'confirm-3', actor: 3, expiresAt: Date.now() + 30_000,
+    intent: 'ballot-confirm', ballotId: 'b-new', candidates: [{ id: '赞成', label: '赞成' }, { id: '反对', label: '反对' }] })
+  player.setProjection({
+    cursor: 6,
+    events: [
+      { cursor: 1, data: { type: 'rule.effect', kind: 'phase', data: { phase: 'day', day: 1 } } },
+      { cursor: 2, data: { type: 'rule.effect', kind: 'nomination-reason', data: { actor: 1, target: 2, text: '第一轮理由' } } },
+      { cursor: 3, data: { type: 'rule.effect', kind: 'nomination-response', data: { actor: 2, target: 1, text: '第一轮回应' } } },
+      { cursor: 4, data: { type: 'rule.effect', kind: 'nomination-reason', data: { actor: 2, target: 3, text: '第二轮理由' } } },
+      { cursor: 5, data: { type: 'rule.effect', kind: 'nomination-response', data: { actor: 3, target: 2, text: '第二轮回应' } } },
+      { cursor: 6, data: { type: 'rule.effect', kind: 'ballot-opened', data: { player: 3, ballotId: 'b-new' } } },
+    ],
+  })
+  const requests: GenerateOptions[] = []
+  const runtime = await createDshRoomRuntime({ model: 'fixture', adapter: new DshSyntheticAdapter(options => {
+    requests.push(options)
+    return { name: 'botc_choose', args: { candidateId: '反对' } }
+  }) })
+  try {
+    const actor = runtime.bind({ port: player.port })
+    await actor.poll()
+    await actor.whenIdle()
+    const input = requests[0]!.messages.flatMap(message => message.content)
+      .flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
+    const payload = JSON.parse(input.slice(input.indexOf('\n{') + 1)) as { currentStatements: string[]; currentStatementsStatus: string }
+    assert.equal(payload.currentStatementsStatus, 'unknown')
+    assert.equal(payload.currentStatements.length, 1)
+    assert.match(payload.currentStatements[0]!, /无法确认本轮陈述/)
+    assert.doesNotMatch(payload.currentStatements.join('\n'), /第一轮|第二轮/)
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('两次策略输入直接使用本席材料和 SeatMaterials.perceivedAlignment，不回扫真实身份事件', { timeout: 5000 }, async () => {
+  const book = {
+    format: 'table-book/1' as const, scriptName: '合成剧本', rulesVersion: 'fixture/1',
+    publicRules: ['公开规则'], winConditions: ['公开胜负'],
+    roleCards: [
+      { id: 'demon', name: '恶魔甲', team: '恶魔', ability: '恶魔技能' },
+      { id: 'townsfolk', name: '镇民甲', team: '镇民', ability: '首夜得到一条信息。' },
+      { id: 'minion', name: '爪牙甲', team: '爪牙', ability: '爪牙技能' },
+    ],
+  }
+  const player = fakeRoom(2, playerWindow())
+  player.setMaterials({
+    book, identity: { roleId: 'demon', name: '恶魔甲', ability: '恶魔技能' },
+    strategy: playerStrategy,
+    perceivedAlignment: 'evil',
+    openingKnowledge: [{ ref: 'r:1', kind: 'evil-team', data: { minions: [3] }, note: '开局得知' }],
+  })
+  // 即使旧事件里写着善良，策略仍以服务端下发的本席材料感知阵营为准；不向 worker 暴露或扫描真实身份。
+  player.setProjection({
+    cursor: 1, events: [{ cursor: 1, data: { type: 'rule.effect', kind: 'identity',
+      data: { player: 2, roleId: 'townsfolk', name: '镇民甲', alignment: 'good' } } }],
+  })
+  const requests: GenerateOptions[] = []
+  const runtime = await createDshRoomRuntime({
+    model: 'fixture',
+    adapter: new DshSyntheticAdapter(options => {
+      requests.push(options)
+      return { name: 'botc_choose', args: { candidateId: 'valid' } }
+    }),
+  })
+  try {
+    const actor = runtime.bind({ port: player.port })
+    await actor.poll()
+    await actor.whenIdle()
+    assert.match(JSON.stringify(requests[0]?.messages), /你处在恶魔一侧/)
+    assert.match(JSON.stringify(requests[0]?.messages), /已知队友/)
+    assert.doesNotMatch(JSON.stringify(requests[0]?.messages), /善良一侧/)
+    assert.deepEqual(player.commands.map(({ action }) => action), [{
+      type: 'rule.choose', windowId: 'player-window', candidateId: 'valid',
+    }])
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('发言机会也携带材料策略；公开会话输入包含 day 与社交选项', { timeout: 5000 }, async () => {
+  const book = {
+    format: 'table-book/1' as const, scriptName: '合成剧本', rulesVersion: 'fixture/1',
+    publicRules: ['公开规则'], winConditions: ['公开胜负'],
+    roleCards: [
+      { id: 'townsfolk', name: '镇民甲', team: '镇民', ability: '首夜得到一条信息。' },
+    ],
+  }
+  const player = fakeRoom(2)
+  player.setMaterials({
+    book, identity: { roleId: 'townsfolk', name: '镇民甲', ability: '首夜得到一条信息。' },
+    strategy: playerStrategy,
+    perceivedAlignment: 'good',
+  })
+  player.setDay({
+    day: 1, stage: 'free', publicStartsAt: Date.now() - 60_000, discussionEndsAt: Date.now() + 120_000, nominationsEndsAt: Date.now() + 120_000, remainingNominators: [1, 2], pendingExecution: null,
+  })
+  player.setConversation({
+    id: 'free-1', expiresAt: Date.now() + 30_000, actions: [{ type: 'chat.public' }],
+  })
+  const requests: GenerateOptions[] = []
+  const runtime = await createDshRoomRuntime({
+    model: 'fixture',
+    adapter: new DshSyntheticAdapter(options => {
+      requests.push(options)
+      return { name: 'botc_chat', args: { choice: 'chat.public', text: '公开发言' } }
+    }),
+  })
+  try {
+    const actor = runtime.bind({ port: player.port })
+    await actor.poll()
+    await actor.whenIdle()
+    const text = requests[0]!.messages.flatMap(message => message.content)
+      .flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
+    assert.match(text, /善良一侧/)
+    assert.match(text, /只在首夜提供信息/)
+    assert.match(text, /"stage":"free"/)
+    assert.match(text, /"discussionEndsAt":/)
+    assert.deepEqual(player.social.map(({ action }) => action), [{ type: 'chat.public', text: '公开发言' }])
+  } finally {
+    await runtime.close()
+  }
+})
+
+
+test('同决策无结果只短补问，合法回执后立即推进且不再补问', { timeout: 5000 }, async () => {
+  const player = fakeRoom(2, playerWindow())
+  const requests: GenerateOptions[] = []
+  class RetryAdapter extends DshSyntheticAdapter {
+    override stream(options: GenerateOptions) {
+      requests.push(options)
+      return super.stream(options)
+    }
+  }
+  const runtime = await createDshRoomRuntime({ model: 'fixture', adapter: new RetryAdapter(() => {
+    // 第一次只写文字不调工具；收到同窗口补问后提交合法动作。
+    if (requests.length === 1) return undefined
+    return { name: 'botc_choose', args: { candidateId: 'valid' } }
+  }) })
+  try {
+    const traces: Record<string, unknown>[] = []
+    const actor = runtime.bind({ port: player.port, onTrace: event => traces.push(event) })
+    await actor.poll()
+    await actor.whenIdle()
+    // 第 1 次无工具；第 2 次补问提交工具；第 3 次只是工具结果回传，不再补问模型。
+    assert.equal(requests.length, 3)
+    assert.ok(requests[2]!.messages.some(message => message.role === 'tool'))
+    assert.equal(player.commands.length, 1)
+    assert.deepEqual(player.failed, [])
+    assert.ok(traces.some(event => event.event === 'decision_retry' && event.attempt === 2))
+    // 同一请求 ID 贯穿本次决策，合法提交后不再重复请求模型。
+    assert.equal(new Set(traces.map(event => event.decisionId)).size, 1)
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('重试耗尽只报告本窗口未提交，不代选也不伪装成主动跳过', { timeout: 5000 }, async () => {
+  const player = fakeRoom(2, playerWindow())
+  const requests: GenerateOptions[] = []
+  class RecordingAdapter extends DshSyntheticAdapter {
+    override stream(options: GenerateOptions) {
+      requests.push(options)
+      return super.stream(options)
+    }
+  }
+  const runtime = await createDshRoomRuntime({ model: 'fixture', adapter: new RecordingAdapter(() => undefined) })
+  try {
+    const actor = runtime.bind({ port: player.port })
+    await actor.poll()
+    await actor.whenIdle()
+    assert.equal(requests.length, 3)
+    assert.deepEqual(player.commands, [])
+    assert.deepEqual(player.social, [])
+    assert.deepEqual(player.failed, ['player-window'])
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('窗口过期后耗尽重试不再报告未提交', { timeout: 5000 }, async () => {
+  let now = Date.now()
+  const window: RuleWindow = { id: 'short-window', actor: 2, expiresAt: now + 60_000, candidates: [{ id: 'valid', label: '合法选项' }] }
+  const player = fakeRoom(2, window)
+  const runtime = await createDshRoomRuntime({ model: 'fixture', adapter: new DshSyntheticAdapter(() => undefined, ) })
+  try {
+    const actor = runtime.bind({ port: player.port, now: () => { const value = now; now += 40_000; return value } })
+    await actor.poll()
+    await actor.whenIdle()
+    assert.deepEqual(player.failed, [])
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('可重试拒绝仍在有效窗口补问一次，过期或换窗拒绝不再补问或报告未提交', { timeout: 5000 }, async () => {
+  const player = fakeRoom(2, playerWindow())
+  const originalSubmit = player.port.submit
+  let calls = 0
+  player.port.submit = async command => {
+    if (++calls === 1) {
+      player.commands.push(command)
+      return { ok: false, requestId: command.requestId, code: 'NOT_ALLOWED' }
+    }
+    return originalSubmit(command)
+  }
+  const requests: GenerateOptions[] = []
+  class RecordingAdapter extends DshSyntheticAdapter {
+    override stream(options: GenerateOptions) {
+      requests.push(options)
+      return super.stream(options)
+    }
+  }
+  const runtime = await createDshRoomRuntime({ model: 'fixture', adapter: new RecordingAdapter(() => (
+    { name: 'botc_choose', args: { candidateId: 'valid' } }
+  )) })
+  try {
+    const actor = runtime.bind({ port: player.port })
+    await actor.poll()
+    await actor.whenIdle()
+    assert.equal(player.commands.length, 2)
+    assert.ok(requests.some(request => JSON.stringify(request.messages).includes('服务端未接受')))
+    assert.deepEqual(player.failed, [])
+  } finally {
+    await runtime.close()
+  }
+  // 明确过期拒绝：不改写或不提交，也不调用未提交入口。
+  const expired = fakeRoom(2, playerWindow())
+  expired.port.submit = async command => {
+    expired.commands.push(command)
+    return { ok: false, requestId: command.requestId, code: 'EXPIRED' }
+  }
+  const runtime2 = await createDshRoomRuntime({ model: 'fixture', adapter: new DshSyntheticAdapter(() => (
+    { name: 'botc_choose', args: { candidateId: 'valid' } }
+  )) })
+  try {
+    const actor = runtime2.bind({ port: expired.port })
+    await actor.poll()
+    await actor.whenIdle()
+    assert.equal(expired.commands.length, 1)
+    assert.deepEqual(expired.failed, [])
+  } finally {
+    await runtime2.close()
+  }
+})
+
+test('提交后回执丢失不补问也不报告未提交，权威窗口未覆盖', { timeout: 5000 }, async () => {
+  const player = fakeRoom(2, playerWindow())
+  player.port.submit = async command => {
+    player.commands.push(command)
+    throw new Error('连接中断')
+  }
+  const requests: GenerateOptions[] = []
+  class RecordingAdapter extends DshSyntheticAdapter {
+    override stream(options: GenerateOptions) {
+      requests.push(options)
+      return super.stream(options)
+    }
+  }
+  const runtime = await createDshRoomRuntime({ model: 'fixture', adapter: new RecordingAdapter(() => (
+    { name: 'botc_choose', args: { candidateId: 'valid' } }
+  )) })
+  try {
+    const actor = runtime.bind({ port: player.port })
+    await actor.poll()
+    await actor.whenIdle()
+    assert.equal(player.commands.length, 1)
+    assert.deepEqual(player.failed, [])
+    // 第一次模型请求发出工具；第二次仅是工具错误回传，不再补问。
+    assert.equal(requests.length, 2)
+    assert.equal(requests.some(request => JSON.stringify(request.messages).includes('上一次没有提交有效结果')), false)
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('120秒窗口内模型早报错仍有限重试并报告未提交，报告后窗口立即推进', { timeout: 5000 }, async () => {
+  const startedAt = Date.now()
+  const expiresAt = startedAt + 120_000
+  const player = fakeRoom(2, { id: 'long-window', actor: 2, expiresAt, candidates: [{ id: 'valid', label: '合法选项' }] })
+  let advanced = false
+  const baseRead = player.port.read.bind(player.port)
+  player.port.read = async signal => {
+    const snapshot = await baseRead(signal)
+    if (!snapshot || !advanced) return snapshot
+    // 房间按未提交结算后原窗口立即消失。
+    return { ...snapshot, rule: { ...snapshot.rule, windows: [] } }
+  }
+  player.port.failDecision = async command => {
+    player.failed.push(command.windowId)
+    advanced = true
+    return { ok: true, requestId: command.requestId, replayed: false }
+  }
+  let requests = 0
+  const runtime = await createDshRoomRuntime({
+    model: 'fixture',
+    adapter: new DshSyntheticAdapter(() => {
+      requests += 1
+      throw new Error('provider transport failed')
+    }),
+  })
+  try {
+    const actor = runtime.bind({ port: player.port })
+    await actor.poll()
+    await actor.whenIdle()
+    assert.equal(requests, 3, '有界重试 3 次，不会等满 120 秒')
+    assert.deepEqual(player.commands, [], '未代选或代投')
+    assert.deepEqual(player.failed, ['long-window'], '耗尽后只报告本窗口未提交')
+    assert.equal(await player.port.read().then(snapshot => snapshot!.rule.windows.length), 0, '服务端处理后窗口立即消失')
+    assert(Date.now() - startedAt < 2_000, '没有等到原始 120 秒截止')
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('模型首次报错后同窗重试成功即提交，不再报告未提交', { timeout: 5000 }, async () => {
+  const player = fakeRoom(2, { id: 'long-window', actor: 2, expiresAt: Date.now() + 120_000, candidates: [{ id: 'valid', label: '合法选项' }] })
+  let requests = 0
+  const runtime = await createDshRoomRuntime({
+    model: 'fixture',
+    adapter: new DshSyntheticAdapter(() => {
+      requests += 1
+      if (requests === 1) throw new Error('provider transport failed')
+      return { name: 'botc_choose', args: { candidateId: 'valid' } }
+    }),
+  })
+  try {
+    const actor = runtime.bind({ port: player.port })
+    await actor.poll()
+    await actor.whenIdle()
+    assert.equal(player.commands.length, 1)
+    assert.deepEqual(player.failed, [])
+    assert(requests >= 2)
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('艺术家私下问答窗口用 botc_speak 提交私有问题，提示不冒充公开陈述且不混入公开历史', { timeout: 5000 }, async () => {
+  const player = fakeRoom(2, {
+    id: 'private-text-1', actor: 2, expiresAt: Date.now() + 30_000,
+    input: 'speak', visibility: 'private', maxLength: 300,
+    prompt: '私下询问说书人一个是否问题。',
+    candidates: [{ id: '跳过', label: '跳过' }],
+  } as unknown as RuleWindow)
+  player.setProjection({
+    cursor: 2,
+    events: [
+      { cursor: 1, data: { type: 'rule.effect', kind: 'privateQuestion',
+        data: '请私下提出一个是非问题，由主持确认问题是否有效。' } },
+      { cursor: 2, data: { type: 'rule.effect', kind: 'artistAnswer', data: '是' } },
+    ],
+  })
+  const requests: GenerateOptions[] = []
+  const runtime = await createDshRoomRuntime({ model: 'fixture', adapter: new DshSyntheticAdapter(options => {
+    requests.push(options)
+    return { name: 'botc_speak', args: { text: '恶魔是否在奇数号位？' } }
+  }) })
+  try {
+    const actor = runtime.bind({ port: player.port })
+    await actor.poll()
+    await actor.whenIdle()
+    assert.equal(requests.length, 1)
+    const request = requests[0]!
+    assert.ok(request.tools?.some(tool => tool.name === 'botc_speak'))
+    assert.ok(request.tools?.some(tool => tool.name === 'botc_choose'))
+    const speakTool = request.tools?.find(tool => tool.name === 'botc_speak')
+    assert.match(speakTool?.description ?? '', /私下技能文本/)
+    const text = request.messages.flatMap(message => message.content)
+      .flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
+    assert.match(text, /私下文本/)
+    assert.match(text, /不是公开陈述/)
+    assert.match(text, /不要用普通聊天代替/)
+    assert.match(text, /privateQuestion/)
+    assert.match(text, /请私下提出一个是非问题/)
+    assert.match(text, /artistAnswer/)
+    assert.match(text, /"input":"speak"/)
+    assert.match(text, /"visibility":"private"/)
+    assert.doesNotMatch(text, /publicVoteHistory|publicDialogue|currentStatements/)
+    assert.deepEqual(player.commands.map(({ action }) => action), [{
+      type: 'rule.speak', windowId: 'private-text-1', text: '恶魔是否在奇数号位？',
+    }])
+    assert.deepEqual(player.social, [])
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('提名陈述窗口暴露 botc_speak，跳过走 rule.choose 明确候选，不把陈述当公聊', { timeout: 5000 }, async () => {
+  const player = fakeRoom(2, { id: 'reason-1', actor: 2, expiresAt: Date.now() + 30_000, intent: 'nomination-reason', input: 'speak',
+    ballotId: 'b-1', candidates: [{ id: '跳过陈述', label: '跳过陈述' }] })
+  const requests: GenerateOptions[] = []
+  const runtime = await createDshRoomRuntime({ model: 'fixture', adapter: new DshSyntheticAdapter(options => {
+    requests.push(options)
+    return { name: 'botc_speak', args: { text: '他昨晚的站位前后矛盾。' } }
+  }) })
+  try {
+    const actor = runtime.bind({ port: player.port })
+    await actor.poll()
+    await actor.whenIdle()
+    assert.equal(requests.length, 1)
+    assert.ok(requests[0]?.tools?.some(tool => tool.name === 'botc_speak'))
+    assert.ok(requests[0]?.tools?.some(tool => tool.name === 'botc_choose'))
+    assert.deepEqual(player.commands.map(({ action }) => action), [{
+      type: 'rule.speak', windowId: 'reason-1', text: '他昨晚的站位前后矛盾。',
+    }])
+    assert.deepEqual(player.social, [], '陈述不提交为公聊')
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('陈述窗口选明确跳过候选沿用 rule.choose，其他席并行互不影响', { timeout: 5000 }, async () => {
+  const first = fakeRoom(2, { id: 'reason-2', actor: 2, expiresAt: Date.now() + 30_000, intent: 'nomination-reason', input: 'speak',
+    ballotId: 'b-1', candidates: [{ id: '跳过陈述', label: '跳过陈述' }] })
+  const second = fakeRoom(3, { id: 'ballot-3', actor: 3, expiresAt: Date.now() + 30_000, intent: 'ballot-intent',
+    ballotId: 'b-1', candidates: [{ id: '赞成', label: '赞成' }, { id: '反对', label: '反对' }] })
+  const runtime = await createDshRoomRuntime({ model: 'fixture', adapter: new DshSyntheticAdapter(options =>
+    options.tools?.some(tool => tool.name === 'botc_speak')
+      ? { name: 'botc_choose', args: { candidateId: '跳过陈述' } }
+      : { name: 'botc_choose', args: { candidateId: '反对' } }) })
+  try {
+    const actorA = runtime.bind({ port: first.port })
+    const actorB = runtime.bind({ port: second.port })
+    await Promise.all([actorA.poll(), actorB.poll()])
+    await Promise.all([actorA.whenIdle(), actorB.whenIdle()])
+    assert.deepEqual(first.commands.map(({ action }) => action), [{
+      type: 'rule.choose', windowId: 'reason-2', candidateId: '跳过陈述',
+    }])
+    assert.deepEqual(second.commands.map(({ action }) => action), [{
+      type: 'rule.choose', windowId: 'ballot-3', candidateId: '反对',
+    }])
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('投票窗口提示只投/不投，附带本席可见的公开投票与跳过记录，且不暴露隐藏理由', { timeout: 5000 }, async () => {
+  const player = fakeRoom(2, { id: 'ballot-2', actor: 2, expiresAt: Date.now() + 30_000, intent: 'ballot-intent',
+    ballotId: 'b-7', candidates: [{ id: '赞成', label: '赞成' }, { id: '反对', label: '反对' }] })
+  player.setMessages([
+    { kind: 'chat.public', from: 1, at: 10, text: '我认为应当投票。' },
+    { kind: 'nomination.skip', at: 11, day: 1, seat: 4 },
+  ])
+  player.setProjection({
+    cursor: 3,
+    events: [
+      { cursor: 1, data: { type: 'rule.effect', kind: 'nomination', data: { actor: 1, target: 2 } } },
+      { cursor: 2, data: { type: 'rule.effect', kind: 'ballot-opened', data: { player: 2 } } },
+      { cursor: 3, data: { type: 'rule.effect', kind: 'ballot-result', data: { player: 2, votes: 3 } } },
+    ],
+  })
+  const requests: GenerateOptions[] = []
+  const developer: import('../../../packages/contracts/src/developer.ts').DeveloperEvent[] = []
+  const runtime = await createDshRoomRuntime({ model: 'fixture', adapter: new DshSyntheticAdapter(options => {
+    requests.push(options)
+    return { name: 'botc_choose', args: { candidateId: '反对', reason: '本机开发者可见的简短说明' } }
+  }) })
+  try {
+    const actor = runtime.bind({ port: player.port, onDeveloperEvent: event => developer.push(event) })
+    await actor.poll()
+    await actor.whenIdle()
+    const text = JSON.stringify(requests[0]?.messages)
+    assert.match(text, /对本次提名投票/)
+    assert.match(text, /“赞成”或“反对”/)
+    assert.match(text, /publicVoteHistory/)
+    assert.match(text, /nomination/)
+    assert.match(text, /ballot-result/)
+    assert.match(text, /nomination\.skip/)
+    assert.deepEqual(player.commands.map(({ action }) => action), [{
+      type: 'rule.choose', windowId: 'ballot-2', candidateId: '反对',
+    }], '理由不随命令发服务器')
+    // 只提交交付给服务器的动作字段，没有 reason。
+    assert.equal('reason' in (player.commands[0]!.action as object), false)
+    assert.ok(developer.some(event => event.event === 'decision_reason' &&
+      event.content?.text === '本机开发者可见的简短说明'))
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('同席发言窗口优先于投票，投票不打断进行中的发言机会', { timeout: 5000 }, async () => {
+  const player = fakeRoom(2, { id: 'ballot-2', actor: 2, expiresAt: Date.now() + 30_000, intent: 'ballot-intent',
+    ballotId: 'b-1', candidates: [{ id: '赞成', label: '赞成' }, { id: '反对', label: '反对' }] })
+  player.setConversation({
+    id: 'speech-2', expiresAt: Date.now() + 30_000, actions: [{ type: 'chat.public' }, { type: 'speech.skip' }],
+  })
+  const requests: GenerateOptions[] = []
+  const runtime = await createDshRoomRuntime({ model: 'fixture', adapter: new DshSyntheticAdapter(options => {
+    requests.push(options)
+    if (options.tools?.some(tool => tool.name === 'botc_chat')) {
+      return { name: 'botc_chat', args: { choice: 'chat.public', text: '我先说。' } }
+    }
+    return { name: 'botc_choose', args: { candidateId: '赞成' } }
+  }) })
+  try {
+    const actor = runtime.bind({ port: player.port })
+    await actor.poll()
+    await actor.whenIdle()
+    assert.equal(requests.length, 1)
+    assert.ok(requests[0]?.tools?.some(tool => tool.name === 'botc_chat'))
+    assert.deepEqual(player.social.map(({ action }) => action), [{ type: 'chat.public', text: '我先说。' }])
+    assert.deepEqual(player.commands, [], '发言先完成，投票独立后做')
+    await actor.poll()
+    await actor.whenIdle()
+    assert.deepEqual(player.commands.map(({ action }) => action), [{
+      type: 'rule.choose', windowId: 'ballot-2', candidateId: '赞成',
+    }])
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('实际提名理由/回应正文与公开早投结果进入下一席模型，而不只放事件名', { timeout: 5000 }, async () => {
+  const player = fakeRoom(3, { id: 'ballot-3', actor: 3, expiresAt: Date.now() + 30_000, intent: 'ballot-confirm',
+    ballotId: 'b-9', candidates: [{ id: '赞成', label: '赞成' }, { id: '反对', label: '反对' }] })
+  player.setProjection({
+    cursor: 5,
+    events: [
+      { cursor: 1, data: { type: 'rule.effect', kind: 'nomination-reason',
+        data: { actor: 1, target: 2, text: '他发言里有破绽。' } } },
+      { cursor: 2, data: { type: 'rule.effect', kind: 'nomination-response',
+        data: { actor: 2, target: 1, text: '我昨晚确实在房间。' } } },
+      { cursor: 3, data: { type: 'rule.effect', kind: 'ballot-intent',
+        data: { actor: 2, ballotId: 'b-9', choice: '赞成' } } },
+      { cursor: 4, data: { type: 'rule.effect', kind: 'ballot-confirm',
+        data: { actor: 2, ballotId: 'b-9', choice: '赞成' } } },
+      { cursor: 5, data: { type: 'rule.effect', kind: 'ballot-result',
+        data: { player: 2, votes: 4 } } },
+    ],
+  })
+  const requests: GenerateOptions[] = []
+  const runtime = await createDshRoomRuntime({ model: 'fixture', adapter: new DshSyntheticAdapter(options => {
+    requests.push(options)
+    return { name: 'botc_choose', args: { candidateId: '赞成' } }
+  }) })
+  try {
+    const actor = runtime.bind({ port: player.port })
+    await actor.poll()
+    await actor.whenIdle()
+    const inputText = requests[0]!.messages.flatMap(message => message.content)
+      .flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
+    const payload = JSON.parse(inputText.slice(inputText.indexOf('\n{') + 1)) as {
+      publicVoteHistory: string[]
+    }
+    assert.ok(payload.publicVoteHistory.some(item => item.includes('他发言里有破绽。')))
+    assert.ok(payload.publicVoteHistory.some(item => item.includes('我昨晚确实在房间。')))
+    assert.ok(payload.publicVoteHistory.some(item => item.startsWith('ballot-intent:')))
+    assert.ok(payload.publicVoteHistory.some(item => item.startsWith('ballot-confirm:')))
+    assert.ok(payload.publicVoteHistory.some(item => item.includes('"votes":4')))
+    const parsed = JSON.parse(inputText.slice(inputText.indexOf('\n{') + 1)) as {
+      nomination?: { latestBallot?: { votes?: number } }; currentStatements?: string[]
+      ballot?: { phase?: string; ballotId?: string }
+    }
+    assert.equal(parsed.nomination?.latestBallot?.votes, 4)
+    assert.ok(Array.isArray((parsed as { publicDialogue?: string[] }).publicDialogue))
+    assert.ok(((parsed as { publicDialogue?: string[] }).publicDialogue ?? []).length <= 12)
+    assert.equal('evidence' in parsed, false, '投票直接使用已筛选公开记录')
+    assert.deepEqual(parsed.currentStatements?.map(item => item.split(':')[0]), ['nomination-reason', 'nomination-response'])
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('陈述窗未发送时通过刷新拿最新公开陈述与早投结果；文本输入窗也能用 botc_speak', { timeout: 5000 }, async () => {
+  const player = fakeRoom(4, { id: 'response-4', actor: 4, expiresAt: Date.now() + 30_000,
+    intent: 'nomination-response', input: 'speak', candidates: [{ id: '跳过', label: '跳过' }] })
+  let refreshed = false
+  const runtime = await createDshRoomRuntime({ model: 'fixture', adapter: new DshSyntheticAdapter(options => {
+    const text = JSON.stringify(options.messages)
+    if (text.includes('最新公开陈述')) return { name: 'botc_speak', args: { text: '这是回应。' } }
+    if (!options.tools?.some(tool => tool.name === 'botc_view')) {
+      return { name: 'botc_speak', args: { text: '这是回应。' } }
+    }
+    if (!refreshed) {
+      refreshed = true
+      player.setProjection({ cursor: 3, events: [
+        { cursor: 1, data: { type: 'rule.effect', kind: 'nomination-reason',
+          data: { actor: 1, target: 4, text: '最新公开陈述' } } },
+        { cursor: 2, data: { type: 'rule.effect', kind: 'ballot-intent',
+          data: { actor: 2, ballotId: 'b-1', choice: '赞成' } } },
+        { cursor: 3, data: { type: 'rule.effect', kind: 'ballot-result',
+          data: { player: 4, votes: 1 } } },
+      ] })
+      return { name: 'botc_view', args: {} }
+    }
+    return { name: 'botc_speak', args: { text: '这是回应。' } }
+  }) })
+  try {
+    const actor = runtime.bind({ port: player.port })
+    await actor.poll()
+    await actor.whenIdle()
+    assert.ok(refreshed)
+    assert.deepEqual(player.commands.map(({ action }) => action), [{
+      type: 'rule.speak', windowId: 'response-4', text: '这是回应。',
+    }])
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('超过20条公聊时仍完整送达当日提名、十席公开跳过、当前ballotId的A/B陈述与早投确认', { timeout: 5000 }, async () => {
+  const player = fakeRoom(3, { id: 'confirm-3', actor: 3, expiresAt: Date.now() + 30_000, intent: 'ballot-confirm',
+    ballotId: 'b-42', candidates: [{ id: '赞成', label: '赞成' }, { id: '反对', label: '反对' }] })
+  const chats: TableEvent[] = Array.from({ length: 30 }, (_, index): TableEvent => ({
+    kind: 'chat.public', from: 1 + (index % 10), at: 100 + index, text: `公聊 ${index}`,
+  }))
+  const skips: TableEvent[] = Array.from({ length: 10 }, (_, index): TableEvent => ({
+    kind: 'nomination.skip', at: 10 + index, day: 1, seat: index + 1,
+  }))
+  player.setMessages([
+    ...chats,
+    ...skips,
+    { kind: 'nomination.unsubmitted', at: 25, day: 1, seat: 10, phase: 'reason' },
+  ])
+  player.setProjection({
+    cursor: 18,
+    events: [
+      { cursor: 1, data: { type: 'rule.effect', kind: 'phase', data: { phase: 'day', day: 1 } } },
+      { cursor: 2, data: { type: 'rule.effect', kind: 'nomination', data: { actor: 1, target: 2 } } },
+      { cursor: 3, data: { type: 'rule.effect', kind: 'nomination-reason',
+        data: { actor: 1, target: 2, text: 'A的理由被很多公聊盖住也不能丢。' } } },
+      { cursor: 4, data: { type: 'rule.effect', kind: 'nomination-response',
+        data: { actor: 2, target: 1, text: 'B的回应也不能丢。' } } },
+      { cursor: 5, data: { type: 'rule.effect', kind: 'ballot-opened', data: { player: 2, ballotId: 'b-42' } } },
+      { cursor: 6, data: { type: 'rule.effect', kind: 'ballot-intent',
+        data: { ballotId: 'b-42', seat: 2, target: 2, choice: '赞成' } } },
+      { cursor: 7, data: { type: 'rule.effect', kind: 'ballot-confirm',
+        data: { ballotId: 'b-42', seat: 2, target: 2, choice: '反对', status: 'chosen' } } },
+      ...Array.from({ length: 8 }, (_, index) => ({
+        cursor: 8 + index,
+        data: { type: 'rule.effect' as const, kind: 'nomination-unrelated', data: { note: `噪声${index}` } },
+      })),
+      { cursor: 16, data: { type: 'rule.effect', kind: 'ballot-intent',
+        data: { ballotId: 'b-OLD', seat: 4, target: 2, choice: '赞成' } } },
+      { cursor: 17, data: { type: 'rule.effect', kind: 'ballot-result',
+        data: { player: 2, votes: 0, ballotId: 'b-42' } } },
+      { cursor: 18, data: { type: 'rule.effect', kind: 'ballot-intent',
+        data: { ballotId: 'b-42', seat: 5, target: 2, choice: '反对' } } },
+    ],
+  })
+  const requests: GenerateOptions[] = []
+  const runtime = await createDshRoomRuntime({ model: 'fixture', adapter: new DshSyntheticAdapter(options => {
+    requests.push(options)
+    return { name: 'botc_choose', args: { candidateId: '反对' } }
+  }) })
+  try {
+    const actor = runtime.bind({ port: player.port })
+    await actor.poll()
+    await actor.whenIdle()
+    const inputText = requests[0]!.messages.flatMap(message => message.content)
+      .flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
+    const payload = JSON.parse(inputText.slice(inputText.indexOf('\n{') + 1)) as {
+      publicVoteHistory: string[]; publicDialogue: string[]
+    }
+    const history = payload.publicVoteHistory
+    assert(history.some(item => item.includes('A的理由被很多公聊盖住也不能丢。')))
+    assert(history.some(item => item.includes('B的回应也不能丢。')))
+    assert(history.some(item => item.startsWith('ballot-intent:') && item.includes('b-42')))
+    assert(history.some(item => item.startsWith('ballot-confirm:') && item.includes('b-42')))
+    assert(history.some(item => item.startsWith('ballot-opened:') && item.includes('b-42')))
+    assert(history.some(item => item.startsWith('ballot-result:') && item.includes('b-42')))
+    for (let seat = 1; seat <= 10; seat++) {
+      assert(history.some(item => item.startsWith('nomination.skip:') && item.includes(`\"seat\":${seat}`)), `缺少第${seat}席公开跳过`)
+    }
+    assert(history.some(item => item.startsWith('nomination.unsubmitted:')))
+    assert.equal(history.some(item => item.includes('b-OLD')), false, '不混入其他 ballotId 的早投')
+    assert.equal(new Set(history).size, history.length, '记录不重复')
+    assert(payload.publicDialogue.length <= 12, '公聊单独有界')
+    assert(payload.publicDialogue.length > 0)
+    assert.equal(new Set(payload.publicDialogue).size, payload.publicDialogue.length, '公聊不重复')
+    assert(payload.publicDialogue.every(item => item.startsWith('chat.public')))
+    assert(!history.some(item => item.startsWith('chat.public')), '公聊不挤占规则记录')
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('最后一席普通 nomination-turn 在30条公聊下仍看到当日全部公开跳过、已完成提名与对应投票结果', { timeout: 5000 }, async () => {
+  const player = fakeRoom(10, { id: 'turn-10', actor: 10, expiresAt: Date.now() + 30_000,
+    intent: 'nomination-turn', candidates: [{ id: '跳过提名', label: '跳过提名' }, { id: '2', label: '2 号位' }] })
+  player.setDay({ day: 2, stage: 'nomination', publicStartsAt: 0, discussionEndsAt: Date.now(), nominationsEndsAt: Date.now() + 60_000,
+    remainingNominators: [10], pendingExecution: 2 })
+  const chats: TableEvent[] = Array.from({ length: 30 }, (_, index): TableEvent => ({
+    kind: 'chat.public', from: 1 + (index % 10), at: 200 + index, text: `噪声公聊 ${index}`,
+  }))
+  const skips: TableEvent[] = Array.from({ length: 9 }, (_, index): TableEvent => ({
+    kind: 'nomination.skip', at: 10 + index, day: 2, seat: index + 1,
+  }))
+  player.setMessages([...chats, ...skips])
+  player.setProjection({
+    cursor: 10,
+    events: [
+      { cursor: 1, data: { type: 'rule.effect', kind: 'phase', data: { phase: 'day', day: 2 } } },
+      { cursor: 2, data: { type: 'rule.effect', kind: 'nomination', data: { actor: 3, target: 2 } } },
+      { cursor: 3, data: { type: 'rule.effect', kind: 'nomination-reason', data: { actor: 3, target: 2, text: '理由正文' } } },
+      { cursor: 4, data: { type: 'rule.effect', kind: 'nomination-response', data: { actor: 2, target: 3, text: '回应正文' } } },
+      { cursor: 5, data: { type: 'rule.effect', kind: 'ballot-opened', data: { player: 2, ballotId: 'b-day2-1' } } },
+      { cursor: 6, data: { type: 'rule.effect', kind: 'ballot-intent', data: { ballotId: 'b-day2-1', seat: 4, target: 2, choice: '赞成' } } },
+      { cursor: 7, data: { type: 'rule.effect', kind: 'ballot-confirm', data: { ballotId: 'b-day2-1', seat: 4, target: 2, choice: '赞成', status: 'chosen' } } },
+      { cursor: 8, data: { type: 'rule.effect', kind: 'ballot-result',
+        data: { player: 2, votes: 6, ballotId: 'b-day2-1', threshold: 5, qualifies: true, status: 'highest' } } },
+      { cursor: 9, data: { type: 'rule.effect', kind: 'nomination-reason-skipped', data: { actor: 1, target: 2 } } },
+      { cursor: 10, data: { type: 'rule.effect', kind: 'nomination-response-unsubmitted', data: { actor: 2, target: 1 } } },
+    ],
+  })
+  const requests: GenerateOptions[] = []
+  const runtime = await createDshRoomRuntime({ model: 'fixture', adapter: new DshSyntheticAdapter(options => {
+    requests.push(options)
+    return { name: 'botc_choose', args: { candidateId: '跳过提名' } }
+  }) })
+  try {
+    const actor = runtime.bind({ port: player.port })
+    await actor.poll()
+    await actor.whenIdle()
+    assert.ok(requests[0]?.tools?.some(tool => tool.name === 'botc_choose'))
+    const inputText = requests[0]!.messages.flatMap(message => message.content)
+      .flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
+    const payload = JSON.parse(inputText.slice(inputText.indexOf('\n{') + 1)) as {
+      publicVoteHistory: string[]; publicDialogue: string[]; intent: string
+    }
+    assert.equal(payload.intent, 'nomination-turn')
+    const history = payload.publicVoteHistory
+    for (let seat = 1; seat <= 9; seat++) {
+      assert(history.some(item => item.startsWith('nomination.skip:') && item.includes(`"seat":${seat}`)), `缺少第${seat}席跳过`)
+    }
+    assert(history.some(item => item.startsWith('nomination:') && item.includes('"actor":3') && item.includes('"target":2')))
+    assert(history.some(item => item.includes('理由正文')))
+    assert(history.some(item => item.includes('回应正文')))
+    assert(history.some(item => item.startsWith('nomination-reason-skipped:')))
+    assert(history.some(item => item.startsWith('nomination-response-unsubmitted:')))
+    assert(history.some(item => item.startsWith('ballot-opened:') && item.includes('b-day2-1')))
+    assert(history.some(item => item.startsWith('ballot-intent:') && item.includes('b-day2-1')))
+    assert(history.some(item => item.startsWith('ballot-confirm:') && item.includes('b-day2-1')))
+    assert(history.some(item => item.startsWith('ballot-result:') && item.includes('"votes":6')))
+    assert.equal(new Set(history).size, history.length)
+    assert(payload.publicDialogue.length <= 12)
+    assert.equal(history.some(item => item.startsWith('chat.public')), false)
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('同一席位连续两个合法窗口复用同一 session，增量只追加未出现新消息，不重贴固定书', { timeout: 5000 }, async () => {
+  const player = fakeRoom(2, playerWindow())
+  const requests: GenerateOptions[] = []
+  class Recorder extends DshSyntheticAdapter {
+    override stream(options: GenerateOptions) { requests.push(options); return super.stream(options) }
+  }
+  let call = 0
+  const runtime = await createDshRoomRuntime({ model: 'fixture', adapter: new Recorder(() => {
+    call += 1
+    return { name: 'botc_choose', args: { candidateId: 'valid' } }
+  }) })
+  try {
+    const actor = runtime.bind({ port: player.port })
+    await actor.poll(); await actor.whenIdle()
+    const first = actor.sessionId as string
+    player.setWindow({ ...playerWindow(), id: 'window-2' })
+    player.setMessages([
+      { kind: 'chat.public', at: 1, from: 1, text: '本席文本' },
+      { kind: 'chat.public', at: 2, from: 3, text: '第二窗口新增消息' },
+    ])
+    await actor.poll(); await actor.whenIdle()
+    assert.equal(actor.sessionId, first, '跨窗口同席复用会话')
+    const users = requests.at(-1)!.messages.filter(message => message.role === 'user')
+    const last = users.at(-1)!.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
+    assert.match(last, /第二窗口新增消息/)
+    assert.equal(last.includes('"book":'), false)
+    assert.equal(JSON.stringify(requests.at(-1)!.messages).includes('第二窗口新增消息'), true)
+    assert.equal(call >= 2, true)
+  } finally {
+    await runtime.close()
+  }
+})
+
+
+test('私聊多席并发且同席串行：每家会话各自保留单聊说明，不把私聊当群聊', { timeout: 5000 }, async () => {
+  const book = {
+    format: 'table-book/1' as const, scriptName: '并发私聊', rulesVersion: 'fixture/1',
+    publicRules: ['公开规则'], winConditions: ['公开胜负'], roleCards: [
+      { id: 'role-a', name: '甲角色', team: '镇民', ability: '甲技能' },
+      { id: 'role-b', name: '乙角色', team: '镇民', ability: '乙技能' },
+    ],
+  }
+  const seat = (viewer: number, other: number, roleId: string) => {
+    const room = fakeRoom(viewer)
+    room.setDay({
+      day: 1, stage: 'private', publicStartsAt: Date.now() + 30_000,
+      discussionEndsAt: Date.now() + 60_000, nominationsEndsAt: Date.now() + 60_000,
+      remainingNominators: [1, 2], pendingExecution: null,
+    })
+    room.setConversation({
+      id: `private-${viewer}`, expiresAt: Date.now() + 20_000,
+      actions: [{ type: 'chat.private', seat: other }, { type: 'chat.end', stage: 'private' }],
+    })
+    room.setMessages([
+      { kind: 'chat.private', from: other, to: viewer, at: 1, text: `给${viewer}号的私聊` },
+      { kind: 'chat.private', from: other, to: other + 5, at: 2, text: '别人的私聊' },
+    ])
+    room.setMaterials({
+      book, identity: { roleId, name: roleId, ability: '测试' },
+      openingKnowledge: [],
+    })
+    return room
+  }
+  const first = seat(1, 2, 'role-a')
+  const second = seat(2, 1, 'role-b')
+  const requests: GenerateOptions[] = []
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  let arrived = 0
+  let firstArrived!: () => void
+  const bothArrived = new Promise<void>(resolve => { firstArrived = resolve })
+  const runtime = await createDshRoomRuntime({
+    model: 'fixture',
+    adapter: new DshSyntheticAdapter(async options => {
+      requests.push(options)
+      arrived += 1
+      if (arrived === 2) firstArrived()
+      await gate
+      return { name: 'botc_chat', args: { choice: 'chat.end' } }
+    }),
+  })
+  try {
+    const one = runtime.bind({ port: first.port })
+    const two = runtime.bind({ port: second.port })
+    await Promise.all([one.poll(), two.poll()])
+    await bothArrived
+    assert.equal(requests.length, 2, '两席私聊同时进入模型，不被全局串行阻塞')
+    await one.poll()
+    assert.equal(requests.length, 2, '同一席在途时不再并发写同一条主线')
+    release()
+    await Promise.all([one.whenIdle(), two.whenIdle()])
+    for (const request of requests) {
+      const text = JSON.stringify(request.messages)
+      assert.match(text, /只有你和收件人可见/)
+      assert.match(text, /不是群聊/)
+      assert.match(text, /不要寒暄、复述自己的角色技能/)
+    }
+    const messageText = (request: GenerateOptions) => request.messages.flatMap(message => message.content)
+      .flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
+    const oneText = messageText(requests.find(request => messageText(request).includes('private-1'))!)
+    const twoText = messageText(requests.find(request => messageText(request).includes('private-2'))!)
+    assert.match(oneText, /给1号的私聊/)
+    assert.doesNotMatch(oneText, /别人的私聊/)
+    assert.match(twoText, /给2号的私聊/)
+    assert.doesNotMatch(twoText, /别人的私聊/)
+    assert.deepEqual(first.social.map(command => command.action), [{ type: 'chat.end', stage: 'private' }])
+    assert.deepEqual(second.social.map(command => command.action), [{ type: 'chat.end', stage: 'private' }])
+  } finally {
+    release()
+    await runtime.close()
+  }
+})
+
+test('阶段转换硬截止：旧私聊机会失效时立即取消挂起模型，不提交迟到动作，下一轮直接取得公聊新机会', { timeout: 8000 }, async () => {
+  const player = fakeRoom(2)
+  player.setDay({
+    day: 1, stage: 'private', publicStartsAt: Date.now() + 30_000,
+    discussionEndsAt: Date.now() + 60_000, nominationsEndsAt: Date.now() + 60_000,
+    remainingNominators: [1, 2, 3], pendingExecution: null,
+  })
+  let conversationId = 'private-2'
+  player.setConversation({ id: conversationId, expiresAt: Date.now() + 20_000,
+    actions: [{ type: 'chat.private', seat: 1 }, { type: 'chat.end', stage: 'private' }] })
+  let started = () => {}
+  const firstStarted = new Promise<void>(resolve => { started = resolve })
+  let cancelled = false
+  const requests: GenerateOptions[] = []
+  const runtime = await createDshRoomRuntime({
+    model: 'fixture',
+    adapter: new DshSyntheticAdapter(options => {
+      requests.push(options)
+      if (requests.length === 1) {
+        started()
+        return new Promise(resolve => options.signal!.addEventListener('abort', () => {
+          cancelled = true
+          resolve({ name: 'botc_chat', args: { choice: 'chat.private:1', text: '迟到的私聊' } })
+        }, { once: true }))
+      }
+      return { name: 'botc_chat', args: { choice: 'chat.public', text: '公聊结论' } }
+    }),
+  })
+  try {
+    const actor = runtime.bind({ port: player.port })
+    await actor.poll()
+    await firstStarted
+    // 到半点切公聊：旧私聊机会失效，新的公聊轮询机会出现
+    player.setDay({
+      day: 1, stage: 'poll', publicStartsAt: Date.now() - 1,
+      discussionEndsAt: Date.now() + 30_000, nominationsEndsAt: Date.now() + 60_000,
+      remainingNominators: [1, 2, 3], pendingExecution: null,
+      speechTurn: { seat: 2, deadline: Date.now() + 20_000 },
+    })
+    conversationId = 'poll-2'
+    player.setConversation({ id: conversationId, expiresAt: Date.now() + 20_000,
+      actions: [{ type: 'chat.public' }, { type: 'speech.skip' }] })
+    // 下一次 poll 发现旧机会已失效，立即 abort；否则模型会一直挂到旧 expiresAt
+    await actor.poll()
+    const cancelStart = Date.now()
+    await actor.whenIdle()
+    assert.equal(cancelled, true, '旧私聊模型被立即取消')
+    assert(Date.now() - cancelStart < 1000, '取消不等待旧窗口剩余 20 秒')
+    const noSocial = [...player.social]
+    assert.deepEqual(noSocial, [], '迟到私聊不提交')
+    // 同一席继续取新阶段公聊机会，不被旧请求阻塞
+    await actor.poll()
+    await actor.whenIdle()
+    assert.equal(requests.length, 2, '新阶段立即产生新模型请求')
+    assert.deepEqual(player.social.map(command => command.action), [{ type: 'chat.public', text: '公聊结论' }])
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('硬窗口截止由运行时定时器触发取消：挂起模型不超过窗口 expiresAt，且不向房间报主动动作', { timeout: 5000 }, async () => {
+  const player = fakeRoom(2, {
+    id: 'short-window', actor: 2, expiresAt: Date.now() + 80,
+    candidates: [{ id: 'valid', label: '合法选项' }],
+  })
+  let cancelled = false
+  const runtime = await createDshRoomRuntime({
+    model: 'fixture',
+    adapter: new DshSyntheticAdapter(options => new Promise(resolve => {
+      options.signal?.addEventListener('abort', () => { cancelled = true; resolve(undefined) }, { once: true })
+    })),
+  })
+  try {
+    const actor = runtime.bind({ port: player.port })
+    const began = Date.now()
+    await actor.poll()
+    await actor.whenIdle()
+    assert.equal(cancelled, true, '窗口到期触发取消')
+    assert(Date.now() - began < 1500)
+    assert.deepEqual(player.commands, [], '到期不提交任何动作')
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('白天主动技能窗口带 dayPhase 与阶段提示，并与私聊对话机会并存；主持裁定提示包含醉毒取有利邪恶与伪装可行性', { timeout: 6000 }, async () => {
+  const player = fakeRoom(2, {
+    id: 'artist-private', actor: 2, expiresAt: Date.now() + 30_000,
+    input: 'speak', visibility: 'private', dayPhase: 'private',
+    candidates: [{ id: '私下提问', label: '私下提问' }, { id: '暂不使用', label: '暂不使用' }],
+    prompt: '私下询问说书人一个是非问题',
+  })
+  player.setDay({
+    day: 1, stage: 'private', publicStartsAt: Date.now() + 30_000,
+    discussionEndsAt: Date.now() + 60_000, nominationsEndsAt: Date.now() + 60_000,
+    remainingNominators: [1, 2, 3], pendingExecution: null,
+  })
+  player.setConversation({ id: 'private-2', expiresAt: Date.now() + 20_000,
+    actions: [{ type: 'chat.private', seat: 1 }, { type: 'chat.end', stage: 'private' }] })
+  const requests: GenerateOptions[] = []
+  const runtime = await createDshRoomRuntime({
+    model: 'fixture',
+    adapter: new DshSyntheticAdapter(options => {
+      requests.push(options)
+      return { name: 'botc_choose', args: { candidateId: '暂不使用' } }
+    }),
+  })
+  try {
+    const actor = runtime.bind({ port: player.port })
+    await actor.poll(); await actor.whenIdle()
+    const text = JSON.stringify(requests[0]?.messages)
+    assert.match(text, /白天主动技能窗口（仅在本日私聊阶段可用/)
+    assert.match(text, /dayPhase/)
+    // 房间快照里规则窗口与私聊对话机会并存，不因有主动技能丢掉对话机会
+    const snapshot = await player.port.read()
+    assert.equal(snapshot?.rule.windows[0]?.dayPhase, 'private')
+    assert.equal(snapshot?.conversation?.actions.some(action => action.type === 'chat.private'), true)
+    assert.equal(requests[0]?.tools?.some(tool => tool.name === 'botc_speak'), true)
+  } finally {
+    await runtime.close()
+  }
+  const moderator = fakeRoom('moderator', moderatorWindow())
+  moderator.setMaterials({ book: strategyBook, adjudication: { seat: 3, roleId: '3_52', hook: 'beforeDeath', sources: ['fixture'] }, strategy: adjudicatorStrategy })
+  const moderatorRequests: GenerateOptions[] = []
+  const runtime2 = await createDshRoomRuntime({
+    model: 'fixture',
+    adapter: new DshSyntheticAdapter(options => {
+      moderatorRequests.push(options)
+      return { name: 'botc_rule', args: { mode: 'normal', reason: '无需操作', tools: [] } }
+    }),
+  })
+  try {
+    const actor = runtime2.bind({ port: moderator.port })
+    await actor.poll(); await actor.whenIdle()
+    const text = JSON.stringify(moderatorRequests[0]?.messages)
+    assert.match(text, /醉酒、中毒或类似影响而允许给出错误信息时，优先选择不利于善良、有利于邪恶的结果/)
+    assert.match(text, /不得覆盖规则强制的真、假或固定答案/)
+    assert.match(text, /优先容易冒充且不会立刻露出特征的镇民/)
+  } finally {
+    await runtime2.close()
+  }
+})
+
+test('同席取消必须等旧 DSH 真正空闲：旧轮次扣住 whenIdle 时新窗口不绑定权限不发输入，迟到旧动作不落入新窗口', { timeout: 8000 }, async () => {
+  const player = fakeRoom(2, playerWindow())
+  const requests: GenerateOptions[] = []
+  let releaseOld = () => {}
+  const oldSettled = new Promise<void>(resolve => { releaseOld = resolve })
+  let oldStarted = () => {}
+  const started = new Promise<void>(resolve => { oldStarted = resolve })
+  let oldAborted = false
+  const runtime = await createDshRoomRuntime({
+    model: 'fixture',
+    adapter: new DshSyntheticAdapter(async options => {
+      requests.push(options)
+      if (requests.length === 1) {
+        oldStarted()
+        await new Promise<void>(resolve => options.signal?.addEventListener('abort', () => {
+          oldAborted = true
+          resolve()
+        }, { once: true }))
+        // 模拟旧 DSH 取消后仍未 truly idle：工具/收尾延迟，不能提前让新窗口绑定权限。
+        await oldSettled
+        return undefined
+      }
+      return { name: 'botc_choose', args: { candidateId: 'valid' } }
+    }),
+  })
+  try {
+    const actor = runtime.bind({ port: player.port, onTrace: () => {} })
+    await actor.poll()
+    await started
+    // 切换到新窗口：旧决策失效，开始取消
+    player.setWindow({ id: 'w2', actor: 2, expiresAt: Date.now() + 30_000, candidates: [{ id: 'valid', label: '合法选项' }] })
+    const switchAt = Date.now()
+    await actor.poll()
+    // 旧 DSH 未 truly idle 前，新窗口不能发模型请求，也不能覆盖工具权限
+    for (let index = 0; index < 5; index++) {
+      await new Promise(resolve => setTimeout(resolve, 15))
+      await actor.poll()
+    }
+    assert.equal(oldAborted, true, '旧模型收到取消')
+    assert.equal(requests.length, 1, '旧 whenIdle 未结束前不得启动新模型请求')
+    assert(Date.now() - switchAt >= 60)
+    releaseOld()
+    await actor.whenIdle()
+    await actor.poll()
+    await actor.whenIdle()
+    assert.equal(requests.length, 2, '旧 DSH 真正空闲后才绑定新窗口并发输入')
+    assert.deepEqual(player.commands.map(command => command.action),
+      [{ type: 'rule.choose', windowId: 'w2', candidateId: 'valid' }], '仅新窗口动作提交，迟到旧动作不落入')
+    assert.equal(requests[1]?.tools?.map(tool => tool.name).sort().join(','), 'botc_choose,botc_view')
+  } finally {
+    releaseOld()
+    await runtime.close()
+  }
+})

@@ -1,14 +1,29 @@
 {
-  "name": "blood_on_clocktower_ai",
-  "version": "0.1.0",
+  "name": "evolving-table",
   "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "packageManager": "pnpm@11.25.0",
   "scripts": {
-    "start": "node src/main.js",
-    "knowledge:download": "node scripts/downloadKnowledge.js"
+    "check": "pnpm typecheck && pnpm test && pnpm --filter @evolving/web build && node tooling/check-docs.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test packages/*/test/*.test.ts apps/server/test/*.test.ts apps/agent-worker/test/*.test.ts apps/web/src/*.test.ts apps/web/src/developer/*.test.ts .claude/skills/role-rules/test/*.test.ts tooling/replay/replay-markdown.test.mjs tooling/wiki/wiki.test.mjs",
+    "script:check": "node packages/engine/src/inspect-script.ts",
+    "script:play": "node tooling/rules/play-rules.ts",
+    "rules:simulate": "node tooling/rules/simulate-library.ts",
+    "replay:md": "node tooling/replay/replay-markdown.mjs",
+    "wiki:sync": "node tooling/wiki/cli.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.1",
+    "cheerio": "^1.2.0",
+    "turndown": "^7.2.5",
+    "turndown-plugin-gfm": "^1.0.2",
+    "typescript": "5.9.3"
   },
   "dependencies": {
-    "dotenv": "^17.2.3",
-    "langchain": "^1.0.6",
-    "openai": "^6.9.1"
+    "ajv": "8.17.1"
   }
 }
