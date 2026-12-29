@@ -1,11 +1,12 @@
 import type { Receipt, Rejection } from '../../contracts/src/index.ts'
-import { isRuleId, parseRuleCommand } from '../../contracts/src/rules.ts'
+import { isRuleId, maxRuleGuesses, parseRuleCommand, ruleWindowAcceptsGuesses, ruleWindowChoices, ruleWindowInput } from '../../contracts/src/rules.ts'
 import type { RuleActor, RuleAudience, RuleDayPhase, RuleEvent, RuleView, RuleViewer, RuleWindow } from '../../contracts/src/rules.ts'
 import { projectEvents } from '../../visibility/src/events.ts'
 import { assessRuleCoverage } from './rule-module.ts'
 import type { RuleCoverageReport, RuleMatchConfig, RuleModule, RuleResolution, RuleTransition } from './rule-module.ts'
 
 type StoredRuleEvent = { audience: RuleAudience; data: RuleEvent }
+const ruleOps = new Set(['mark', 'effect', 'remove', 'ability', 'role', 'alignment', 'perceived', 'wake', 'kill', 'revive', 'death', 'suppressDeaths', 'vote', 'nomination', 'schedule', 'holdWin', 'win', 'ask', 'message'])
 
 export type RuleMatchStart<State> =
   | { ok: false; coverage: RuleCoverageReport }
@@ -146,12 +147,19 @@ export class RuleMatch<State> {
       const old = this.#windows.get(window.id)
       if (!isRuleId(window.id) || !this.#isViewer(window.actor) || !Number.isSafeInteger(window.expiresAt) ||
           (window.timer !== undefined && window.timer !== true) ||
-          (window.timer === true && (window.actor !== 'moderator' || window.speech !== undefined || window.intent !== undefined)) ||
-          (window.maxGuesses !== undefined && (!Number.isSafeInteger(window.maxGuesses) || window.maxGuesses <= 0 || window.maxGuesses > 20)) ||
+          (window.timer === true && (window.actor !== 'moderator' || window.speech !== undefined || window.intent !== undefined ||
+            window.input !== undefined || window.visibility !== undefined)) ||
+          (window.maxGuesses !== undefined && (!Number.isSafeInteger(window.maxGuesses) || window.maxGuesses <= 0 || window.maxGuesses > maxRuleGuesses)) ||
           (window.speech !== undefined && window.speech !== true) ||
+          (window.input !== undefined && !['choose', 'speak', 'guess'].includes(window.input)) ||
+          (window.visibility !== undefined && !['private', 'public'].includes(window.visibility)) ||
           (window.maxLength !== undefined && (!Number.isSafeInteger(window.maxLength) || window.maxLength <= 0 || window.maxLength > 100_000)) ||
           (window.intent !== undefined && !['open-nominations', 'nomination-turn', 'nomination-reason',
-            'nomination-response', 'ballot-intent', 'ballot-confirm', 'juggler-guesses', 'artist-question'].includes(window.intent)) ||
+            'nomination-response', 'ballot-intent', 'ballot-confirm'].includes(window.intent)) ||
+          (ruleWindowInput(window) === 'guess' &&
+            (window.maxGuesses === undefined || window.guessSeats === undefined || window.guessRoles === undefined)) ||
+          (window.guessSeats !== undefined && (!Array.isArray(window.guessSeats) || !window.guessSeats.every(isRuleId) || new Set(window.guessSeats).size !== window.guessSeats.length)) ||
+          (window.guessRoles !== undefined && (!Array.isArray(window.guessRoles) || !window.guessRoles.every(isRuleId) || new Set(window.guessRoles).size !== window.guessRoles.length)) ||
           (window.dayPhase !== undefined && !['private', 'public'].includes(window.dayPhase)) ||
           (window.ballotId !== undefined && !isRuleId(window.ballotId)) ||
           windows.has(window.id) || window.id === closedWindowId ||
@@ -173,7 +181,12 @@ export class RuleMatch<State> {
           !Array.isArray(window.adjudication.reminders) ||
           !window.adjudication.reminders.every(reminder => typeof reminder === 'string') ||
           (window.adjudication.sources !== undefined &&
-            (!Array.isArray(window.adjudication.sources) || !window.adjudication.sources.every(isRuleId))))) {
+            (!Array.isArray(window.adjudication.sources) || !window.adjudication.sources.every(isRuleId))) ||
+          (window.adjudication.allowedOps !== undefined &&
+            (!Array.isArray(window.adjudication.allowedOps) || !window.adjudication.allowedOps.every(op => ruleOps.has(op as never)))) ||
+          (window.adjudication.constraints !== undefined &&
+            (!Array.isArray(window.adjudication.constraints) ||
+              !window.adjudication.constraints.every(item => typeof item === 'string' && item.trim()))))) {
         throw new Error('规则模块返回了无效的主持裁定窗口')
       }
       if (!candidateIds.size && !window.adjudication) throw new Error('规则行动窗口缺少候选')
@@ -231,15 +244,13 @@ export class RuleMatch<State> {
       const { windowId, guesses } = command.action
       const window = this.#windows.get(windowId)
       if (!window || window.timer || window.actor !== actor || window.adjudication) return reject('NOT_ALLOWED')
-      if (!window.maxGuesses || window.intent !== 'juggler-guesses') return reject('NOT_ALLOWED')
-      if (guesses.length > window.maxGuesses) return reject('INVALID_COMMAND')
-      if (guesses.some(guess => !window.candidates.some(candidate => candidate.id === String(guess.seat)) ||
-          !window.candidates.some(candidate => candidate.id === guess.roleId))) return reject('INVALID_COMMAND')
+      if (ruleWindowInput(window) !== 'guess') return reject('NOT_ALLOWED')
       if (now >= window.expiresAt && !this.#isHeld(window)) return reject('EXPIRED')
       this.#advanceExpired(now)
       const activeWindow = this.#windows.get(windowId)
       if (!activeWindow || activeWindow.actor !== actor || activeWindow.adjudication ||
-          activeWindow.intent !== 'juggler-guesses') return reject('NOT_ALLOWED')
+          ruleWindowInput(activeWindow) !== 'guess') return reject('NOT_ALLOWED')
+      if (!ruleWindowAcceptsGuesses(activeWindow, guesses)) return reject('INVALID_COMMAND')
       this.#resolveWindow({ type: 'guesses', window: activeWindow, guesses }, now)
     } else if (command.action.type === 'rule.choose') {
       const { windowId, candidateId } = command.action
@@ -249,19 +260,19 @@ export class RuleMatch<State> {
       this.#advanceExpired(now)
       const activeWindow = this.#windows.get(windowId)
       if (!activeWindow || activeWindow.actor !== actor || activeWindow.adjudication ||
-          !activeWindow.candidates.some(candidate => candidate.id === candidateId)) return reject('NOT_ALLOWED')
+          !ruleWindowChoices(activeWindow).some(candidate => candidate.id === candidateId)) return reject('NOT_ALLOWED')
       this.#resolveWindow({ type: 'choice', window: activeWindow, candidateId }, now)
     } else if (command.action.type === 'rule.speak') {
       const { windowId, text } = command.action
       const window = this.#windows.get(windowId)
-      if (!window || window.timer || window.actor !== actor || window.adjudication || !window.speech) return reject('NOT_ALLOWED')
+      if (!window || window.timer || window.actor !== actor || window.adjudication || ruleWindowInput(window) !== 'speak') return reject('NOT_ALLOWED')
       if (now >= window.expiresAt && !this.#isHeld(window)) return reject('EXPIRED')
-      if (window.maxLength !== undefined && [...text].length > window.maxLength) return reject('INVALID_COMMAND')
       this.#advanceExpired(now)
       const activeWindow = this.#windows.get(windowId)
-      if (!activeWindow || activeWindow.actor !== actor || activeWindow.adjudication || !activeWindow.speech) {
+      if (!activeWindow || activeWindow.actor !== actor || activeWindow.adjudication || ruleWindowInput(activeWindow) !== 'speak') {
         return reject('NOT_ALLOWED')
       }
+      if (activeWindow.maxLength !== undefined && [...text].length > activeWindow.maxLength) return reject('INVALID_COMMAND')
       this.#resolveWindow({ type: 'speech', window: activeWindow, text }, now)
     } else {
       if (actor !== 'moderator') return reject('NOT_ALLOWED')
@@ -276,6 +287,12 @@ export class RuleMatch<State> {
       let transition: RuleTransition<State> | null | undefined
       if (action.type === 'rule.adjudicate') {
         if (activeWindow.actor !== 'moderator' || !activeWindow.adjudication) return reject('NOT_ALLOWED')
+        const allowedOps = activeWindow.adjudication.allowedOps
+        if (action.ruling.tools.some(tool => allowedOps === undefined
+          ? tool.op === 'suppressDeaths'
+          : !allowedOps.includes(tool.op))) {
+          return reject('NOT_ALLOWED')
+        }
         const outcome = this.#adjudicate?.(structuredClone(this.#state), structuredClone(activeWindow),
           structuredClone(action.ruling), now)
         if (outcome && 'issue' in outcome) return { ok: false, requestId, code: 'NOT_ALLOWED', adjudication: outcome }

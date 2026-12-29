@@ -1,6 +1,8 @@
 import type { ScriptDocument, RoleEntry } from '../../script-format/src/index.ts'
+import type { SetupModifier, SetupTeam } from '../../script-format/src/setup-config.ts'
 
-export const playerCounts: Record<number, { townsfolk: number; outsider: number; minion: number; demon: number }> = {
+/** 标准人数底表；角色开局人数变更只读导入时提取的结构化声明。 */
+export const playerCounts: Record<number, Record<SetupTeam | 'townsfolk' | 'minion' | 'demon', number>> = {
   5: { townsfolk: 3, outsider: 0, minion: 1, demon: 1 },
   6: { townsfolk: 3, outsider: 1, minion: 1, demon: 1 },
   7: { townsfolk: 5, outsider: 0, minion: 1, demon: 1 },
@@ -26,18 +28,68 @@ export function shuffle<T>(items: readonly T[], random: () => number): T[] {
   }
   return result
 }
+type Counts = Record<SetupTeam | 'townsfolk' | 'minion' | 'demon', number>
 const teamOf = (role: RoleEntry) => typeof role.source === 'object' ? String(role.source.team) : ''
-const nameOf = (role: RoleEntry) => typeof role.source === 'object' ? String(role.source.name) : role.id
+const setupOf = (role: RoleEntry): readonly SetupModifier[] => role.setupModifiers ?? []
 
-export function expectedCounts(script: ScriptDocument, deal: readonly string[], count: number, godfatherDelta: number) {
+/**
+ * 枚举一组角色声明的全部合法开局人数配置。
+ * 计算与角色排列无关：先汇总基础外来者与所有正增量，再扣固定负声明（不足时截断为 0），
+ * 最后扣可选负值；可选负值绝不截断，若不足则整组选项无效。
+ */
+export function setupCountOptions(count: number, roles: readonly RoleEntry[]): Counts[] {
   const base = playerCounts[count]
   if (!base) throw new Error('标准人数应在 5～15 之间')
-  const names = deal.map(id => nameOf(script.roles.find(role => role.id === id)!))
-  const delta = (names.includes('男爵') ? 2 : 0) + (names.includes('方古') ? 1 : 0) +
-    (names.includes('教父') ? godfatherDelta : 0) - (names.includes('亡骨魔') ? 1 : 0)
-  // 外来者不足时不能为负：亡骨魔在无外来者可减的配置下不补镇民。
-  const outsider = Math.max(0, base.outsider + delta)
-  return { ...base, townsfolk: base.townsfolk + base.outsider - outsider, outsider }
+  const modifiers = roles.flatMap(setupOf)
+  const optional = modifiers.filter(modifier => modifier.deltas.length > 1)
+  const choices = optional.reduce<number[][]>((rows, modifier) => rows.flatMap(row =>
+    modifier.deltas.map(delta => [...row, delta])), [[]])
+  const result: Counts[] = []
+  for (const choice of choices) {
+    let available = base.outsider
+    let fixedDeduction = 0
+    let optionalDeduction = 0
+    let optionIndex = 0
+    for (const modifier of modifiers) {
+      const delta = modifier.deltas.length === 1 ? modifier.deltas[0]! : choice[optionIndex++]!
+      if (delta >= 0) available += delta
+      else if (modifier.deltas.length === 1) fixedDeduction += -delta
+      else optionalDeduction += -delta
+    }
+    const afterFixed = Math.max(0, available - fixedDeduction)
+    if (optionalDeduction > afterFixed) continue
+    const outsider = afterFixed - optionalDeduction
+    const counts = { ...base, outsider, townsfolk: base.townsfolk + base.outsider - outsider }
+    if (!result.some(item => JSON.stringify(item) === JSON.stringify(counts))) result.push(counts)
+  }
+  return result
+}
+
+export function expectedCounts(script: ScriptDocument, deal: readonly string[], count = deal.length): Counts[] {
+  const roles = deal.map(id => {
+    const role = script.roles.find(role => role.id === id)
+    if (!role) throw new Error('阵容角色不存在或重复')
+    return role
+  })
+  return setupCountOptions(count, roles)
+}
+
+/** 手填阵容按同一份结构化选项校验，不额外接受未声明的 0 或截断可选负值。 */
+export function assertLineup(script: ScriptDocument, deal: readonly string[], count = deal.length) {
+  if (new Set(deal).size !== deal.length || deal.some(id => !script.roles.some(role => role.id === id))) {
+    throw new Error('阵容角色不存在或重复')
+  }
+  const roles = deal.map(id => script.roles.find(role => role.id === id)!)
+  const base = playerCounts[count]
+  if (!base) throw new Error('标准人数应在 5～15 之间')
+  const actual = { ...base }
+  for (const team of Object.keys(actual) as (keyof Counts)[]) actual[team] = roles.filter(role => teamOf(role) === team).length
+  const options = setupCountOptions(count, roles)
+  if (!options.some(option => (Object.keys(actual) as (keyof Counts)[]).every(team => option[team] === actual[team]))) {
+    const expected = options.map(option => `${option.townsfolk}/${option.outsider}/${option.minion}/${option.demon}`).join(' 或 ')
+    throw new Error(`阵容人数不符合配置要求（镇民/外来者/爪牙/恶魔）：可选 ${expected || '无'}，实际 ${actual.townsfolk}/${actual.outsider}/${actual.minion}/${actual.demon}`)
+  }
+  return actual
 }
 
 export function randomLineup(script: ScriptDocument, count: number, random: () => number, eligible?: ReadonlySet<string>) {
@@ -49,36 +101,18 @@ export function randomLineup(script: ScriptDocument, count: number, random: () =
   const townsfolkPool = pool('townsfolk'), outsiderPool = pool('outsider')
   const combinations = (items: RoleEntry[], size: number): RoleEntry[][] => size === 0 ? [[]]
     : items.flatMap((item, index) => combinations(items.slice(index + 1), size - 1).map(rest => [item, ...rest]))
-  const setups = demonPool.flatMap(demon => combinations(minionPool, base.minion).flatMap(minions => {
-    const deltas = minions.some(role => nameOf(role) === '教父') ? [-1, 1] : [0]
-    return deltas.flatMap(godfatherDelta => {
-      const counts = expectedCounts(script, [...minions, demon].map(role => role.id), count, godfatherDelta)
-      return counts.outsider < 0 || counts.outsider > outsiderPool.length || counts.townsfolk > townsfolkPool.length
-        ? [] : [{ minions, demons: [demon], counts, godfatherDelta }]
-    })
-  }))
+  const setups = demonPool.flatMap(demon => combinations(minionPool, base.minion).flatMap(minions =>
+    setupCountOptions(count, [...minions, demon]).flatMap(counts =>
+      counts.outsider > outsiderPool.length || counts.townsfolk > townsfolkPool.length
+        ? [] : [{ minions, demons: [demon], counts }])))
   const setup = setups[Math.floor(random() * setups.length)]
   if (!setup) throw new Error('角色池不足以满足本局人数比例和角色配置调整')
-  const { minions, demons, counts, godfatherDelta } = setup
-  const townsfolk = townsfolkPool.slice(0, counts.townsfolk)
-  const outsiders = outsiderPool.slice(0, counts.outsider)
-  const roles = [...townsfolk, ...outsiders, ...minions, ...demons]
-  if (counts.outsider < 0 || roles.length !== count || minions.length !== base.minion || demons.length !== 1) {
+  const { minions, demons, counts } = setup
+  const roles = [...townsfolkPool.slice(0, counts.townsfolk), ...outsiderPool.slice(0, counts.outsider), ...minions, ...demons]
+  if (roles.length !== count || minions.length !== base.minion || demons.length !== 1) {
     throw new Error('角色池不足以满足本局人数比例和角色配置调整')
   }
   const deal = shuffle(roles.map(role => role.id), random)
-  assertLineup(script, deal, godfatherDelta)
-  return { deal, counts, godfatherDelta }
-}
-
-export function assertLineup(script: ScriptDocument, deal: readonly string[], godfatherDelta = 0) {
-  if (new Set(deal).size !== deal.length || deal.some(id => !script.roles.some(role => role.id === id))) {
-    throw new Error('阵容角色不存在或重复')
-  }
-  const expected = expectedCounts(script, deal, deal.length, godfatherDelta)
-  for (const [team, count] of Object.entries(expected)) {
-    if (deal.filter(id => teamOf(script.roles.find(role => role.id === id)!) === team).length !== count) {
-      throw new Error(`阵容的 ${team} 人数不符合配置要求：需要 ${count}，实际 ${deal.filter(id => teamOf(script.roles.find(role => role.id === id)!) === team).length}`)
-    }
-  }
+  assertLineup(script, deal, count)
+  return { deal, counts }
 }

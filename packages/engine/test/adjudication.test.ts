@@ -328,7 +328,7 @@ test('询问必须单独提交，混入其它工具整笔拒绝', () => {
 })
 
 test('哲学家只在复制到确实需要该阶段的能力时才保留裁定窗口，不出现空的 checkWin 分支', () => {
-  const philosopher = () => mediated('3_63', ['firstNight', 'night', 'day', 'death', 'afterDeath', 'checkWin'])
+  const philosopher = () => ({ ...mediated('3_63', ['firstNight', 'night', 'day', 'death', 'afterDeath', 'checkWin']), acquiredNightStart: true as const })
   // 没有复制能力：checkWin、day、death 这些自己没有任何步骤的阶段不留空裁定窗口。
   const empty = fixture([philosopher(), automatic('spare'), automatic('demon')], [hook('checkWin')])
   assert.equal(empty.view().windows.length, 0, '没有特殊胜负能力时不留空 checkWin 窗口')

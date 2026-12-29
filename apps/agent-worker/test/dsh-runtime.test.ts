@@ -9,6 +9,14 @@ import { createDshRoomRuntime } from '../src/dsh-runtime.ts'
 import { DshSyntheticAdapter } from '../src/dsh-stub.ts'
 import { readModeratorReasoning } from '../src/dsh-model-budget.ts'
 import type { RoomAgentPort } from '../../../packages/agent-runtime/src/room-agent-port.ts'
+import { readStrategyLibrary, selectPlayerStrategy, selectAdjudicatorStrategy, selectPublicHostStrategy } from '../../../packages/agent-player/src/strategy-library.ts'
+import { readFileSync } from 'node:fs'
+
+const strategyLibrary = readStrategyLibrary(JSON.parse(readFileSync(new URL('../../../data/rule/strategies.json', import.meta.url), 'utf8')))
+const playerStrategy = selectPlayerStrategy(strategyLibrary)
+const adjudicatorStrategy = selectAdjudicatorStrategy(strategyLibrary, ['fixture', '3_52'])
+const strategyBook = { format: 'table-book/1' as const, scriptName: '合成剧本', rulesVersion: 'fixture/1',
+  publicRules: ['公开规则'], winConditions: ['公开胜负'], roleCards: [{ id: 'townsfolk', name: '镇民甲', team: '镇民', ability: '首夜得到一条信息。' }] }
 
 function fakeRoom(viewer: RuleViewer, initialWindow?: RuleWindow, secret?: string, roomId?: string) {
   let window = initialWindow
@@ -452,6 +460,43 @@ test('发给模型的提示和刷新保留本席旧技能告知与原文引用�
   }
 })
 
+test('私密裁定窗口只向模型暴露 allowedOps 允许的操作，并带窗口约束说明', { timeout: 5000 }, async () => {
+  const adjudication = {
+    seat: 3, roleId: 'fixture', hook: 'day', rules: '合成测试规则', reminders: [], sources: ['fixture'],
+    allowedOps: ['mark', 'message'] as const, constraints: ['不能附带失控状态'] as const,
+  }
+  const referee = fakeRoom('moderator', {
+    id: 'restricted-window', expiresAt: Date.now() + 30_000, actor: 'moderator', candidates: [], adjudication,
+  })
+  const requests: GenerateOptions[] = []
+  const runtime = await createDshRoomRuntime({
+    model: 'fixture',
+    adapter: new DshSyntheticAdapter(options => {
+      requests.push(options)
+      return { name: 'botc_rule', args: { mode: 'normal', reason: '按窗口权限处理', tools: [] } }
+    }),
+  })
+  try {
+    const actor = runtime.bind({ port: referee.port })
+    await actor.poll()
+    await actor.whenIdle()
+    const tool = requests[0]?.tools?.find(item => item.name === 'botc_rule')
+    const parameters = tool?.parameters as { properties?: { tools?: { items?: { oneOf?: { properties?: { op?: { const?: string } } }[] } } } }
+    const ops = parameters?.properties?.tools?.items?.oneOf?.map(branch => branch.properties?.op?.const).sort()
+    assert.deepEqual(ops, ['mark', 'message'])
+    const prompt = requests[0]!.messages.flatMap(message => message.content)
+      .flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
+    assert.match(prompt, /"allowedOps":\["mark","message"\]/)
+    assert.match(prompt, /不能附带失控状态/)
+    assert.deepEqual(referee.commands.map(command => command.action), [{
+      type: 'rule.adjudicate', windowId: 'restricted-window',
+      ruling: { mode: 'normal', reason: '按窗口权限处理', tools: [], sources: ['fixture'] },
+    }])
+  } finally {
+    await runtime.close()
+  }
+})
+
 test('BOTC_MODERATOR_MODEL_REASONING 可独立于玩家思考档，未设置时沿用玩家档', () => {
   assert.equal(readModeratorReasoning(undefined, 'low'), 'low')
   assert.equal(readModeratorReasoning('off', 'low'), 'off')
@@ -463,6 +508,7 @@ test('BOTC_MODERATOR_MODEL_REASONING 可独立于玩家思考档，未设置时�
 
 test('逐席发言使用当前机会并允许主动 skip，真实 day 与提名进度进入模型输入', { timeout: 5000 }, async () => {
   const player = fakeRoom(2)
+  player.setMaterials({ strategy: playerStrategy } as unknown as SeatMaterials)
   player.setDay({
     day: 1, stage: 'poll', speechTurn: { seat: 2, deadline: Date.now() + 30_000 },
     publicStartsAt: Date.now() - 60_000, discussionEndsAt: Date.now() + 120_000, nominationsEndsAt: Date.now() + 120_000, remainingNominators: [1, 2, 3], pendingExecution: null,
@@ -494,9 +540,8 @@ test('逐席发言使用当前机会并允许主动 skip，真实 day 与提名�
     assert.deepEqual(requests[0]?.tools?.map(tool => tool.name), ['botc_chat'], '轮询窗口只保留提交工具')
     assert.doesNotMatch(text, /"scriptName":"合成剧本"|"publicRules"|"roleCards"/, '轮询输入不重复塞入完整规则书')
     assert.doesNotMatch(text, /"book":/, '轮询输入不再重复塞入规则书')
-    assert.match(text, /时间宝贵/)
-    assert.match(text, /询问、建议、推理、指控/)
-    assert.match(text, /不要重复已经公开的内容/)
+    assert.match(text, /只决定是否公布一条新的关键信息/)
+    assert.match(text, /没有新信息就跳过/)
 
   } finally {
     await runtime.close()
@@ -602,7 +647,8 @@ test('逐席发言机会优先于规则窗，提名阶段只按房间当前给�
 
 test('杂耍艺人窗口通过 botc_guess 一次提交猜测并透传 rule.guess', { timeout: 5000 }, async () => {
   const player = fakeRoom(2, {
-    id: 'juggler-2', actor: 2, expiresAt: Date.now() + 30_000, intent: 'juggler-guesses', maxGuesses: 5,
+    id: 'juggler-2', actor: 2, expiresAt: Date.now() + 30_000, input: 'guess', visibility: 'public', maxGuesses: 5,
+    guessSeats: ['2', '3'], guessRoles: ['3_61'],
     candidates: [
       { id: '提交猜测', label: '提交猜测' },
       { id: '2', label: '2 号位' },
@@ -631,13 +677,15 @@ test('杂耍艺人窗口通过 botc_guess 一次提交猜测并透传 rule.guess
 
 test('杂耍艺人显式零组与明确跳过分开：空数组提交 rule.guess，跳过提交 rule.choose', { timeout: 5000 }, async () => {
   const window: RuleWindow = {
-    id: 'juggler-2', actor: 2, expiresAt: Date.now() + 30_000, intent: 'juggler-guesses', maxGuesses: 5,
+    id: 'juggler-2', actor: 2, expiresAt: Date.now() + 30_000, input: 'guess', visibility: 'public', maxGuesses: 5,
+    guessSeats: ['2'], guessRoles: ['3_61'],
     candidates: [
-      { id: '提交猜测', label: '提交猜测' }, { id: '跳过', label: '跳过（不公开猜测、不使用能力）' },
+      { id: '提交猜测', label: '提交猜测' }, { id: '跳过', label: '跳过' },
       { id: '2', label: '2 号位' }, { id: '3_61', label: '杂耍艺人' },
     ],
   }
-  const zero = fakeRoom(2, { ...window })
+  const zero = fakeRoom(2, { ...window, visibility: 'private', candidates: window.candidates.map(candidate =>
+    candidate.id === '跳过' ? { ...candidate, label: '跳过（不公开猜测、不使用能力）' } : candidate) })
   const skip = fakeRoom(2, { ...window })
   const zeroRequests: GenerateOptions[] = []
   const skipRequests: GenerateOptions[] = []
@@ -647,7 +695,10 @@ test('杂耍艺人显式零组与明确跳过分开：空数组提交 rule.guess
   }) })
   const skipRuntime = await createDshRoomRuntime({ model: 'fixture', adapter: new DshSyntheticAdapter(options => {
     skipRequests.push(options)
-    return { name: 'botc_choose', args: { candidateId: '跳过' } }
+    return [
+      ...['2', '3_61', '提交猜测'].map(candidateId => ({ name: 'botc_choose', args: { candidateId } })),
+      { name: 'botc_choose', args: { candidateId: '跳过' } },
+    ]
   }) })
   try {
     const zeroActor = zeroRuntime.bind({ port: zero.port })
@@ -657,8 +708,9 @@ test('杂耍艺人显式零组与明确跳过分开：空数组提交 rule.guess
       type: 'rule.guess', windowId: 'juggler-2', guesses: [],
     }])
     const zeroText = JSON.stringify(zeroRequests[0]?.messages)
-    assert.match(zeroText, /公开声明零组猜测/)
-    assert.match(zeroText, /跳过/)
+    assert.match(zeroText, /提交零组猜测，不等于跳过/)
+    assert.match(zeroText, /私下猜测窗口/)
+    assert.doesNotMatch(zeroText, /公开猜测|提交猜测/)
 
     const skipActor = skipRuntime.bind({ port: skip.port })
     await skipActor.poll()
@@ -788,6 +840,7 @@ test('两次策略输入直接使用本席材料和 SeatMaterials.perceivedAlign
   const player = fakeRoom(2, playerWindow())
   player.setMaterials({
     book, identity: { roleId: 'demon', name: '恶魔甲', ability: '恶魔技能' },
+    strategy: playerStrategy,
     perceivedAlignment: 'evil',
     openingKnowledge: [{ ref: 'r:1', kind: 'evil-team', data: { minions: [3] }, note: '开局得知' }],
   })
@@ -830,6 +883,7 @@ test('发言机会也携带材料策略；公开会话输入包含 day 与社交
   const player = fakeRoom(2)
   player.setMaterials({
     book, identity: { roleId: 'townsfolk', name: '镇民甲', ability: '首夜得到一条信息。' },
+    strategy: playerStrategy,
     perceivedAlignment: 'good',
   })
   player.setDay({
@@ -1076,10 +1130,10 @@ test('模型首次报错后同窗重试成功即提交，不再报告未提交',
   }
 })
 
-test('艺术家私下问答窗口（artist-question）用 botc_speak 提交私有问题，提示不冒充公开陈述且不混入公开历史', { timeout: 5000 }, async () => {
+test('艺术家私下问答窗口用 botc_speak 提交私有问题，提示不冒充公开陈述且不混入公开历史', { timeout: 5000 }, async () => {
   const player = fakeRoom(2, {
-    id: 'artist-question-1', actor: 2, expiresAt: Date.now() + 30_000,
-    intent: 'artist-question', speech: true, maxLength: 300,
+    id: 'private-text-1', actor: 2, expiresAt: Date.now() + 30_000,
+    input: 'speak', visibility: 'private', maxLength: 300,
     prompt: '私下询问说书人一个是否问题。',
     candidates: [{ id: '跳过', label: '跳过' }],
   } as unknown as RuleWindow)
@@ -1105,19 +1159,20 @@ test('艺术家私下问答窗口（artist-question）用 botc_speak 提交私�
     assert.ok(request.tools?.some(tool => tool.name === 'botc_speak'))
     assert.ok(request.tools?.some(tool => tool.name === 'botc_choose'))
     const speakTool = request.tools?.find(tool => tool.name === 'botc_speak')
-    assert.match(speakTool?.description ?? '', /私下技能问题/)
+    assert.match(speakTool?.description ?? '', /私下技能文本/)
     const text = request.messages.flatMap(message => message.content)
       .flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
-    assert.match(text, /私下问答窗口/)
+    assert.match(text, /私下文本/)
     assert.match(text, /不是公开陈述/)
-    assert.match(text, /只会由本席和说书人看到/)
+    assert.match(text, /不要用普通聊天代替/)
     assert.match(text, /privateQuestion/)
     assert.match(text, /请私下提出一个是非问题/)
     assert.match(text, /artistAnswer/)
-    assert.match(text, /"intent":"artist-question"/)
+    assert.match(text, /"input":"speak"/)
+    assert.match(text, /"visibility":"private"/)
     assert.doesNotMatch(text, /publicVoteHistory|publicDialogue|currentStatements/)
     assert.deepEqual(player.commands.map(({ action }) => action), [{
-      type: 'rule.speak', windowId: 'artist-question-1', text: '恶魔是否在奇数号位？',
+      type: 'rule.speak', windowId: 'private-text-1', text: '恶魔是否在奇数号位？',
     }])
     assert.deepEqual(player.social, [])
   } finally {
@@ -1126,7 +1181,7 @@ test('艺术家私下问答窗口（artist-question）用 botc_speak 提交私�
 })
 
 test('提名陈述窗口暴露 botc_speak，跳过走 rule.choose 明确候选，不把陈述当公聊', { timeout: 5000 }, async () => {
-  const player = fakeRoom(2, { id: 'reason-1', actor: 2, expiresAt: Date.now() + 30_000, intent: 'nomination-reason',
+  const player = fakeRoom(2, { id: 'reason-1', actor: 2, expiresAt: Date.now() + 30_000, intent: 'nomination-reason', input: 'speak',
     ballotId: 'b-1', candidates: [{ id: '跳过陈述', label: '跳过陈述' }] })
   const requests: GenerateOptions[] = []
   const runtime = await createDshRoomRuntime({ model: 'fixture', adapter: new DshSyntheticAdapter(options => {
@@ -1150,7 +1205,7 @@ test('提名陈述窗口暴露 botc_speak，跳过走 rule.choose 明确候选�
 })
 
 test('陈述窗口选明确跳过候选沿用 rule.choose，其他席并行互不影响', { timeout: 5000 }, async () => {
-  const first = fakeRoom(2, { id: 'reason-2', actor: 2, expiresAt: Date.now() + 30_000, intent: 'nomination-reason',
+  const first = fakeRoom(2, { id: 'reason-2', actor: 2, expiresAt: Date.now() + 30_000, intent: 'nomination-reason', input: 'speak',
     ballotId: 'b-1', candidates: [{ id: '跳过陈述', label: '跳过陈述' }] })
   const second = fakeRoom(3, { id: 'ballot-3', actor: 3, expiresAt: Date.now() + 30_000, intent: 'ballot-intent',
     ballotId: 'b-1', candidates: [{ id: '赞成', label: '赞成' }, { id: '反对', label: '反对' }] })
@@ -1301,9 +1356,9 @@ test('实际提名理由/回应正文与公开早投结果进入下一席模型�
   }
 })
 
-test('陈述窗未发送时通过刷新拿最新公开陈述与早投结果；speech 标记窗也能用 botc_speak', { timeout: 5000 }, async () => {
+test('陈述窗未发送时通过刷新拿最新公开陈述与早投结果；文本输入窗也能用 botc_speak', { timeout: 5000 }, async () => {
   const player = fakeRoom(4, { id: 'response-4', actor: 4, expiresAt: Date.now() + 30_000,
-    intent: 'nomination-response', speech: true, candidates: [{ id: '跳过', label: '跳过' }] })
+    intent: 'nomination-response', input: 'speak', candidates: [{ id: '跳过', label: '跳过' }] })
   let refreshed = false
   const runtime = await createDshRoomRuntime({ model: 'fixture', adapter: new DshSyntheticAdapter(options => {
     const text = JSON.stringify(options.messages)
@@ -1681,7 +1736,7 @@ test('硬窗口截止由运行时定时器触发取消：挂起模型不超过�
 test('白天主动技能窗口带 dayPhase 与阶段提示，并与私聊对话机会并存；主持裁定提示包含醉毒取有利邪恶与伪装可行性', { timeout: 6000 }, async () => {
   const player = fakeRoom(2, {
     id: 'artist-private', actor: 2, expiresAt: Date.now() + 30_000,
-    intent: 'artist-question', speech: true, dayPhase: 'private',
+    input: 'speak', visibility: 'private', dayPhase: 'private',
     candidates: [{ id: '私下提问', label: '私下提问' }, { id: '暂不使用', label: '暂不使用' }],
     prompt: '私下询问说书人一个是非问题',
   })
@@ -1715,6 +1770,7 @@ test('白天主动技能窗口带 dayPhase 与阶段提示，并与私聊对话�
     await runtime.close()
   }
   const moderator = fakeRoom('moderator', moderatorWindow())
+  moderator.setMaterials({ book: strategyBook, adjudication: { seat: 3, roleId: '3_52', hook: 'beforeDeath', sources: ['fixture'] }, strategy: adjudicatorStrategy })
   const moderatorRequests: GenerateOptions[] = []
   const runtime2 = await createDshRoomRuntime({
     model: 'fixture',

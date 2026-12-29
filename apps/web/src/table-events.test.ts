@@ -52,3 +52,12 @@ test('nomination.unsubmitted 区分未提名、未陈述理由、未回应', () 
     tableEventLine({ kind: 'nomination.unsubmitted', day: 1, seat: 2, phase, at: 1 }, view))
   assert.deepEqual(lines, ['乙 未完成提名', '乙 未提交提名理由', '乙 未提交回应'])
 })
+
+
+test('猜测回执按输入用途显示，私下零组不标成公开或超时', () => {
+  const guess: RuleWindow = { id: 'guess', actor: 1, expiresAt: 10, input: 'guess', visibility: 'private', candidates: [] }
+  const event = { type: 'rule.choice' as const, window: guess, candidateId: null, at: 1, guesses: [] }
+  assert.equal(ruleEventLine(event, view), '已提交零组私下猜测')
+  assert.equal(ruleEventLine({ ...event, guesses: [{ seat: 2, roleId: '7' }] }, view), '已提交私下猜测：乙=7')
+  assert.equal(ruleEventLine({ ...event, window: { ...guess, visibility: 'public' } }, view), '已提交零组公开猜测')
+})

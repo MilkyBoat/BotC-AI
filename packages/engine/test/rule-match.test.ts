@@ -413,3 +413,119 @@ test('invalid adjudication transitions cannot retain the consumed window or publ
     assert.deepEqual(match.view('moderator', 1), before)
   }
 })
+
+
+test('裁定窗口声明 allowedOps 时，rule-match 拒绝越权操作且保留旧窗口无白名单行为', () => {
+  const module = adjudicatedStub(true)
+  const initialize = module.initialize
+  module.initialize = (setup, now) => {
+    const initial = initialize(setup, now)
+    const window = initial.windows[0]!
+    window.adjudication = { ...window.adjudication!, allowedOps: ['mark'], constraints: ['只能写标记'] }
+    return { ...initial, windows: [window] }
+  }
+  const { match, send } = adjudicatedMatch(module)
+  const window = match.view('moderator', 0).windows[0]!
+  assert.deepEqual(window.adjudication?.allowedOps, ['mark'])
+  assert.deepEqual(window.adjudication?.constraints, ['只能写标记'])
+  const denied = send('moderator', adjudicate('ruling', { ...ruling, tools: [{ op: 'wake', target: 1, awake: true }] }))
+  assert.deepEqual(denied, { ok: false, requestId: denied.requestId, code: 'NOT_ALLOWED' })
+  assert.equal(match.view('moderator', 1).windows[0]?.id, window.id, '越权拒绝不关闭原窗口')
+  const allowed = send('moderator', adjudicate('ruling', {
+    ...ruling, tools: [{ op: 'mark', id: 'm1', target: 1, label: '标记', value: true, expires: null }],
+  }))
+  assert.equal(allowed.ok, true)
+})
+
+test('未声明 allowedOps 的 night 裁定窗口拒绝 suppressDeaths，显式声明后才接受', () => {
+  const { match, send } = adjudicatedMatch()
+  const window = match.view('moderator', 0).windows[0]!
+  assert.equal(window.adjudication?.hook, 'night')
+  assert.equal(window.adjudication?.allowedOps, undefined)
+  const denied = send('moderator', adjudicate('ruling', { ...ruling,
+    tools: [{ op: 'suppressDeaths', suppressDemon: true }] }))
+  assert.deepEqual(denied, { ok: false, requestId: denied.requestId, code: 'NOT_ALLOWED' })
+  assert.equal(match.view('moderator', 1).windows[0]?.id, window.id, '拒绝 suppressDeaths 不关闭原窗口')
+  assert.equal(send('moderator', adjudicate('ruling', { ...ruling,
+    tools: [{ op: 'mark', id: 'm1', target: 1, label: '标记', value: true, expires: null }] })).ok, true,
+  '未声明窗口继续接受旧操作')
+
+  const module = adjudicatedStub(true)
+  const initialize = module.initialize
+  module.initialize = (setup, now) => {
+    const initial = initialize(setup, now)
+    const declared = initial.windows[0]!
+    declared.adjudication = { ...declared.adjudication!, allowedOps: ['suppressDeaths'] }
+    return { ...initial, windows: [declared] }
+  }
+  const declared = adjudicatedMatch(module)
+  assert.equal(declared.send('moderator', adjudicate('ruling', { ...ruling,
+    tools: [{ op: 'suppressDeaths', suppressDemon: true }] })).ok, true, '显式声明 allowedOps 后接受')
+})
+
+test('猜测窗口拒绝混合表中的非跳过选择，座位和角色候选分别校验', () => {
+  const module = stub()
+  module.initialize = (_setup, now) => {
+    const guess: RuleWindow = {
+      ...window('guess', 2, now + 10, '2', '7', 'role', '提交猜测', '跳过'),
+      input: 'guess', visibility: 'private', maxGuesses: 6, guessSeats: ['2'], guessRoles: ['7', 'role'],
+    }
+    return { state: { select: guess, guard: guess, protected: false, target: null }, windows: [guess], events: [] }
+  }
+  module.resolve = (state, resolution) => {
+    assert(resolution.type === 'guesses' || resolution.type === 'choice' && resolution.candidateId === '跳过')
+    return { state, windows: [], events: [] }
+  }
+  const { match, send } = start(module)
+  for (const candidate of ['2', '7', 'role', '提交猜测']) {
+    assert.equal(send(2, choose('guess', candidate), 1).ok, false)
+  }
+  assert.equal(send(2, { type: 'rule.speak', windowId: 'guess', text: '猜测' }, 1).ok, false)
+  for (const guess of [{ seat: 7, roleId: 'role' }, { seat: 2, roleId: '2' }, { seat: 2, roleId: '提交猜测' }]) {
+    assert.equal(send(2, { type: 'rule.guess', windowId: 'guess', guesses: [guess] }, 1).ok, false)
+  }
+  const guesses = Array.from({ length: 6 }, () => ({ seat: 2, roleId: '7' }))
+  assert.equal(send(2, { type: 'rule.guess', windowId: 'guess', guesses: [...guesses, guesses[0]!] }, 1).ok, false)
+  assert.equal(match.view(2, 1).windows[0]?.id, 'guess')
+  assert.deepEqual(match.view(2, 1).events, [])
+  assert.equal(send(2, { type: 'rule.guess', windowId: 'guess', guesses }, 2).ok, true)
+  assert.deepEqual(match.publicView(2).events, [])
+  assert.equal(start(module).send(2, choose('guess', '跳过'), 1).ok, true)
+})
+
+test('猜测窗口不能缺少上限或任一候选组', () => {
+  for (const field of ['maxGuesses', 'guessSeats', 'guessRoles'] as const) {
+    const module = stub()
+    module.initialize = (_setup, now) => {
+      const guess: RuleWindow = {
+        ...window('guess', 2, now + 10, '2', 'role'),
+        input: 'guess', maxGuesses: 1, guessSeats: ['2'], guessRoles: ['role'],
+      }
+      delete guess[field]
+      return { state: { select: guess, guard: guess, protected: false, target: null }, windows: [guess], events: [] }
+    }
+    assert.throws(() => start(module), /无效或重复的行动窗口/)
+  }
+})
+
+
+test('其他窗口先超时推进时，用更新后的猜测候选组校验提交', () => {
+  const module = stub()
+  const initialize = module.initialize
+  module.initialize = (setup, now) => {
+    const initial = initialize(setup, now)
+    const guess: RuleWindow = { ...initial.state.select, input: 'guess', maxGuesses: 1,
+      candidates: [{ id: '2', label: '二号位' }, { id: 'role', label: '候选角色' }],
+      guessSeats: ['2'], guessRoles: ['role'] }
+    return { ...initial, state: { ...initial.state, select: guess }, windows: [guess, initial.state.guard] }
+  }
+  module.resolve = (state, resolution) => {
+    assert.equal(resolution.type, 'timeout', '已失效的猜测不能进入规则结算')
+    return { state, windows: [{ ...state.select, guessRoles: [] }], events: [] }
+  }
+  const { match, send } = start(module)
+  const receipt = send(1, { type: 'rule.guess', windowId: 'select', guesses: [{ seat: 2, roleId: 'role' }] }, 8)
+  assert(!receipt.ok)
+  assert.equal(receipt.code, 'INVALID_COMMAND')
+  assert.equal(match.view(1, 8).windows[0]?.id, 'select')
+})

@@ -17,6 +17,34 @@ export interface TableBook {
   roleCards: readonly PublicRoleCard[]
 }
 
+/** 服务端按规则版本和本席感知身份下发的玩家策略正文，不是公开角色卡。 */
+export interface PlayerStrategy {
+  rulesVersion: string
+  common: string[]
+  negotiationStyles: string[]
+  evilNotes: string[]
+  demon: { knownTeam: string; knownBluffsOnly: string; unknown: string }
+  minion: { knownDemon: string; unknown: string }
+  evil: { known: string; unknown: string }
+  good: string[]
+  neutral: { base: string; staleOpening: string; evil: string; good: string }
+  poll: string[]
+  roleAdvice?: Record<string, string[]>
+}
+
+export interface PublicHostStrategy {
+  rulesVersion: string
+  instructions: string[]
+}
+
+export interface AdjudicatorStrategy {
+  rulesVersion: string
+  general: string[]
+  drunkPoison: string
+  bluffs: string
+  roleAdvice: string[]
+}
+
 export interface OpeningKnowledgeEntry {
   /** 本席提交视图内的规则事件引用，可直接交给证据查询。 */
   ref: string
@@ -34,6 +62,8 @@ export interface SeatMaterials {
   perceivedAlignment?: 'good' | 'evil' | null
   /** 开局由引擎告知本席的邪恶队友或伪装角色，之后角色可能变化。 */
   openingKnowledge?: readonly OpeningKnowledgeEntry[]
+  /** 服务端按本席感知身份选择并下发的策略正文。 */
+  strategy?: PlayerStrategy
 }
 
 export interface PublicSpeechEntry {
@@ -56,6 +86,8 @@ export interface AdjudicatorMaterials {
   adjudication?: { seat: number; roleId: string; hook: string; sources: readonly string[]; publicSpeech?: PublicSpeechRule }
   /** 只有确实需要判断公开发言的裁定窗口，才给出对应席位和白天的公聊原话。 */
   publicSpeech?: readonly PublicSpeechEntry[]
+  /** 仅私密裁定者：按本桌可用规则版本和角色池选择后的策略正文。 */
+  strategy?: AdjudicatorStrategy
 }
 
 /** 只从本席可见的身份事件读取感知身份，不用真实角色补齐。 */

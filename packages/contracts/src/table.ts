@@ -1,5 +1,5 @@
 import { isChatText } from './index.ts'
-import type { SeatMaterials } from './materials.ts'
+import type { PublicHostStrategy, SeatMaterials } from './materials.ts'
 import type { RuleGuess, RuleView } from './rules.ts'
 import { isRuleId, parseRuleCommand } from './rules.ts'
 
@@ -144,6 +144,8 @@ export interface PublicHostView {
   day?: DayStatus
   messages: Extract<TableEvent, { kind: 'chat.public' }>[]
   hostSpeech: Extract<TableEvent, { kind: 'host.speech' }>[]
+  /** 仅公开主持：按规则版本下发的公开发言策略，不含玩家或私密裁定策略。 */
+  strategy?: PublicHostStrategy
 }
 
 export interface TableErrorResponse {

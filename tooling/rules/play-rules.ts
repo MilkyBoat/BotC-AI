@@ -130,19 +130,18 @@ async function main() {
   const script = isLibrary ? parsed.document : scriptForRoles(parsed.document, ids)
   const replay = values.replay ? JSON.parse(await readFile(values.replay, 'utf8')) as {
     deal: string[]
-    godfatherDelta?: number
     cases: { name: string; steps: ReplayStep[] }[]
   } : null
   if (isLibrary && !replay && !values.players && !values.journal) throw new Error('使用统一规则库开局需 --players 指定人数')
   const journal = values.journal ? await readFile(values.journal, 'utf8').then(text => JSON.parse(text) as {
-    deal: string[]; godfatherDelta: number; binding: { moduleId: string; version: string }; steps: ReplayStep[]
+    deal: string[]; binding: { moduleId: string; version: string }; steps: ReplayStep[]
   }).catch(error => { if (error.code === 'ENOENT') return null; throw error }) : null
   const count = Number(values.players)
   const seed = Number(values.seed)
   if (!Number.isInteger(seed)) throw new Error('--seed 应为整数')
   const drawn = isLibrary && !replay && !journal ? randomLineup(script, count, seededRandom(seed)) : null
   const deal = journal?.deal ?? replay?.deal ?? drawn?.deal ?? shuffle(ids)
-  if (isLibrary && (replay || journal)) assertLineup(script, deal, journal?.godfatherDelta ?? replay?.godfatherDelta ?? 0)
+  if (isLibrary && (replay || journal)) assertLineup(script, deal)
   const seats = deal.map((_, index) => index + 1)
   const module = createMechanismModule(rules, deal)
   if (journal?.binding && JSON.stringify(journal.binding) !== JSON.stringify(module.binding)) throw new Error('规则版本已变化，不能沿用旧对局记录')
@@ -155,7 +154,7 @@ async function main() {
     const steps = [...(journal?.steps ?? []), ...(values.actions ? JSON.parse(await readFile(values.actions, 'utf8')) as ReplayStep[] : [])]
     const match = start(0)
     const checked = runReplay(match, steps)
-    await writeFile(values.journal, JSON.stringify({ deal, binding: module.binding, godfatherDelta: journal?.godfatherDelta ?? drawn?.godfatherDelta ?? 0, steps }, null, 2) + '\n', { mode: 0o600 })
+    await writeFile(values.journal, JSON.stringify({ deal, binding: module.binding, steps }, null, 2) + '\n', { mode: 0o600 })
     const view = match.view('moderator', checked.accepted)
     const views = [view, ...seats.map(seat => match.view(seat, checked.accepted))]
     if (values.snapshot) await writeFile(values.snapshot, JSON.stringify({ ...view,

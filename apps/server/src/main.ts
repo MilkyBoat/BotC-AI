@@ -28,6 +28,12 @@ try {
     const usagePath = values['model-usage-out']
     if (usagePath !== undefined && (!usagePath.trim() || !values.dsh)) throw new Error('--model-usage-out 需要本机 --dsh 模式和新的输出文件')
     const developer = values.developer ? createDeveloperRooms() : undefined
+    if (!values.dsh && !process.env.BOTC_ADJUDICATOR_TOKEN) {
+      const count = values.deal ? values.deal.split(',').filter(Boolean).length : Number(values.players)
+      if (Number.isInteger(count) && count >= 7) {
+        throw new Error('七人及以上对局需要私密主持选择恶魔伪装，请使用 --dsh 或配置 BOTC_ADJUDICATOR_TOKEN；不会在没有私密主持时静默等待超时')
+      }
+    }
     const profile = await readLocalTableProfile(script, values.rules, values)
     let usageWriteFailed = false
     const trial = values.dsh ? createLocalTrial({ host: values.host, port, developer, publicHost: true,

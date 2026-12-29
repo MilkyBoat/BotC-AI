@@ -21,7 +21,7 @@ export function simulateLibrary(library: RoleLibrary, script: ScriptDocument, co
     const role = rules.roles.find(role => role.id === id)!
     return role.adjudication ? [] : role.gaps.map(message => ({ roleId: id, message }))
   })
-  const base = { players: count, seed, counts: lineup.counts, godfatherDelta: lineup.godfatherDelta,
+  const base = { players: count, seed, counts: lineup.counts,
     selection: coveredOnly ? 'covered-only' : 'full-script' }
   if (gaps.length) return { ...base, status: 'blocked' as const, gaps }
   const module = createMechanismModule(rules, lineup.deal)

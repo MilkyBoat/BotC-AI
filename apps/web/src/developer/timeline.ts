@@ -545,9 +545,9 @@ function proposalItems(proposal: Proposal, context: DecisionContext, view: Devel
     return {
       items: [{
         id: `${baseId}:speak`, at, category: 'skill', source: '玩家动作',
-        title: `${agentSeatLabel(actor)}提交公开陈述`,
+        title: `${agentSeatLabel(actor)}提交${prompt?.visibility === 'private' ? '私下文本' : '规则文本'}`,
         text: content,
-        note: '规则引擎已受理该陈述，公开正文与实际效果以规则事件为准。',
+        note: '规则引擎已受理输入，实际受众与效果以规则事件为准。',
         status, timeKind, ...(round ? { round } : {}),
       }],
     }

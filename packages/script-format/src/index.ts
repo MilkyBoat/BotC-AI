@@ -1,3 +1,6 @@
+import { parseSetupModifiers } from './setup-config.ts'
+import type { SetupModifier } from './setup-config.ts'
+
 type Json = null | boolean | number | string | Json[] | JsonObject
 type JsonObject = { [name: string]: Json }
 
@@ -5,6 +8,8 @@ export interface RoleEntry {
   id: string
   kind: 'reference' | 'definition'
   source: string | JsonObject
+  /** 由导入阶段从技能末尾 [] 人数注记提取的结构化配置。 */
+  setupModifiers?: SetupModifier[]
 }
 
 export interface ScriptDocument {
@@ -99,7 +104,16 @@ export function parseScriptJson(text: string): ImportResult {
       }
     }
 
-    roles.push({ id, kind: isDefinition ? 'definition' : 'reference', source: data ?? id })
+    let setupModifiers: SetupModifier[] = []
+    if (isDefinition) {
+      try { setupModifiers = parseSetupModifiers(data?.ability) }
+      catch (error) {
+        issues.push({ path: `${path}.ability`, message: error instanceof Error ? error.message : String(error) })
+        return
+      }
+    }
+    roles.push({ id, kind: isDefinition ? 'definition' : 'reference', source: data ?? id,
+      ...(setupModifiers.length ? { setupModifiers } : {}) })
   })
 
   if (roles.length === 0 && issues.length === 0) issues.push({ path: '$', message: '缺少角色条目' })

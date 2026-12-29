@@ -246,9 +246,8 @@ test('旧请求在半点后、总点后以及阶段已结束的真人发言权�
   assert.equal(room.command(2, { requestId: 'late-public', epoch: 0, action: { type: 'chat.public', text: '总点后不能发' } }, now).ok, false)
 })
 
-test('真实房间接受杂耍艺人 rule.guess，经 aiCommand 与普通 command 提交到引擎并发布公开猜测', async () => {
-  const scriptText = await readFile(new URL('../../../data/script/%23梦殒春宵.json', import.meta.url), 'utf8')
-  const sav = parseScriptJson(scriptText)
+async function savDayProfile(deal: string[], phased: boolean): Promise<TableProfile> {
+  const sav = parseScriptJson(await readFile(new URL('../../../data/script/%23梦殒春宵.json', import.meta.url), 'utf8'))
   assert(sav.ok)
   const { readRoleLibrary, rulesForScript } = await import('../../engine/src/role-library.ts')
   const library = readRoleLibrary(JSON.parse(await readFile(new URL('../../../data/rule/roles.json', import.meta.url), 'utf8')))
@@ -256,22 +255,30 @@ test('真实房间接受杂耍艺人 rule.guess，经 aiCommand 与普通 comman
   rules.game.flows.find(flow => flow.id === 'start')!.steps = [
     { op: 'set', key: 'dayNumber', value: 1 },
     { op: 'set', key: 'phase', value: 'day' },
-    { op: 'hook', hook: 'day', players: { fn: 'players', args: [] }, track: null },
+    phased ? { op: 'call', flow: 'day' } : { op: 'hook', hook: 'day', players: { fn: 'players', args: [] }, track: null },
   ]
-  const deal = ['3_61', '3_52', '3_62', '3_64', '3_51']
   const module = createMechanismModule(rules, deal)
-  const savProfile = {
-    title: '杂耍房间转发', seats: [1, 2, 3, 4, 5],
-    start(now: number) {
-      const started = RuleMatch.start({ script: sav.document, seats: [1, 2, 3, 4, 5], binding: module.binding, module }, now)
+  const seats = deal.map((_, index) => index + 1)
+  return {
+    title: '白天技能回归', seats,
+    start(now) {
+      const started = RuleMatch.start({ script: sav.document, seats, binding: module.binding, module }, now)
       return started.ok ? started.match : null
     },
   }
+}
+
+test('房间拒绝把座位、角色或占位项当成普通选择，合法杂耍猜测仍公开', async () => {
   const now = 100_000
-  const room = new TableRoom('ABCDEF', '杂耍转发', savProfile, true)
+  const room = new TableRoom('ABCDEF', '杂耍转发', await savDayProfile(['3_61', '3_52', '3_62', '3_64', '3_51'], false), true)
   assert(room.startAllAi(now))
-  const window = room.view(1, now).rule!.windows.find(item => item.intent === 'juggler-guesses')
-  assert(window, '真实房间给杂耍艺人一个结构化猜测窗口')
+  const window = room.view(1, now).rule!.windows.find(item => item.input === 'guess')
+  assert(window)
+  for (const [index, candidateId] of ['1', '3_61', '提交猜测'].entries()) {
+    const receipt = room.command(1, { requestId: `bad-guess-choice-${index}`, epoch: 0,
+      action: { type: 'rule.choose', windowId: window.id, candidateId } }, now)
+    assert.equal(receipt.ok, false)
+  }
   const guesses = [{ seat: 1, roleId: '3_61' }, { seat: 2, roleId: '3_62' }]
   const rejected = room.command(1, { requestId: 'guess-invalid', epoch: 0, action: { type: 'rule.guess', windowId: window.id, guesses: [{ seat: 99, roleId: '3_61' }] } }, now)
   assert.equal(rejected.ok, false, '非法座位被引擎拒绝且不关闭原窗')
@@ -279,7 +286,57 @@ test('真实房间接受杂耍艺人 rule.guess，经 aiCommand 与普通 comman
   assert(room.view(1, now).rule!.windows.some(item => item.id === window.id), '非法猜测后窗口仍保留')
   const accepted = room.aiCommand(1, { requestId: 'guess-ok', epoch: 0, action: { type: 'rule.guess', windowId: window.id, guesses } }, now)
   assert(accepted.ok, JSON.stringify(accepted))
-  assert(room.view(1, now).rule!.windows.some(item => item.intent === 'juggler-guesses') === false)
+  assert.equal(room.view(1, now).rule!.windows.some(item => item.input === 'guess'), false)
+  assert(room.publicHostView(now).rule.events.some(({ data }) => data.type === 'rule.effect' && data.kind === 'publicGuess'))
+})
+
+test('艺术家的问题和回答只送本人及私密主持，切公聊后不能补交旧问题', async () => {
+  const now = 100_000
+  const profile = await savDayProfile(['3_62', '3_52', '3_71', '3_64', '3_51'], true)
+  const start = (selectedAt = now) => {
+    const room = new TableRoom('ABCDEF', '艺术家问答', profile, true)
+    assert(room.startAllAi(now))
+    const request = room.view(1, selectedAt).rule!.windows.find(item => item.dayPhase === 'private')!
+    assert(room.command(1, { requestId: 'visit', epoch: 0,
+      action: { type: 'rule.choose', windowId: request.id, candidateId: '私下提问' } }, selectedAt).ok)
+    const window = room.view(1, selectedAt).rule!.windows.find(item => item.input === 'speak')!
+    assert.equal(window.visibility, 'private')
+    return { room, window }
+  }
+  const { room, window } = start()
+  const action = { type: 'rule.speak' as const, windowId: window.id, text: '三号是恶魔吗？' }
+  assert.equal(room.command(2, { requestId: 'other-seat', epoch: 0, action }, now).ok, false)
+  assert(room.aiCommand(1, { requestId: 'question', epoch: 0, action }, now).ok)
+  const judge = room.adjudicatorView(now)!
+  const answer = judge.windows.find(item => item.prompt?.includes(action.text))!
+  assert(answer)
+  assert(room.adjudicatorCommand({ requestId: 'answer', epoch: judge.epoch,
+    action: { type: 'rule.choose', windowId: answer.id, candidateId: '否' } }, now).ok)
+  for (const view of [room.view(1, now).rule!, room.adjudicatorView(now)!]) {
+    assert(view.events.some(({ data }) => data.type === 'rule.effect' && data.kind === 'privateQuestion' && data.data === action.text))
+    assert(view.events.some(({ data }) => data.type === 'rule.effect' && data.kind === 'artistAnswer' && data.data === '否'))
+  }
+  for (const view of [...[2, 3, 4, 5].map(seat => room.view(seat, now)), room.publicHostView(now)]) {
+    const snapshot = JSON.stringify(view)
+    assert(!snapshot.includes(action.text))
+    assert.doesNotMatch(snapshot, /privateQuestion|artistAnswer/)
+  }
+  // 晚一些打开问题窗，让技能超时与私聊硬截止恰好重合。
+  const late = start(now + 40_000)
+  const { publicStartsAt, discussionEndsAt } = late.room.view(1, now + 40_000).day!
+  assert.equal(late.window.expiresAt, publicStartsAt)
+  assert(late.room.tick(publicStartsAt), '到硬截止必须正常切公聊')
+  const publicView = late.room.view(1, publicStartsAt)
+  assert.equal(publicView.day?.stage, 'poll')
+  assert(!publicView.rule!.windows.some(item => item.id === late.window.id || item.intent === 'nomination-turn'))
+  assert.equal(late.room.aiCommand(1, { requestId: 'late-question', epoch: 0,
+    action: { ...action, windowId: late.window.id } }, publicStartsAt).ok, false)
+  assert(!late.room.adjudicatorView(publicStartsAt)!.events.some(({ data }) =>
+    data.type === 'rule.effect' && data.kind === 'privateQuestion'))
+  assert(late.room.tick(discussionEndsAt))
+  const nomination = late.room.view(1, discussionEndsAt)
+  assert.equal(nomination.day?.stage, 'nomination')
+  assert(nomination.rule!.windows.some(item => item.intent === 'nomination-turn' && item.expiresAt > discussionEndsAt))
 })
 
 test('结束私聊只表示不再主动发起：别人仍能发来私聊，发送方列表含已结束席位，接收方不再获得发送机会', () => {

@@ -789,7 +789,7 @@ test('玩家凭据经 HTTP 桥提交杂耍艺人 rule.guess，鉴权、房间转
   const endpoint = `${api.base}/internal/rooms/${roomId}/player-agents/1`
   const headers = { ...json, Authorization: `Bearer ${playerAgentToken}` }
   const before = await (await fetch(endpoint + '/view', { headers })).json() as TableView
-  const window = before.rule!.windows.find(item => item.intent === 'juggler-guesses')
+  const window = before.rule!.windows.find(item => item.input === 'guess')
   assert(window)
   const body = { requestId: 'http-guess', epoch: before.rule!.epoch, action: { type: 'rule.guess', windowId: window.id, guesses: [{ seat: 1, roleId: '3_61' }] } }
   assert.equal((await fetch(endpoint + '/commands', { method: 'POST', headers: { ...json, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).status, 401,
@@ -800,6 +800,6 @@ test('玩家凭据经 HTTP 桥提交杂耍艺人 rule.guess，鉴权、房间转
   assert.equal(accepted.status, 200)
   assert.equal((await accepted.json() as Receipt).ok, true)
   const after = await (await fetch(endpoint + '/view', { headers })).json() as TableView
-  assert.equal(after.rule!.windows.some(item => item.intent === 'juggler-guesses'), false)
+  assert.equal(after.rule!.windows.some(item => item.input === 'guess'), false)
   assert(after.rule!.events.some(({ data }) => data.type === 'rule.effect' && data.kind === 'publicGuess'))
 })

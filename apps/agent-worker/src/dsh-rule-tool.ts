@@ -1,4 +1,4 @@
-import type { ParameterPropertySpec, ParameterSchemaSpec } from '@deepseek-ai/dsh-tools'
+import type { JsonSchemaNode, ParameterPropertySpec, ParameterSchemaSpec } from '@deepseek-ai/dsh-tools'
 import type { GrimoireTool } from '../../../packages/contracts/src/rules.ts'
 
 type OperationFields<Op extends GrimoireTool['op']> = {
@@ -61,6 +61,7 @@ const operations = [
   }),
   operation('revive', '复活目标并决定是否重置能力', { target: seat, resetAbility: flag }),
   operation('death', '仅在 beforeDeath 裁定拦截死亡或保留原判定', { target: seat, prevent: flag }),
+  operation('suppressDeaths', '归档当夜是否忽略之后常规恶魔造成的死亡', { suppressDemon: flag }),
   operation('vote', '仅在 afterVote 裁定一票是否有效', { target: seat, counts: flag }),
   operation('nomination', '仅在 nomination 裁定一项提名是否取消', { cancel: flag }),
   operation('schedule', '把目标玩家排入指定阶段的行动队列', {
@@ -86,15 +87,37 @@ const operations = [
   }),
 ] as const
 
-export const adjudicationToolParameters = {
+const rulingFields = {
   mode: {
     type: 'string', enum: ['normal', 'exception'], required: true,
     description: '按常规规则裁定选 normal；只有本次触发有依据要求例外时选 exception。',
   },
   reason: { ...text, description: '用简短文字写清本次裁定的规则依据。' },
-  tools: {
-    type: 'array', required: true,
-    description: '按实际执行顺序列出本次操作，最多 64 项。规则明确无需更改或通知时填 []。',
-    items: { oneOf: operations },
-  },
-} as const satisfies ParameterSchemaSpec
+} as const
+
+type RulingFields = typeof rulingFields
+
+/** 按当前窗口授权的 allowedOps 生成裁定工具参数；旧窗口未声明时保留旧操作，但不包含 suppressDeaths。 */
+export function adjudicationToolParametersFor(allowedOps?: readonly GrimoireTool['op'][], constraints: readonly string[] = []): ParameterSchemaSpec {
+  const visible = operations.filter(operation => {
+    const op = operation.properties.op.const
+    if (allowedOps === undefined) return op !== 'suppressDeaths'
+    return allowedOps.includes(op)
+  })
+  const items = (visible.length === 1
+    ? visible[0]!
+    : visible.length > 1
+      ? { oneOf: [...visible] }
+      : { type: 'object', additionalProperties: false, properties: {} }) as unknown as ParameterPropertySpec
+  const constraintText = constraints.length ? ` 当前窗口约束：${constraints.join('；')}` : ''
+  return {
+    ...rulingFields,
+    tools: {
+      type: 'array', required: true,
+      description: `按实际执行顺序列出本次操作，最多 64 项。规则明确无需更改或通知时填 []。${constraintText}`,
+      items,
+    },
+  }
+}
+
+export const adjudicationToolParameters = adjudicationToolParametersFor()

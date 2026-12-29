@@ -17,7 +17,9 @@ async function start(table: '梦殒春宵' | '黯月初升', seed: string) {
   const profile = await readLocalTableProfile(file, library, { players: '10', seed })
   const playerAgentToken = 'materials-player'
   const adjudicatorToken = 'materials-adjudicator'
-  const api = createTableApi({ profile, playerAgentToken, adjudicatorToken })
+  const publicHostToken = 'materials-host-read'
+  const publicHostWriteToken = 'materials-host-write'
+  const api = createTableApi({ profile, playerAgentToken, adjudicatorToken, publicHostToken, publicHostWriteToken })
   api.server.listen(0, '127.0.0.1')
   await once(api.server, 'listening')
   const address = api.server.address()
@@ -38,7 +40,7 @@ async function start(table: '梦殒春宵' | '黯月初升', seed: string) {
   }
   const env = { BOTC_ROOM_URL: base, BOTC_PLAYER_AGENT_TOKEN: playerAgentToken, BOTC_ADJUDICATOR_TOKEN: adjudicatorToken }
   return {
-    api, base, roomId, cookie,
+    api, base, roomId, cookie, publicHostToken, publicHostWriteToken,
     judge: createRoomAgentPort({ baseUrl: base, roomId, viewer: 'moderator', token: adjudicatorToken }),
     seat: (viewer: number) => createRoomAgentPort({ baseUrl: base, roomId, viewer, token: playerAgentToken }),
     env,
@@ -57,6 +59,10 @@ test('梦殒春宵十席：每席只拿公开规则和本席感知身份，裁�
   assert(judge.book.publicRules.length > 0 && judge.book.winConditions.length > 0)
   // 镜像双子的开局准备是主持静默魔典选择：不是玩家裁定窗口，也不向玩家发材料。
   assert.equal(judge.adjudication, undefined, '静默准备阶段不授权裁定材料')
+  assert.equal(judge.strategy?.rulesVersion, 'social-deduction-table/5')
+  assert.match(judge.strategy?.roleAdvice.join('\n') ?? '', /终局例外/, '私密说书人按本桌角色池拿到已迁移角色建议')
+  assert.match(judge.strategy?.drunkPoison ?? '', /有利于邪恶/)
+  assert.match(judge.strategy?.bluffs ?? '', /伪装/, '普通主持选择也能拿到私密伪装策略')
   assert(judgeView.rule.windows.some(window => window.actor === 'moderator' && !window.adjudication),
     '开局应给主持静默准备窗口')
   assert.equal(judgeView.rule.grimoire, undefined, '没有裁定窗口时不向任何人下发魔典')
@@ -68,7 +74,25 @@ test('梦殒春宵十席：每席只拿公开规则和本席感知身份，裁�
   assert.equal(first.book.roleCards.length, 30)
   assert.doesNotMatch(JSON.stringify(first.book), /roleId|alive|poisoned/)
   assert.equal(first.identity, undefined, '裁定前不下发身份')
+  assert.equal(first.strategy?.rulesVersion, 'social-deduction-table/5')
+  assert.equal('strategy' in first.book, false, '策略不是公开角色卡字段')
+  assert.equal(JSON.stringify(first.strategy).includes('privateAdjudicator'), false, '玩家不接收私密裁定策略')
+  assert.equal(JSON.stringify(first.strategy).includes('终局例外'), false, '玩家不接收私密说书人角色建议')
   assert.equal(hostView.rule?.grimoire, undefined)
+  const hostResponse = await fetch(`${room.base}/internal/rooms/${room.roomId}/public-host/view`, { headers: { Authorization: `Bearer ${room.publicHostToken}` } })
+  assert.equal(hostResponse.status, 200)
+  const publicHost = await hostResponse.json() as { strategy?: { instructions?: string[] }; grimoire?: unknown; materials?: unknown }
+  assert.match(publicHost.strategy?.instructions?.join('\n') ?? '', /公开 AI 主持人/)
+  assert.equal(JSON.stringify(publicHost.strategy).includes('终局例外'), false, '公开主持不接收私密策略')
+  assert.equal(JSON.stringify(publicHost.strategy).includes('黑话'), false, '公开主持只接收公开策略段')
+
+  const roleView = await room.seat(2).read()
+  assert(roleView)
+  const roleMaterials = roleView.materials as SeatMaterials
+  assert.equal('strategy' in roleMaterials, true)
+  assert.equal(JSON.stringify(roleMaterials.strategy).includes('酒鬼'), false, '玩家策略不注入酒鬼真实身份建议')
+  assert.equal(JSON.stringify(roleMaterials.strategy).includes('疯子'), false, '玩家策略不注入疯子真实身份建议')
+  assert.equal(JSON.stringify(publicHost).includes('grimoire'), false)
 
   const others = await Promise.all([2, 3, 4].map(async seat => (await room.seat(seat).read())!))
   for (const snapshot of others) {

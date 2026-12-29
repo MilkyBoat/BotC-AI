@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
+import { readFile } from 'node:fs/promises'
 import type { SeatMaterials } from '../../contracts/src/materials.ts'
-import { playerDecisionGuidance } from '../src/decision-policy.ts'
+import { playerDecisionGuidance, playerPollGuidance } from '../src/decision-policy.ts'
+import { bindStrategyLibrary, readStrategyLibrary, selectPlayerStrategy, selectAdjudicatorStrategy } from '../src/strategy-library.ts'
 
 const book: SeatMaterials['book'] = {
   format: 'table-book/1',
@@ -17,28 +19,42 @@ const book: SeatMaterials['book'] = {
   ],
 }
 
+const library = readStrategyLibrary(JSON.parse(await readFile(new URL('../../../data/rule/strategies.json', import.meta.url), 'utf8')))
+const strategy = selectPlayerStrategy(library)
+
 function materials(identity: string, openingKnowledge?: SeatMaterials['openingKnowledge']): SeatMaterials {
   const card = book.roleCards.find(role => role.id === identity)!
   return {
     book,
     identity: { roleId: card.id, name: card.name, ability: card.ability },
+    strategy,
     ...(openingKnowledge ? { openingKnowledge } : {}),
   }
 }
 
+test('本席感知角色对应的玩家建议只在该角色建议段出现，其他角色建议不进入本席提示', () => {
+  const philosopher = playerDecisionGuidance(1, {
+    book: { ...book, roleCards: [...book.roleCards, { id: '3_63', name: '哲学家', team: '镇民', ability: '获得善良角色能力。' }] },
+    identity: { roleId: '3_63', name: '哲学家', ability: '获得善良角色能力。' },
+    strategy: selectPlayerStrategy(library, '3_63'),
+  })
+  assert.match(philosopher, /队伍缺什么信息/)
+  assert.doesNotMatch(philosopher, /换角不改阵营/)
+})
+
 test('席位策略用相同权限约束保留不同协商偏好', () => {
-  const instructions = [1, 2, 3].map(seat => playerDecisionGuidance(seat))
+  const instructions = [1, 2, 3].map(seat => playerDecisionGuidance(seat, { book, strategy }))
   assert.equal(new Set(instructions).size, 3)
   for (const instruction of instructions) {
     assert.match(instruction, /当前合法行动/)
     assert.match(instruction, /仍是普通发言/)
     assert.match(instruction, /先核对原话和成立条件/)
   }
-  assert.equal(playerDecisionGuidance(4), instructions[0])
+  assert.equal(playerDecisionGuidance(4, { book, strategy }), instructions[0])
 })
 
 test('未传材料时仍把阵营条件策略放进现有提示，供模型按自身身份判断', () => {
-  const instruction = playerDecisionGuidance(1)
+  const instruction = playerDecisionGuidance(1, { book, strategy })
   assert.match(instruction, /只在首夜提供信息/)
   assert.match(instruction, /可核实/)
   assert.match(instruction, /不必先亮/)
@@ -88,7 +104,7 @@ test('爪牙按合法开局材料主动找恶魔核对不在场身份，不注�
 
 test('没有当前感知身份或感知阵营时保持中性，旧开局资料只作当时记录', () => {
   const instruction = playerDecisionGuidance(2, {
-    book,
+    book, strategy,
     openingKnowledge: [{ ref: 'r:1', kind: 'evil-team', data: { demons: [1] }, note: '开局得知' }],
   })
   assert.doesNotMatch(instruction, /你处在恶魔一侧|你处在爪牙一侧|你处在邪恶一侧/)

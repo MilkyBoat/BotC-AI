@@ -190,7 +190,7 @@ test('official random lineups meet every 10–15 player ratio including setup mo
         const a = randomLineup(parsed.document, count, seededRandom(seed))
         assert.deepEqual(a, randomLineup(parsed.document, count, seededRandom(seed)))
         assert.equal(a.deal.length, count)
-        assertLineup(parsed.document, a.deal, a.godfatherDelta)
+        assert.deepEqual(assertLineup(parsed.document, a.deal), a.counts)
         assert.equal(a.counts.townsfolk + a.counts.outsider + a.counts.minion + a.counts.demon, count)
         assert.equal(a.counts.minion, playerCounts[count]!.minion)
       }

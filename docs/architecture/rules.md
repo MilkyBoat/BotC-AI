@@ -2,11 +2,12 @@
 
 这是规则解析、执行、裁定与“规则是否硬编码”的唯一说明处。正文以当前可核对的 TS 规则框架和契约边界为准，随实现收敛更新。
 
-## 输入与版本
+## 输入、版本与开局人数
 
 - 对局读取用户提供的标准剧本 JSON；导入层保留 `_meta`、完整角色定义、夜序、全局规则、相克和扩展字段。导入通过与可自动执行分别报告。
 - 角色库是 `role-library/1`，基础流程是 `mechanism-rules/1`。同 ID 不同完整定义可以共存，本桌按完整定义选版；只凭 ID 匹配多版时拒绝猜测。定义内容摘要只是本地版本标识，不冒充官方版本号。
 - 三个官方剧本的完整 JSON 已纳入仓库；用户自定义剧本只放本地归档，不入库。当前角色库含三个官方剧本各 5 个旅行者的定义；轮到真实对局接入时，旅行者加入、离场和流放仍需实现，不能仅因库中有资料算覆盖。
+- 开局人数由角色定义驱动：技能原文末尾方括号里的人数注记只在导入/读库时提取为结构化 `setupModifiers`（`team` 与 `deltas`），运行时只读配置，不再解析技能文本。当前支持外来者人数变更：单值为固定变更，多值为可选项（如 `-1`/`+1`）；不支持镇民、爪牙或恶魔人数变更，并明确报错。引擎按 5～15 人基础表枚举全部合法组合，手填阵容与随机抽签共用校验；固定减值不足时可停在 0，可选减值不足时整组选项无效。当前合法人数选项由引擎枚举并抽签，尚未将人数分支交给说书人选择。
 
 ## 自动步骤与主持裁定
 
@@ -14,7 +15,7 @@
 - 同一段技能在自动与裁定之间互斥，不能双结算。缺项保留为诊断；有裁定资料只表示可经工具主持，不表示已自动验证或模型已经理解。
 - 主持裁定使用 `rule.adjudicate`，窗口绑定来源、席位、角色、阶段、受众和期限。支持记忆标记、持续效果及撤销、身份与阵营变化、获得能力与调度、玩家私下选择、死亡/复活/拦截、投票调整、行动顺序和特殊胜负。多工具事务任一项非法则整笔拒绝；不能直接写内部变量或伪造结果。
 - 持续效果按来源叠加，区分记忆标记与真正生效的醉酒/中毒/失能/防护/假死，记录来源、期限、撤销条件；来源暂时失能时暂停对应效果，恢复后继续。死亡与胜负必须沿统一钩子与检查入口。
-- 待验证重点包括角色复制与插入顺位、多行动间任意时点增减死亡、持续效果与跨夜状态、换角后当夜行动、旅行者/传奇角色、复杂组合与数学模型。具体当前覆盖情况见[角色覆盖](../delivery/role-coverage.md)。
+- 仍需验证的重点包括复杂角色状态、换角/复制、感知角色完整模拟、旅行者/传奇接入、复杂组合与数学模型。具体当前覆盖情况见[角色覆盖](../delivery/role-coverage.md)。
 
 ## 硬编码边界
 
@@ -24,28 +25,27 @@
 4. 自动测试可验证通用确定性边界和具名角色机制，但实现规则本身仍须忠实于对应输入的完整定义；测试用样例不替代用户实际剧本。
 5. 当前 TS 契约不支持旧 JS 版旅行者/传奇实现。历史 JS 规则只作 Git 历史参考，不写入当前运行架构；如要支持这些角色，需按当前 `RuleModule`/角色库与投影契约重新接入并验证。
 
-## 已收敛的声明与剩余具名硬编码
+## 当前通用声明与剩余具名项
 
-已收敛到规则数据或通用契约的项：
+以下能力已由规则数据或共享契约声明驱动，在线引擎不再按这些角色 ID 分支：
 
-- 裁定公聊取证不再在 `packages/contracts/src/materials.ts` 按角色 ID 分支。角色在 `mechanism.adjudication.publicSpeech` 按钩子声明 `{ scope: 'seat' | 'table', previousDay?: true }`；引擎生成裁定窗口时只带当前真实角色在该钩子的声明，复制能力不扩大取证范围。本席取末 20 条、全桌末 40 条，默认当天，前一日仅显式 `previousDay` 时生效；无声明或当前无白天时不下发。畸形秀演员（3_59，day/nomination 本席）、造谣者（2_39，day 本席）、洗脑师（3_53，day/nomination 全桌）已在 `data/rule/roles.json` 声明。杂耍艺人的公开猜测已是结构化猜测，不再依赖公聊取证旧分支。
-- 镇民信息取反不再按角色 ID 判断。`RoleMechanism.informationFalsifier: true`（当前涡流 3_48）由引擎按存活且清醒健康的声明角色实时计算 `get('vortox')`；数据里的 `get('vortox')` 仍保留并由该声明统一驱动，未新增第二套真假机制。它只约束确定性自动步骤中的取反消费，复杂主持裁定仍按资料和工具结算，未校验模型回答的事实真假。
+- **通用窗口与输入**：白天主动技能用 `dayPhase`（`private`/`public`），窗口用 `input`（`choose`/`speak`/`guess`）与 `visibility` 标识输入用途；猜测窗口显式给出 `guessSeats`、`guessRoles` 和 `maxGuesses`，不再使用角色专用的 `intent` 或字符串推断。
+- **来源效果与能力持有**：`effectRules` 声明效果的来源队伍、邻座或方向并以实时状态重算；`heldEffects` 声明按所选角色持有者重算的来源效果；`autoHooks` 声明该角色哪些阶段走自身自动步骤。亡骨魔的保留与邻座中毒、哲学家复制后的醉酒、女裁缝的自身步骤均走这些声明。
+- **触发、权限与首夜位置**：`afterAuto` 声明自动步骤完成后立即打开的一次裁定；`allowedOps`、`toolRules`、`constraints` 声明窗口允许的工具和条件并由引擎校验；`firstNightSlot`、`nightSlot`、`acquiredNightStart` 声明首夜锚点、夜晚位置和获得能力后的当夜执行。当前首夜锚点为 `beforeMinion` → 爪牙信息 → `beforeDemon` → 恶魔信息 → 其余夜序；复制能力按目标夜序原槽执行。
+- **信息与公聊取证**：`informationFalsifier` 由存活且清醒健康的声明角色实时驱动 `get('vortox')`，当前涡流声明此能力；`adjudication.publicSpeech` 声明裁定可取本席或全桌公聊及是否取前一日，复制能力不扩大取证范围。
+- **感知角色模拟**：`simulatePerceived` 只允许按感知角色的夜序执行已声明的自动步骤，事件只给本席与主持，并阻断对存活、状态、死亡、胜负等真实盘面的写入；复杂或需裁定的感知角色交互仍走主持裁定。当前只覆盖自动步骤与开发已测边界，不对任意完整感知角色组合的全覆盖作保证。
+- **麻脸巫婆造出恶魔的当夜裁定**：造出恶魔后的自动夜间阶段结束立即开一次 `night` 裁定，仅开放 `suppressDeaths` 与 `kill`。`suppressDeaths { suppressDemon: true }` 记下当夜 `dayNumber`，之后 `deathCause=demon` 的死亡被忽略；只影响之后发生的常规恶魔死亡，不回溯同笔已入链或已结算的死亡，不拦非恶魔死亡、白天处决和 `kill cause=ability` 的额外死亡。当夜新恶魔本人的行动窗口仍在裁定后打开；首夜或未造出恶魔时不开放。真正死亡相关角色的 `beforeDeath` 机制原样保留。
+- **首夜邪恶信息与伪装**：至少 7 名玩家时，基础流程先发爪牙信息，再发恶魔信息。伪装不再使用固定角色 ID 名单：说书人（私密主持）逐个从当前规则池中未发牌的善良角色（镇民、外来者）中选出至多 3 个互不重复的伪装角色，`evil-bluffs` 只发给真恶魔和私密主持，玩家与公开主持看不到候选或结果。这里区分两件事：说书人选择并私下发给真恶魔的是可用伪装候选；恶魔实际在玩家之间如何分配、谁对外宣称哪个伪装，是玩家间的安排，不等于发牌给各席的真实角色与阵营。
 
-仍未声明化、当前保留的具名硬编码（精确清单）：
+仍保留的具名实现或数据键（不冒充已通用化）：
 
-- `packages/engine/src/random-lineup.ts`：`expectedCounts` 按中文名硬编码男爵 +2 外来者、方古 +1 外来者、教父传入的 `godfatherDelta`（手填默认 0，而随机抽签对教父枚举 `[-1, 1]`，两者已有差异）和亡骨魔 -1；`randomLineup` 按中文名给教父枚举 `[-1, 1]` 外来者候选。应改为读取角色定义的配置声明，本次未改。
-- `packages/engine/src/mechanism-rules.ts`：
-  - `reconcile` 及状态键正则按 `3_63` 识别哲学家授予能力造成的醉酒来源、按 `3_50` 识别亡骨魔死爪牙保留与邻近镇民中毒效果；`3_50` 的保留与毒依赖队伍/邻座实时重算。
-  - `adjudicationIssue` 按 `3_52`（麻脸巫婆）限制死亡裁量只在造出恶魔当夜生效，按 `3_53`（洗脑师）拒绝用 effect 附带中毒/醉酒等状态；`advance` 前置开窗判断也按 `3_52` 在 `beforeDeath` 开窗时再次检查当夜造恶魔条件（同一 ID 的第二处硬编码）。
-  - `applyTool` 的 `schedule` 按 `3_64`（女裁缝）让复制到她的能力走自身确定性步骤，按 `3_63` 识别哲学家复制并插入原槽，按 `2_31` 识别疯子在爪牙信息与恶魔信息之间的首夜槽。
-  - 首夜锚点 `hook` 分支按 `3_63` 与 `2_31` 分别前置到 `minion-info` 前和插入 `minion-info`/`demon-info` 之间，其余角色按夜序数值排序；哲学家无步骤阶段按 `3_63` 跳过空白裁定窗口。
-  - 注意 `get('vortox')` 的表达式名是数据字段名，不是角色 ID 分支；其值已由 `informationFalsifier` 声明实时计算，迁移数据时须保留读取名。
-- `.claude/skills/role-rules/scripts/build-official.ts` 与 `mechanism-prompt.ts`：离线生成脚本仍按角色 ID 给哲学家、舞蛇人、亡骨魔、麻脸巫婆、洗脑师、钟表匠、涡流、博学者、艺术家、杂耍艺人、镜像双子等补步骤、提示或声明；`mechanism-prompt.ts` 还固化提示词说明。它们不参与在线规则执行，但下次运行官方规则库生成时必须保留 `adjudication.publicSpeech`、`informationFalsifier` 等新字段，不能因重建静默丢弃。`data/rule/game-mechanisms.json` 与 `roles.json` 的 `setup`/`demon-info` 流程中也保留若干角色名或 ID 常量（如当前恶魔伪装候选集的固定角色 ID 列表），属于数据而非运行时代码。
-- 其他角色/阶段专用的结构声明（如 `3_62`/`3_65`/`3_61`/`1_12` 的白天阶段、`intent` 枚举与 `juggler-guesses`/`artist-question` 工具适配、`3_52` 的当夜造恶魔标记字段）仍为具名或专用路径，未在本轮一并抽象，保留为后续清理项。
-- `data/rule/build-input/trouble-brewing{, -completion}.json`、`data/rule/build-input/sects-and-violets{, -completion}.json`、`data/rule/build-input/bad-moon-rising{, -completion}.json` 是 `social-deduction-table/2` 的早期分库构建输入，文件格式为 `role-library-build-input/1`，不是运行库格式；仅由 `.claude/skills/role-rules/scripts/build-official.ts` 离线重建时读取并显式转换为 `role-library/1`。运行路径和解析器（`readRoleLibrary`、CLI 规则入口）会拒绝该格式，不会静默作为运行库加载。当前运行、测试和默认工具只读取主库 `data/rule/roles.json`（`social-deduction-table/5`）；这些分库不含 `adjudication.publicSpeech`、`informationFalsifier` 等新声明，不能直接当作当前规则库使用。六份文件均只有首次接入提交、无后续修改，全部角色 ID 都已在主库中有对应完整定义。
+- `packages/engine/src/mechanism-rules.ts` 的裁定快照仍含具名字段 `pitHagDemon`，由 `pit-hag:created:night`、`pit-hag:created:player`、`pit-hag:created:role` 变量派生，并只在同夜可见；`sameDayVariable` 规则条件也读取 `pit-hag:created:night`。
+- 规则数据仍使用带角色 ID 前缀的状态变量和保存名（如 `3_50:retain`、`3_50:vigor-poison`、`3_52:*`、`3_63:*`、`2_31:*`、`1_8:*` 以及 `3_63:bluff-fallback`、`3_63:bluff-outsider`）。这些是数据键而非在线引擎的角色 ID 分支，迁移时须保留读取名。
+- 引擎的 `get('vortox')` 仍是具名表达式名；其值由 `informationFalsifier` 声明实时计算。它不是角色 ID 分支，但属于尚未完全改名的数据字段。
+- 离线生成与复核脚本仍按角色 ID 补步骤、提示或声明：`.claude/skills/role-rules/scripts/build-official.ts`、`review-official.ts` 和 `mechanism-prompt.ts`。它们不参与在线规则执行；重新生成官方规则库时须保留当前声明字段，不能静默丢失。
 
 ## 剧本导入与本地覆盖检查
 
-用户 JSON 解析见 `packages/script-format`；`pnpm script:check <剧本.json>` 检查导入、往返及可选模块覆盖，`pnpm script:play` 运行本地规则，`pnpm rules:simulate` 批量模拟。覆盖检查可配置角色池、模块 ID 与版本；缺模块、缺角色或未验证交互给出具体原因。本地工具的退出码与输出格式见脚本本身和[开发与运行](../development.md)。
+用户 JSON 解析见 `packages/script-format`；`pnpm script:check <剧本.json>` 检查导入、往返及可选模块覆盖，`pnpm script:play` 运行本地规则，`pnpm rules:simulate` 批量模拟。覆盖检查可配置角色池、模块 ID 与版本；缺模块、缺角色或未验证交互给出具体原因。本地模拟只验证自动步骤和开发已测边界，不代替真实模型、真人试局或完整感知角色组合验收；配套本机模拟结果稍后另补。本地工具的退出码与输出格式见脚本本身和[开发与运行](../development.md)。
 
 角色规则提取由项目本地[role-rules skill](../../.claude/skills/role-rules/SKILL.md) 准备、校验、合并；它离线读 JSON、图片和资料，不启动对战模型。规则字段与动作以[共享契约](contracts.md)和[规则契约](../../packages/contracts/src/rules.ts)为准。

@@ -1,6 +1,6 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
-import type { Expression, Step, RoleMechanism, Hook } from '../../../../packages/engine/src/mechanism-schema.ts'
+import type { Expression, Step, RoleMechanism, Hook, ToolRule } from '../../../../packages/engine/src/mechanism-schema.ts'
 import { hooks } from '../../../../packages/engine/src/mechanism-schema.ts'
 import { readBaseMechanisms } from '../../../../packages/engine/src/mechanism-rules.ts'
 import { readRoleLibrary, mergeRoleLibrary, libraryRules, libraryScript, libraryVersion } from '../../../../packages/engine/src/role-library.ts'
@@ -318,8 +318,8 @@ const adjudicatedRoles: Record<string, { hooks: Hook[]; reminders: string[] }> =
   '3_52': { hooks: ['night', 'beforeDeath'], reminders: [
     '除首夜外先取得麻脸巫婆选择的玩家及不在场角色，包含死者；角色已在场无效果，不创建重复，不改变目标阵营。',
     'role 更换后重置新角色能力与个人首夜，重新配置持续状态与夜序；用 schedule 安排尚未经过的能力，不能盲目让新角色立即行动两次。',
-    '创造恶魔时 mark 记录当夜裁定权，从首个恶魔行动前至最后恶魔行动后可增加或阻止恶魔死亡，用 kill ability 或 death 拦截；非恶魔造成的死亡不能拦截。',
-    '创造恶魔后裁定权不因麻脸巫婆随后死亡或失能取消，死亡仍逐个经过钩子与胜负；不得用固定额外杀人代替主持判断。',
+    '造出恶魔当夜立即开一次 night 裁定：用 suppressDeaths 设忽略之后常规恶魔造成的死亡（仅当夜有效），用 kill cause ability 增加有来源的额外死亡；不回溯已结算或已发起的死亡，非恶魔死亡和白天处决不受影响。',
+    '当夜裁定不因麻脸巫婆随后死亡或失能取消，新恶魔本人行动窗口仍在裁定后打开，死亡仍逐个经过钩子与胜负；不得用固定额外杀人代替主持判断。',
   ] },
   '3_50': { hooks: ['afterDeath'], reminders: [
     '配置 -1 外来者已由开局抽签处理（无外来者可减时不补镇民），本角色没有 setup 裁定窗口，发牌后不得再调整角色或阵营。每晚击杀目标由亡骨魔本人自动窗口选择，随后由引擎按同一目标执行 kill，原因 demon；未作答或超时则不产生死亡。',
@@ -386,6 +386,8 @@ function applyPhilosopherAuto(library: RoleLibrary) {
   ]))
   role.mechanism.assumptions = ['候选包含规则池中其他镇民和外来者，无论是否在场。暂不使用或超时均保留选择机会。选定后由引擎挂载能力并对在场同角色施加 source-active 醉酒；不改变真实角色和阵营。']
   role.mechanism.adjudication.autoHooks = ['firstNight', 'night']
+  role.mechanism.acquiredNightStart = true
+  role.mechanism.heldEffects = [{ selectionKey: '3_63:SEAT:selected', effectId: '3_63:SEAT:philosopher-drunken:', status: 'drunken', policy: 'source-active', excludeSource: true }]
   role.mechanism.gaps = role.mechanism.gaps.filter(message =>
     !message.startsWith('缺少在保留哲学家身份') && !message.startsWith('缺少角色变化和能力生效状态变化'))
   const reminders = role.mechanism.adjudication.reminders
@@ -516,6 +518,10 @@ function applyVigormortisAuto(library: RoleLibrary) {
       ]),
     ]),
   ]
+  role.mechanism.effectRules = [
+    { match: '^3_50:retain:(\\d+)$', subjectGroup: 1, subjectTeam: 'minion' },
+    { match: '^3_50:vigor-poison:(\\d+):(ccw|cw)$', subjectGroup: 1, subjectTeam: 'minion', nearest: { directionGroup: 2, directions: { ccw: -1, cw: 1 }, team: 'townsfolk' } },
+  ]
   role.mechanism.assumptions = [
     '初始外来者减少一名且不低于零由发牌配置处理。',
     '每晚击杀目标由本人自动窗口选择；真正杀死存活爪牙后建立该死爪牙的保留能力效果，并按真实角色类别从顺、逆方向最近的镇民中结算一名中毒目标。',
@@ -551,6 +557,14 @@ function applyDeterministicAuto(library: RoleLibrary) {
     pithag.mechanism.adjudication.hooks = pithag.mechanism.adjudication.hooks.filter(hook => hook !== 'night')
     pithag.mechanism.adjudication.autoHooks = ['night']
     delete pithag.mechanism.adjudication.requiresChoice
+    pithag.mechanism.adjudication.hooks = ['night']
+    pithag.mechanism.adjudication.afterAuto = [{ after: 'night', open: 'night', when: { phase: 'night', sameDayVariable: 'pit-hag:created:night' } }]
+    pithag.mechanism.adjudication.allowedOps = { night: ['suppressDeaths', 'kill'] }
+    pithag.mechanism.adjudication.toolRules = { night: [
+      { op: 'suppressDeaths', when: { phase: 'night', sameDayVariable: 'pit-hag:created:night' }, constraint: '当夜造出恶魔后可忽略之后常规恶魔造成的死亡。' },
+      { op: 'kill', when: { phase: 'night', sameDayVariable: 'pit-hag:created:night', killCause: 'ability' }, constraint: '造出恶魔当夜可用 ability 增加有来源的死亡。' },
+    ] }
+    pithag.mechanism.adjudication.constraints = { night: ['造出恶魔当夜可忽略之后常规恶魔造成的死亡，并可增加麻脸造成的额外死亡。', '本次裁定不回溯已结算的死亡。'] }
   }
   labelPrompts(pithag, pithagPrompts)
   // 麻脸巫婆的选角候选只用规则池里真正可分配的角色：有缺项且无裁定资料的角色不可选。
@@ -584,10 +598,18 @@ function applyDeterministicAuto(library: RoleLibrary) {
       ]),
     )
   }
+  const seamstress = library.roles.find(item => item.mechanism.id === '3_64')
+  if (seamstress?.mechanism.adjudication) seamstress.mechanism.adjudication.autoHooks = ['firstNight', 'night']
   const cerenovus = library.roles.find(item => item.mechanism.id === '3_53')
   if (cerenovus?.mechanism.adjudication) {
     cerenovus.mechanism.adjudication.hooks = ['day', 'nomination']
     cerenovus.mechanism.adjudication.autoHooks = ['firstNight', 'night']
+    cerenovus.mechanism.adjudication.allowedOps = { day: ['mark', 'kill'], nomination: ['mark', 'kill'] }
+    const cerenovusExecution = [{ op: 'kill', when: { killCause: 'execution' } }] satisfies ToolRule[]
+    cerenovus.mechanism.adjudication.toolRules = {
+      day: structuredClone(cerenovusExecution),
+      nomination: structuredClone(cerenovusExecution),
+    }
   }
   labelPrompts(cerenovus, cerenovusPrompts)
   const clockmaker = library.roles.find(item => item.mechanism.id === '3_72')
@@ -670,7 +692,7 @@ export function applyArtistAuto(library: RoleLibrary) {
   ]
   const askLoop: Step = {
     op: 'loop', test: fn('eq', asking, true), steps: [
-      { op: 'say', actor, save: '3_62:question', timeoutMs: 120000, intent: 'artist-question', maxLength: 300,
+      { op: 'say', actor, save: '3_62:question', timeoutMs: 120000, input: 'speak', visibility: 'private', maxLength: 300,
         prompt: '请私下向说书人提出一个是非问题；问题只由你和说书人看到。' },
       when(fn('not', fn('eq', question, null)), [
         { op: 'emit', audience: [actor, 'moderator'], kind: 'privateQuestion', data: question },
@@ -853,6 +875,12 @@ export async function buildOfficialLibrary() {
     const role = library.roles.find(item => item.mechanism.id === id)
     if (role) role.mechanism.dayPhase = phase
   }
+  const drunkRole = library.roles.find(item => item.mechanism.id === '1_8')
+  if (drunkRole) drunkRole.mechanism.simulatePerceived = { preservePerceived: true, noOwnEffect: true, selectorKey: 'perceived:SEAT' }
+  const lunaticRole = library.roles.find(item => item.mechanism.id === '2_31')
+  if (lunaticRole) { lunaticRole.mechanism.firstNightSlot = 'beforeDemon'; lunaticRole.mechanism.nightSlot = 'beforeDemon'; lunaticRole.mechanism.simulatePerceived = { preservePerceived: true, noOwnEffect: true, selectorKey: 'perceived:SEAT' } }
+  const philosopherRole = library.roles.find(item => item.mechanism.id === '3_63')
+  if (philosopherRole) philosopherRole.mechanism.firstNightSlot = 'beforeMinion'
   await saveLibrary('./data/rule/roles.json', readRoleLibrary(library))
   const standard = library.roles.filter(role => role.definition.team !== 'traveler')
   const coverage = { libraryVersion: libraryVersion(library), roles: library.roles.length,

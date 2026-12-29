@@ -1,3 +1,4 @@
+import { ruleWindowInput, ruleWindowVisibility } from '../../../packages/contracts/src/rules.ts'
 import type { RuleEffectEvent, RuleEvent } from '../../../packages/contracts/src/rules.ts'
 import type { TableEvent, TableView } from '../../../packages/contracts/src/table.ts'
 
@@ -51,18 +52,30 @@ const effectTitles: Record<string, string> = {
 
 function choiceText(event: Extract<RuleEvent, { type: 'rule.choice' }>, view: TableView): string {
   const intent = event.window.intent
+  const input = ruleWindowInput(event.window)
   const picked = event.window.candidates.find(item => item.id === event.candidateId)
-  if (typeof event.text === 'string' && event.text) return `已提交陈述：${event.text}`
+  const privateInput = ruleWindowVisibility(event.window) === 'private'
+  if (event.guesses) {
+    const label = privateInput ? '私下猜测' : '公开猜测'
+    return event.guesses.length
+      ? `已提交${label}：${event.guesses.map(guess => `${seatName(view, guess.seat)}=${roleName(view, guess.roleId)}`).join('、')}`
+      : `已提交零组${label}`
+  }
+  if (typeof event.text === 'string' && event.text) {
+    return privateInput ? `已提交私下文本：${event.text}` : `已提交陈述：${event.text}`
+  }
   if (picked) {
+    if (input === 'guess') return '已跳过猜测'
     if (intent === 'ballot-intent') return `已提交公开意向：${picked.label}（不等于有效票）`
     if (intent === 'ballot-confirm') return `已确认有效票：${picked.label}`
     if (intent === 'nomination-reason') return '已跳过提名理由陈述'
     if (intent === 'nomination-response') return '已跳过被提名者回应'
     return `已提交：${picked.label}`
   }
-  if (event.window.speech === true || intent === 'nomination-reason' || intent === 'nomination-response') {
-    return '未提交陈述（超时或无结果）'
+  if (input === 'speak' || intent === 'nomination-reason' || intent === 'nomination-response') {
+    return privateInput ? '未提交私下文本（超时或无结果）' : '未提交陈述（超时或无结果）'
   }
+  if (input === 'guess') return '未提交猜测（超时或无结果）'
   return '操作已超时'
 }
 

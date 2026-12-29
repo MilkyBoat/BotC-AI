@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Receipt, Rejection } from '../../contracts/src/index.ts'
 import { isChatText } from '../../contracts/src/index.ts'
-import { parseRuleCommand } from '../../contracts/src/rules.ts'
+import { parseRuleCommand, ruleWindowInput } from '../../contracts/src/rules.ts'
 import type { RuleView, RuleWindow } from '../../contracts/src/rules.ts'
 import { parseAgentConversationCommand, parseNoSubmissionCommand, parseTableCommand, turnDuration } from '../../contracts/src/table.ts'
 import type {
@@ -9,7 +9,7 @@ import type {
   TableAction, TableEvent, TableMember, TableView,
 } from '../../contracts/src/table.ts'
 import type { RuleMatch } from '../../engine/src/rule-match.ts'
-import type { TableBook } from '../../contracts/src/materials.ts'
+import type { AdjudicatorStrategy, PlayerStrategy, PublicHostStrategy, TableBook } from '../../contracts/src/materials.ts'
 import { adjudicatorMaterials, seatMaterials, withPublicSpeech } from '../../contracts/src/materials.ts'
 import { projectEvents } from '../../visibility/src/events.ts'
 
@@ -25,6 +25,10 @@ export interface TableProfile {
   roleNames?: Readonly<Record<string, string>>
   /** 本桌绑定的公开规则与剧本角色卡，不含实际阵容。 */
   book?: TableBook
+  /** 由服务端从绑定策略资产选择后传入；玩家策略按本席感知角色选择，其余按职责定向。 */
+  playerStrategy?: (perceivedRoleId?: string) => PlayerStrategy
+  adjudicatorStrategy?: AdjudicatorStrategy
+  publicHostStrategy?: PublicHostStrategy
   seats: readonly number[]
   start(now: number): TableMatch | null
 }
@@ -262,7 +266,7 @@ export class TableRoom {
 
   #isNominationTurn(window: RuleWindow | null | undefined): boolean {
     return Boolean(window && window.actor !== 'moderator' && !window.adjudication &&
-      hasIntent(window, 'nomination-turn'))
+      hasIntent(window, 'nomination-turn') && ruleWindowInput(window) !== 'guess')
   }
 
   #pushDayEvent(data: Extract<TableEvent, { kind: 'speech.turn' | 'speech.done' | 'speech.skip' | 'speech.timeout' | 'speech.unsubmitted' | 'chat.end' | 'day.private' | 'day.poll' | 'day.free' | 'day.nomination' | 'nomination.skip' | 'nomination.timeout' | 'nomination.unsubmitted' }>, day: number) {
@@ -603,6 +607,7 @@ export class TableRoom {
         audience === 'public' && data.kind === 'chat.public' ? [{ ...data }] : []),
       hostSpeech: this.#events.flatMap(({ audience, data }) =>
         audience === 'public' && data.kind === 'host.speech' ? [{ ...data }] : []),
+      ...(this.#profile.publicHostStrategy ? { strategy: this.#profile.publicHostStrategy } : {}),
     }
   }
 
@@ -649,8 +654,10 @@ export class TableRoom {
       const publicSpeech = this.#events.flatMap(({ audience, data, day }) =>
         audience === 'public' && data.kind === 'chat.public'
           ? [{ from: data.from, text: data.text, at: data.at, day: day ?? null }] : [])
-      view.materials = withPublicSpeech(
+      const materials = withPublicSpeech(
         adjudicatorMaterials(this.#profile.book, view), publicSpeech, this.#publicDay(now))
+      if (this.#profile.adjudicatorStrategy) materials.strategy = this.#profile.adjudicatorStrategy
+      view.materials = materials
     }
     return view
   }
@@ -1058,7 +1065,11 @@ export class TableRoom {
       }),
       rule, ...(day ? { day } : {}),
       events: projectEvents(this.#events, seat).events.map(event => event.data),
-      ...(rule && this.#profile.book ? { materials: seatMaterials(this.#profile.book, rule, seat, this.id) } : {}),
+      ...(rule && this.#profile.book ? (() => {
+        const materials = seatMaterials(this.#profile.book, rule, seat, this.id)
+        const strategy = this.#profile.playerStrategy?.(materials.identity?.roleId)
+        return { materials: strategy ? { ...materials, strategy } : materials }
+      })() : {}),
     }
   }
 }

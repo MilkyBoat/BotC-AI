@@ -52,8 +52,12 @@ test('公开视图只保留公开字段并过滤私密材料，公开 prompt 不
   const prompt = publicHostPrompt(clean)
   assert.match(prompt, /公开讨论/)
   assert.match(prompt, /公开 AI 主持人/)
-  assert.match(prompt, /可以.*保持沉默/)
   assert.doesNotMatch(prompt, /HIDDEN_/)
+  const withStrategy = publicHostView({ ...clean, strategy: { rulesVersion: 'fixture/1', instructions: ['公开主持策略甲'] } })
+  assert.equal(withStrategy?.strategy?.instructions[0], '公开主持策略甲')
+  assert.match(publicHostPrompt(withStrategy!), /公开主持策略甲/)
+  const sanitized = publicHostView({ ...clean, strategy: { rulesVersion: 'fixture/1', instructions: ['公开主持策略甲'], privateAdjudicator: 'HIDDEN_PRIVATE' } })
+  assert.equal(JSON.stringify(sanitized).includes('HIDDEN_PRIVATE'), false)
 })
 
 test('公开主持独立工具只可发公开主持发言，能自主说或不调用工具保持沉默', { timeout: 5000 }, async () => {

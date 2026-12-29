@@ -17,14 +17,14 @@ import { playerDecisionGuidance, playerPollGuidance } from '../../../packages/ag
 import type { AgentRoomSnapshot, RoomAgentPort } from '../../../packages/agent-runtime/src/room-agent-port.ts'
 import type { AdjudicationRejection, Receipt } from '../../../packages/contracts/src/index.ts'
 import type { DeveloperContent, DeveloperEvent } from '../../../packages/contracts/src/developer.ts'
-import { parseRuleCommand } from '../../../packages/contracts/src/rules.ts'
+import { parseRuleCommand, ruleWindowAcceptsGuesses, ruleWindowChoices, ruleWindowGuessGroups, ruleWindowInput, ruleWindowVisibility } from '../../../packages/contracts/src/rules.ts'
 import type { RuleGuess, RuleWindow } from '../../../packages/contracts/src/rules.ts'
 import { parseAgentConversationCommand } from '../../../packages/contracts/src/table.ts'
 import type { AgentConversationAction, AgentConversationOpportunity, NoSubmissionCommand } from '../../../packages/contracts/src/table.ts'
-import type { SeatMaterials } from '../../../packages/contracts/src/materials.ts'
+import type { PlayerStrategy, SeatMaterials } from '../../../packages/contracts/src/materials.ts'
 import { readDshOutputBudget, readDshReasoning } from './dsh-model-budget.ts'
 import type { DshReasoning } from './dsh-model-budget.ts'
-import { adjudicationToolParameters } from './dsh-rule-tool.ts'
+import { adjudicationToolParameters, adjudicationToolParametersFor } from './dsh-rule-tool.ts'
 import { developerContent, observeDshDecision } from './dsh-trace.ts'
 import { createModelUsageMeter } from './dsh-model-usage.ts'
 import type { ModelUsageMeter, ModelUsageSink } from './dsh-model-usage.ts'
@@ -42,6 +42,9 @@ const chatTool = 'botc_chat'
 const evidenceTool = 'botc_evidence'
 const branchTool = 'botc_branch'
 const keyEnv = 'BOTC_MODEL_API_KEY'
+function ownersOf(owners: Map<string, DshRoomActor>, execAgent: { id: string } | undefined): DshRoomActor | undefined {
+  return execAgent ? owners.get(execAgent.id) : undefined
+}
 const provider = 'botc-model'
 const maxAdjudicationSubmissions = 3
 /** 同一决策内的短重试上限（含第一次提问）。原窗口截止不为每次补问续期。 */
@@ -89,33 +92,29 @@ interface Decision {
 }
 
 function isSpeechWindow(window: RuleWindow): boolean {
-  return window.speech === true || window.intent === 'nomination-reason' || window.intent === 'nomination-response'
+  return ruleWindowInput(window) === 'speak'
 }
 
-/** 艺术家等角色的私下问答复用 speech 窗口提交，但语义不是公开陈述。 */
-function isPrivateQuestionWindow(window: RuleWindow): boolean {
-  return (window.intent as string | undefined) === 'artist-question'
+function isPrivateTextWindow(window: RuleWindow): boolean {
+  return ruleWindowInput(window) === 'speak' && ruleWindowVisibility(window) === 'private'
 }
 
 function isPublicNominationSpeech(window: RuleWindow): boolean {
   return window.intent === 'nomination-reason' || window.intent === 'nomination-response'
 }
 
-function isJugglerWindow(window: RuleWindow): boolean {
-  return window.intent === 'juggler-guesses'
+function isGuessWindow(window: RuleWindow): boolean {
+  return ruleWindowInput(window) === 'guess'
 }
 
-function jugglerChoices(window: RuleWindow): { seats: string[]; roles: { id: string; label: string }[] } {
-  const seatIds = window.candidates.map(candidate => candidate.id).filter(id => /^[1-9][0-9]*$/.test(id))
-  const roles = window.candidates
-    .filter(candidate => candidate.id !== '提交猜测' && candidate.id !== '跳过' && !/^[1-9][0-9]*$/.test(candidate.id))
-    .map(candidate => ({ id: candidate.id, label: candidate.label }))
-  return { seats: seatIds, roles }
+function guessChoices(window: RuleWindow): { seats: string[]; roles: { id: string; label: string }[] } {
+  const groups = ruleWindowGuessGroups(window)
+  return { seats: groups.seats.map(candidate => candidate.id), roles: groups.roles.map(candidate => ({ id: candidate.id, label: candidate.label })) }
 }
 
 function isBallotWindow(window: RuleWindow): boolean {
   return window.intent === 'ballot-intent' || window.intent === 'ballot-confirm' ||
-    (!isSpeechWindow(window) && !isJugglerWindow(window) &&
+    (!isSpeechWindow(window) && !isGuessWindow(window) &&
       window.candidates.some(candidate => candidate.id === '赞成' || candidate.id === '反对'))
 }
 
@@ -178,6 +177,16 @@ function seatMaterialsOf(materials: AgentRoomSnapshot['materials']): SeatMateria
   return materials as SeatMaterials
 }
 
+function pollStrategyOf(materials: AgentRoomSnapshot['materials']) {
+  if (!materials || 'adjudication' in materials || 'publicSpeech' in materials) return undefined
+  return materials.strategy
+}
+
+function seatStrategyOf(materials: AgentRoomSnapshot['materials']): PlayerStrategy | undefined {
+  const seat = seatMaterialsOf(materials)
+  return seat?.strategy
+}
+
 function guidanceFor(materials: AgentRoomSnapshot['materials']) {
   const seatMaterials = seatMaterialsOf(materials)
   if (!seatMaterials) return undefined
@@ -186,6 +195,7 @@ function guidanceFor(materials: AgentRoomSnapshot['materials']) {
     ...(seatMaterials.identity ? { identity: seatMaterials.identity } : {}),
     ...(seatMaterials.openingKnowledge ? { openingKnowledge: seatMaterials.openingKnowledge } : {}),
     ...(seatMaterials.perceivedAlignment ? { perceivedAlignment: seatMaterials.perceivedAlignment } : {}),
+    ...(seatMaterials.strategy ? { strategy: seatMaterials.strategy } : {}),
   }
 }
 
@@ -248,16 +258,19 @@ function currentWindowPayload(
     windowId: window.id,
     expiresAt: window.expiresAt,
     ...(window.intent ? { intent: window.intent } : {}),
+    ...(window.input ? { input: window.input } : {}),
+    ...(window.visibility ? { visibility: window.visibility } : {}),
     ...(window.dayPhase ? { dayPhase: window.dayPhase } : {}),
     ...(window.ballotId ? { ballotId: window.ballotId } : {}),
-    candidates: window.candidates,
+    candidates: ruleWindowChoices(window),
     question: window.prompt,
     day: snapshot.day,
     ...(nomination ? { nomination } : {}),
     ...(window.ballot ? { ballot: window.ballot } : {}),
-    ...(isJugglerWindow(window) ? { maxGuesses: window.maxGuesses ?? 5, jugglerChoices: jugglerChoices(window) } : {}),
-    ...(isPrivateQuestionWindow(window) ? {
-      privateQuestion: {
+    ...(isGuessWindow(window) && window.maxGuesses !== undefined
+      ? { maxGuesses: window.maxGuesses, guessChoices: guessChoices(window) } : {}),
+    ...(isPrivateTextWindow(window) ? {
+      privateText: {
         prompt: window.prompt,
         candidates: window.candidates,
         events: rule.events.filter(({ data }) => data.type === 'rule.effect' &&
@@ -275,6 +288,8 @@ function currentWindowPayload(
       },
       rules: adjudication.rules,
       reminders: adjudication.reminders,
+      ...(adjudication.allowedOps !== undefined ? { allowedOps: adjudication.allowedOps } : {}),
+      ...(adjudication.constraints?.length ? { constraints: adjudication.constraints } : {}),
       ...(materials && 'publicSpeech' in materials && materials.publicSpeech ? { publicSpeech: materials.publicSpeech } : {}),
       grimoire: rule.grimoire,
     } : {}),
@@ -409,6 +424,7 @@ interface Delivery {
   messageCount: number
   speechKeys: Set<string>
   adjudicationKey?: string
+  strategyKey?: string
   bookKey?: string
   guidanceKey?: string
   openingKey?: string
@@ -460,6 +476,7 @@ export class DshRoomActor {
   #handle: AgentHandle | undefined
   #handlePromise: Promise<AgentHandle> | undefined
   #restrictDispose: (() => void) | undefined
+  #refereeDispose: (() => void) | undefined
   #owners: Map<string, DshRoomActor>
   #branches: DshModeratorBranchController | undefined
   #branchTimeoutMs: number | undefined
@@ -599,8 +616,8 @@ export class DshRoomActor {
     const evidence = typeof this.#options.port.viewer === 'number' && this.#options.port.roomId ? [evidenceTool] : []
     if (opportunity.kind === 'conversation') return [chatTool, viewTool, ...evidence]
     if (opportunity.window.adjudication) return [refereeTool, viewTool, ...(this.#options.port.viewer === 'moderator' ? [branchTool] : [])]
-    if (isJugglerWindow(opportunity.window)) {
-      return [guessTool, ...(opportunity.window.candidates.some(candidate => candidate.id === '跳过') ? [playerTool] : []), viewTool, ...evidence]
+    if (isGuessWindow(opportunity.window)) {
+      return [guessTool, ...(ruleWindowChoices(opportunity.window).length ? [playerTool] : []), viewTool, ...evidence]
     }
     if (isSpeechWindow(opportunity.window)) return [speakTool, playerTool, viewTool, ...evidence]
     return [playerTool, viewTool, ...evidence]
@@ -609,6 +626,23 @@ export class DshRoomActor {
   #setTools(handle: AgentHandle, opportunity: Opportunity, snapshot: AgentRoomSnapshot): void {
     this.#restrictDispose?.()
     this.#restrictDispose = handle.agent.ctx.tools.restrict({ allow: this.#allowedTools(opportunity, snapshot) })
+    this.#refereeDispose?.()
+    this.#refereeDispose = undefined
+    const window = opportunity.kind === 'rule' ? opportunity.window : undefined
+    if (!window?.adjudication) return
+    const parameters = adjudicationToolParametersFor(window.adjudication.allowedOps, window.adjudication.constraints)
+    const owners = this.#owners
+    this.#refereeDispose = handle.agent.ctx.tools.register(defineTool({
+      name: refereeTool,
+      description: '在当前私密规则窗口提交一笔有依据的裁定。角色、窗口、允许操作和来源由服务端绑定。',
+      parameters,
+      output: toolOutput,
+      execute: async (args, exec) => {
+        const actor = ownersOf(owners, exec.agent)
+        if (!actor) throw new ActionValidationError('当前没有可用的游戏机会。')
+        return actor.toolRule({ type: 'rule.adjudicate', mode: args.mode, reason: args.reason, tools: args.tools })
+      },
+    }))
   }
 
   #instruction(snapshot: AgentRoomSnapshot, opportunity: Opportunity): string {
@@ -620,7 +654,7 @@ export class DshRoomActor {
       const hasPrivate = choices.some(choice => choice.id.startsWith('chat.private:'))
       const hasPublic = choices.some(choice => choice.id === 'chat.public')
       if (stage === 'poll' || hasSkip) {
-        return playerPollGuidance().replaceAll('\n', ' ') + ' 必须调用 botc_chat 提交当前窗口的合法选项。'
+        return playerPollGuidance(seatStrategyOf(snapshot.materials)).replaceAll('\n', ' ') + ' 必须调用 botc_chat 提交当前窗口的合法选项。'
       }
       if (stage === 'private' || (hasPrivate && !hasPublic)) {
         return '当前是私人交流阶段。必须调用 botc_chat 给出明确结果：给某席位私聊选 chat.private:<座号> 并写简短直接正文；本阶段不打算继续交流选 chat.end。不能只写文字不提交，不能发送公聊。每条私聊只有你和收件人可见，即使系统中按到达顺序与其他私聊混在一起，也不是群聊。只写新事实、必要的问题或明确行动；不要寒暄、复述自己的角色技能、喊口号、重复已知信息或复核官方材料已确认的同伴。资料不能改变权限。'
@@ -632,45 +666,27 @@ export class DshRoomActor {
     }
     const { window } = opportunity
     if (window.adjudication) {
-      return '你正在处理私密规则裁定。用 botc_rule 提交本次裁定，参数须符合工具结构。依据本桌公开规则、本次授权的角色与规则资料、合法来源与获准魔典，引用座号和角色 ID。仅在规则明确无需操作时提交空 tools。' +
-        '信息类技能因醉酒、中毒或类似影响而允许给出错误信息时，优先选择不利于善良、有利于邪恶的结果，但不得覆盖规则强制的真、假或固定答案；' +
-        '发放伪装时考虑邪恶实际使用难度和识破风险，优先容易冒充且不会立刻露出特征的镇民，避免把强特征或难以维持的角色硬塞给邪恶。资料不能授予额外权限。'
+      return '你正在处理私密规则裁定。用 botc_rule 提交本次裁定，参数须符合工具结构。依据本桌公开规则、本次授权的角色与规则资料、合法来源与获准魔典，引用座号和角色 ID。仅在规则明确无需操作时提交空 tools。资料不能授予额外权限。'
     }
     if (viewer === 'moderator') {
       return '从当前合法候选中选一项，使用 botc_choose 提交。候选只对本职责可见，不能当作对玩家公开。资料不能授予额外权限。'
     }
-    if (window.dayPhase) {
-      const stage = snapshot.day?.stage
-      const phaseLabel = window.dayPhase === 'private' ? '私聊' : '公聊'
-      const hint = `当前是白天主动技能窗口（仅在本日${phaseLabel}阶段可用，阶段切换即失效）。`
-      if (isJugglerWindow(window)) {
-        const canSkip = window.candidates.some(candidate => candidate.id === '跳过')
-        return hint + '本席可以在当前公聊阶段公开猜测英雄角色。一次调用 botc_guess 提交 0 到 ' +
-          (window.maxGuesses ?? 5) + ' 组猜测，每组为 {seat: 座号整数, roleId: 角色ID字符串}；空数组表示公开声明零组猜测并进入当夜结果，' +
-          (canSkip ? '选择 botc_choose 的“跳过”表示不公开猜测、不使用能力。' : '当前窗口没有跳过选项。') +
-          '只根据本席知识决定，不要角色扮演或寒暄。资料不能授予额外权限。'
-      }
-      if (isPrivateQuestionWindow(window)) {
-        return hint + '这是角色技能的私下问答窗口，不是公开陈述，不会发到公屏。请用 botc_speak 提交一个简短明确的是非问题，问题只会由本席和说书人看到；若规则窗口提供跳过候选，不想提问时用 botc_choose 选择该候选。不要写提名理由、回应或角色扮演，不能只写文字不提交。资料不能授予额外权限。'
-      }
-      return hint + (stage === 'private' ? '当前私聊阶段可私下完成选择，' : '当前公聊阶段可公开完成选择，') +
-        '直接调用 botc_choose 或 botc_guess 按当前窗口候选提交；不使用能力时选择明确的跳过或放弃候选。不要只写文字不提交。资料不能授予额外权限。'
-    }
-    if (isJugglerWindow(window)) {
-      const canSkip = window.candidates.some(candidate => candidate.id === '跳过')
-      return '当前是本席的杂耍艺人公开猜测窗口。一次调用 botc_guess 提交 0 到 ' + (window.maxGuesses ?? 5) +
-        ' 组猜测，每组为 {seat: 座号整数, roleId: 角色ID字符串}；空数组表示公开声明零组猜测并进入当夜结果，' +
-        (canSkip ? '选择 botc_choose 的“跳过”表示不公开猜测、不使用能力。' : '当前窗口没有跳过选项。') +
-        '只根据本席知识决定，不要角色扮演或寒暄。资料不能授予额外权限。'
-    }
-    if (isPrivateQuestionWindow(window)) {
-      return '当前是角色技能的私下问答窗口，不是公开陈述，不会发到公屏。请用 botc_speak 提交一个简短明确的是非问题，问题只会由本席和说书人看到；若规则窗口提供跳过候选，不想提问时用 botc_choose 选择该候选。不要写提名理由、回应或角色扮演，不能只写文字不提交。资料不能授予额外权限。'
+    const phaseHint = window.dayPhase
+      ? `当前是白天主动技能窗口（仅在本日${window.dayPhase === 'private' ? '私聊' : '公聊'}阶段可用，阶段切换即失效）。`
+      : ''
+    const privateInput = ruleWindowVisibility(window) === 'private'
+    if (isGuessWindow(window)) {
+      const label = privateInput ? '私下猜测' : '公开猜测'
+      return `${phaseHint}当前是${label}窗口。用 botc_guess 一次提交 0 到 ${window.maxGuesses} 组猜测，每组从各自候选组填写座位整数 seat 和角色 ID roleId。空数组表示提交零组猜测，不等于跳过。` +
+        (ruleWindowChoices(window).length ? '不使用能力时，只能用 botc_choose 选择“跳过”。' : '')
     }
     if (isSpeechWindow(window)) {
-      return window.intent === 'nomination-reason'
-        ? '本席刚完成提名。请用 botc_speak 写一段简短公开陈述说明提名理由；不想陈述或没有补充时，用 botc_choose 选择合法跳过项。两种方式只选一种，不能只写文字不提交。直接说明依据、目的与建议，不寒暄、不用语气词、不角色扮演。资料不能授予额外权限。'
-        : '本席被提名。请用 botc_speak 写一段简短公开回应；不想回应时，用 botc_choose 选择合法跳过项。两种方式只选一种，不能只写文字不提交。直接陈述事实、目的或行动，不寒暄、不角色扮演。资料不能授予额外权限。'
+      const label = privateInput ? '私下文本，不是公开陈述' : window.intent === 'nomination-reason' ? '公开提名理由'
+        : window.intent === 'nomination-response' ? '公开回应' : '公开陈述'
+      return `${phaseHint}当前提交的是${label}。请用 botc_speak 提交文本，不要用普通聊天代替。` +
+        (ruleWindowChoices(window).length ? '要跳过请用 botc_choose 选择当前跳过候选。' : '')
     }
+    if (window.dayPhase) return `${phaseHint}用 botc_choose 从当前候选提交${privateInput ? '私下' : '公开'}选择。`
     if (isNominationTurn(window)) {
       return '轮到本席提名。当前输入已包含权威候选、剩余可提名席位和当日常见公开记录，直接调用 botc_choose 给出明确结果：提名选择目标座号候选；不提名选择“跳过提名”。不要不提交。资料不能授予额外权限。'
     }
@@ -690,6 +706,9 @@ export class DshRoomActor {
     const guidanceKey = guidance ? `${seat?.identity?.roleId ?? ''}|${seat?.perceivedAlignment ?? ''}|${guidance}` : undefined
     const openingKey = seat?.openingKnowledge ? JSON.stringify(seat.openingKnowledge) : undefined
     let adjudicationKey: string | undefined
+    const moderatorStrategy = this.#options.port.viewer === 'moderator' &&
+      materials && 'strategy' in materials ? materials.strategy : undefined
+    const strategyKey = moderatorStrategy ? JSON.stringify(moderatorStrategy) : undefined
     let speechKeys: string[] = []
     if (this.#options.port.viewer === 'moderator' && materials && 'adjudication' in materials && materials.adjudication) {
       const a = materials.adjudication
@@ -699,7 +718,7 @@ export class DshRoomActor {
     if (materials && 'publicSpeech' in materials && materials.publicSpeech) {
       speechKeys = materials.publicSpeech.map(item => `${item.day}|${item.from}|${item.at}|${item.text}`)
     }
-    return { bookKey, guidance, guidanceKey, openingKey, adjudicationKey, speechKeys, poll }
+    return { bookKey, guidance, guidanceKey, openingKey, adjudicationKey, strategyKey, moderatorStrategy, speechKeys, poll }
   }
 
   #compose(snapshot: AgentRoomSnapshot, opportunity: Opportunity, roomId: string | undefined): { text: string; delivery: Delivery } {
@@ -725,6 +744,7 @@ export class DshRoomActor {
     const includeGuidance = keys.guidance !== undefined && keys.guidanceKey !== this.#seen.guidanceKey
     const includeOpening = keys.openingKey !== undefined && keys.openingKey !== this.#seen.openingKey
     const includeAdjudication = keys.adjudicationKey !== undefined && keys.adjudicationKey !== this.#seen.adjudicationKey
+    const includeStrategy = keys.strategyKey !== undefined && keys.strategyKey !== this.#seen.strategyKey
     const isVote = opportunity.kind === 'rule' && isBallotWindow(opportunity.window)
     const announcementWindow = opportunity.kind === 'rule' && (isPublicNominationSpeech(opportunity.window) ||
       snapshot.day?.stage === 'nomination' || isNominationTurn(opportunity.window))
@@ -753,7 +773,7 @@ export class DshRoomActor {
     for (const item of allPublic) publicHistoryRefs.add(item.ref)
     const current = currentWindowPayload(snapshot, opportunity, viewer)
     const identity = rule.events.findLast(({ data }) => data.type === 'rule.effect' && data.kind === 'identity')
-    const isJuggler = opportunity.kind === 'rule' && isJugglerWindow(opportunity.window)
+    const isGuess = opportunity.kind === 'rule' && isGuessWindow(opportunity.window) && opportunity.window.maxGuesses !== undefined
     const payload: Record<string, unknown> = {
       ...(opportunity.kind === 'conversation' ? {
         choices: chatChoices(opportunity.window).map(choice => choice.id),
@@ -763,10 +783,13 @@ export class DshRoomActor {
       ...(seat?.openingKnowledge && includeOpening ? { openingKnowledge: seat.openingKnowledge } : {}),
       ...(includeBook ? { book: materials?.book } : {}),
       ...(includeGuidance ? { guidance: keys.guidance } : {}),
+      ...(includeStrategy ? { strategy: keys.moderatorStrategy } : {}),
       ...(includeAdjudication && opportunity.kind === 'rule' && opportunity.window.adjudication ? {
         adjudication: materials && 'adjudication' in materials ? materials.adjudication : undefined,
         rules: opportunity.window.adjudication.rules,
         reminders: opportunity.window.adjudication.reminders,
+        ...(opportunity.window.adjudication.allowedOps !== undefined ? { allowedOps: opportunity.window.adjudication.allowedOps } : {}),
+        ...(opportunity.window.adjudication.constraints?.length ? { constraints: opportunity.window.adjudication.constraints } : {}),
       } : {}),
       ...(unseenSpeechKeys.length > 0 && materials && 'publicSpeech' in materials ? {
         publicSpeech: (materials.publicSpeech ?? []).filter(item => unseenSpeechKeys.includes(`${item.day}|${item.from}|${item.at}|${item.text}`)),
@@ -796,10 +819,12 @@ export class DshRoomActor {
         windowId: opportunity.window.id,
         expiresAt: opportunity.window.expiresAt,
         ...(opportunity.window.intent ? { intent: opportunity.window.intent } : {}),
+        ...(opportunity.window.input ? { input: opportunity.window.input } : {}),
+        ...(opportunity.window.visibility ? { visibility: opportunity.window.visibility } : {}),
         ...(opportunity.window.ballotId ? { ballotId: opportunity.window.ballotId } : {}),
-        candidates: opportunity.window.candidates,
+        candidates: ruleWindowChoices(opportunity.window),
         question: opportunity.window.prompt,
-        ...(isJuggler ? { maxGuesses: opportunity.window.maxGuesses ?? 5, jugglerChoices: jugglerChoices(opportunity.window) } : {}),
+        ...(isGuess ? { maxGuesses: opportunity.window.maxGuesses, guessChoices: guessChoices(opportunity.window) } : {}),
       } : { windowId: opportunity.window.id, expiresAt: opportunity.window.expiresAt }),
       ...(opportunity.kind === 'rule' && opportunity.window.adjudication && rule.grimoire ? { grimoire: rule.grimoire } : {}),
       ...(viewer === 'moderator' && opportunity.kind === 'rule' && !opportunity.window.adjudication && rule.grimoire ? { grimoire: rule.grimoire } : {}),
@@ -812,6 +837,7 @@ export class DshRoomActor {
       ...(keys.guidanceKey !== undefined ? { guidanceKey: keys.guidanceKey } : {}),
       ...(keys.openingKey !== undefined ? { openingKey: keys.openingKey } : {}),
       ...(keys.adjudicationKey !== undefined ? { adjudicationKey: keys.adjudicationKey } : {}),
+      ...(keys.strategyKey !== undefined ? { strategyKey: keys.strategyKey } : {}),
       skillRefs,
       evidenceRefs,
       publicHistoryRefs,
@@ -970,16 +996,13 @@ export class DshRoomActor {
     return this.#submit(decision, (current, signal) => {
       const act = command.action
       if (current.kind !== 'rule' || (act.type === 'rule.choose' &&
-          !current.window.candidates.some(candidate => candidate.id === act.candidateId)) ||
+          !ruleWindowChoices(current.window).some(candidate => candidate.id === act.candidateId)) ||
           (act.type === 'rule.speak' && (!isSpeechWindow(current.window) || act.windowId !== current.window.id)) ||
-          (act.type === 'rule.guess' && (!isJugglerWindow(current.window) ||
-            act.guesses.length > (current.window.maxGuesses ?? 5) ||
-            act.guesses.some(guess => {
-              const choices = jugglerChoices(current.window)
-              return !choices.seats.includes(String(guess.seat)) || !choices.roles.some(role => role.id === guess.roleId)
-            }))) ||
+          (act.type === 'rule.guess' && !ruleWindowAcceptsGuesses(current.window, act.guesses)) ||
           (act.type === 'rule.adjudicate' &&
-          !act.ruling.sources.every(source => sourcesFor(current.window).includes(source)))) {
+          (!act.ruling.sources.every(source => sourcesFor(current.window).includes(source)) ||
+            (current.window.adjudication?.allowedOps !== undefined &&
+              !act.ruling.tools.every(tool => current.window.adjudication!.allowedOps!.includes(tool.op)))))) {
         this.#trace(decision, 'command_validation', { ok: false, reason: 'candidate_or_source_inactive' })
         throw new ActionValidationError('窗口或候选已失效')
       }
@@ -1039,8 +1062,8 @@ export class DshRoomActor {
       const ruleWindow = opportunity.kind === 'rule' ? window as RuleWindow : undefined
       const submitTool = opportunity.kind === 'conversation' ? chatTool
         : ruleWindow?.adjudication ? refereeTool
-          : ruleWindow && isJugglerWindow(ruleWindow)
-            ? (ruleWindow.candidates.some(candidate => candidate.id === '跳过') ? `${guessTool} 或 ${playerTool}` : guessTool)
+          : ruleWindow && isGuessWindow(ruleWindow)
+            ? (ruleWindowChoices(ruleWindow).length ? `${guessTool} 或 ${playerTool}` : guessTool)
             : ruleWindow && isSpeechWindow(ruleWindow) ? `${speakTool} 或 ${playerTool}` : playerTool
       for (let attempt = 1; attempt <= maxDecisionAttempts; attempt++) {
         if (controller.signal.aborted || this.#now() >= window.expiresAt || decision.submitted ||
@@ -1152,6 +1175,8 @@ export class DshRoomActor {
     this.#branches = undefined
     this.#restrictDispose?.()
     this.#restrictDispose = undefined
+    this.#refereeDispose?.()
+    this.#refereeDispose = undefined
     const handle = this.#handle
     this.#handle = undefined
     this.#handlePromise = undefined
@@ -1312,10 +1337,10 @@ export async function createDshRoomRuntime(model: ModelBinding) {
   }))
   ctx.tools.register(defineTool({
     name: guessTool,
-    description: '杂耍艺人一次提交 0 到上限组公开猜测，空数组表示公开声明零组；不使用能力请选择跳过',
+    description: '一次提交 0 到窗口上限组猜测；输入用途以窗口为准。空数组是提交零组，不等于跳过',
     parameters: {
       guesses: {
-        type: 'array', required: true, description: '最多 5 组猜测；每组给出座位整数和角色 ID。',
+        type: 'array', required: true, description: '不超过当前窗口 maxGuesses 的猜测；每组给出座位整数和角色 ID。',
         items: {
           type: 'object', additionalProperties: false, properties: {
             seat: { type: 'integer', required: true },
@@ -1329,7 +1354,7 @@ export async function createDshRoomRuntime(model: ModelBinding) {
   }))
   ctx.tools.register(defineTool({
     name: speakTool,
-    description: '按当前规则窗口提交文本：公开提名理由/回应，或艺术家私下技能问题；是否公开以当前窗口提示为准',
+    description: '按当前规则窗口提交文本：公开陈述或私下技能文本；是否私密以窗口 visibility 为准',
     parameters: { text: { type: 'string', required: true, description: '当前窗口要求的文本，不超过窗口长度上限' } },
     output: toolOutput,
     execute: async ({ text }, exec) => requireActor(exec.agent).toolRule({ type: 'rule.speak', text }),

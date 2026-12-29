@@ -34,13 +34,13 @@ test('真实首夜锚点：哲学家复制的更早顺位能力必须在邪恶�
   ]
   const parsed = parseScriptJson(JSON.stringify(definitions.map(item => ({ ...item, ability: '测试规则' }))))
   assert(parsed.ok)
-  const philosopher = role('3_63', {
+  const philosopher = { ...role('3_63', {
     firstNight: [
       { op: 'choose', actor, candidates: ['r3'], save: 'copy', timeoutMs: 10_000 },
       { op: 'ability', target: actor, role: get('copy') },
       { op: 'schedule', target: actor, hook: 'firstNight' },
     ],
-  })
+  }), firstNightSlot: 'beforeMinion' as const, acquiredNightStart: true as const }
   const acted = (id: string): RoleMechanism => role(id, { firstNight: [emit(`acted-${id}`, actor)] })
   const rules: MechanismRules = {
     format: 'mechanism-rules/1', scriptDigest: mechanismScriptDigest(parsed.document),
@@ -61,6 +61,18 @@ test('真实首夜锚点：哲学家复制的更早顺位能力必须在邪恶�
   assert(pick, '哲学家首夜应收到选角窗口')
   assert(match.dispatch(1, { requestId: 'copy-r3', epoch: 0,
     action: { type: 'rule.choose', windowId: pick.id, candidateId: 'r3' } }, 1).ok)
+  const remainingBluffs = ['r3', 'x', 'y', 'z']
+  const pickedBluffs: string[] = []
+  for (let pick = 0; pick < 3; pick++) {
+    const choice = match.pendingWindow
+    assert(choice && choice.actor === 'moderator' && !choice.adjudication, '恶魔伪装应逐个交给私密主持选择')
+    assert.deepEqual(choice.candidates.map(candidate => candidate.id).sort(), [...remainingBluffs].sort())
+    const chosen = remainingBluffs.shift()!
+    pickedBluffs.push(chosen)
+    assert(match.dispatch('moderator', { requestId: `bluff-${pick}`, epoch: 0,
+      action: { type: 'rule.choose', windowId: choice.id, candidateId: chosen } }, 1).ok)
+  }
+  assert.equal(new Set(pickedBluffs).size, 3, '三次伪装选择互不重复')
   const kinds = match.view('moderator', 1).events.flatMap(event => event.data.type === 'rule.effect' ? [event.data.kind] : [])
   const evilTeam = kinds.indexOf('evil-team')
   const evilBluffs = kinds.indexOf('evil-bluffs')

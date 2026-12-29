@@ -25,6 +25,7 @@ export type GrimoireTool =
   | { op: 'kill'; target: number; cause: 'demon' | 'execution' | 'ability' | 'unpreventable' }
   | { op: 'revive'; target: number; resetAbility: boolean }
   | { op: 'death'; prevent: boolean; target: number }
+  | { op: 'suppressDeaths'; suppressDemon: boolean }
   | { op: 'vote'; target: number; counts: boolean }
   | { op: 'nomination'; cancel: boolean }
   | { op: 'schedule'; target: number; hook: 'firstNight' | 'night' | 'day' }
@@ -66,13 +67,20 @@ export interface NominationContext {
   nominated: readonly number[]
 }
 
+export type RuleWindowInput = 'choose' | 'speak' | 'guess'
+export type RuleWindowVisibility = 'private' | 'public'
+
 export interface RuleWindow {
   id: string
   actor: RuleViewer
   expiresAt: number
   prompt?: string
+  /** 通用输入类型：候选选择、文本输入或结构化座位/角色猜测；决定复用哪种既有规则动作。 */
+  input?: RuleWindowInput
+  /** 输入以私下或公开方式呈现；不改变窗口、回执或规则事件的投影受众。 */
+  visibility?: RuleWindowVisibility
   /** 机制步骤的可选结构化用途，避免房间层依赖展示文案判断窗口职责。 */
-  intent?: 'open-nominations' | 'nomination-turn' | 'nomination-reason' | 'nomination-response' | 'ballot-intent' | 'ballot-confirm' | 'juggler-guesses' | 'artist-question'
+  intent?: 'open-nominations' | 'nomination-turn' | 'nomination-reason' | 'nomination-response' | 'ballot-intent' | 'ballot-confirm'
   /** 白天主动技能所属阶段；房间只在对应阶段向本席展示并允许提交。 */
   dayPhase?: 'private' | 'public'
   /** 同一次正常提名投票的稳定标识；意向和按座次确认窗口共用。 */
@@ -83,9 +91,13 @@ export interface RuleWindow {
   nomination?: NominationContext
   /** 通用猜测窗口最多允许的组数；用于一次提交的多组猜测。 */
   maxGuesses?: number
+  /** 通用猜测窗口允许的座位候选 ID（显式分组，不从其他 ID 形态推断）。 */
+  guessSeats?: readonly string[]
+  /** 通用猜测窗口允许的角色候选 ID（显式分组，不从其他 ID 形态推断）。 */
+  guessRoles?: readonly string[]
   /** 引擎内部等待计时窗，不向普通或主持视图暴露。 */
   timer?: true
-  /** 本窗接受 rule.speak 公开陈述（另有 skip 候选），不接受普通选择作为投票。 */
+  /** 旧字段：本窗接受 rule.speak（另有 skip 候选）；新窗口以 input:'speak' 与 visibility 声明。 */
   speech?: true
   /** 陈述正文长度上限（按 Unicode 字符计）。 */
   maxLength?: number
@@ -99,6 +111,42 @@ export interface RuleWindow {
     sources?: readonly string[]
     /** 本钩子需要核查公聊时，由规则声明取证席位范围及是否取前一日。 */
     publicSpeech?: PublicSpeechRule
+    /** 当前窗口允许提交的工具操作；缺省表示旧窗口未声明，保持全部旧操作，但 suppressDeaths 必须显式声明。 */
+    allowedOps?: readonly GrimoireTool['op'][]
+    /** 当前窗口生效的裁定约束说明；越权与条件仍由引擎校验拒绝。 */
+    constraints?: readonly string[]
+  }
+}
+
+export function ruleWindowInput(window: Pick<RuleWindow, 'input'>): RuleWindowInput {
+  return window.input ?? 'choose'
+}
+
+export function ruleWindowVisibility(window: Pick<RuleWindow, 'visibility'>): RuleWindowVisibility {
+  return window.visibility ?? 'public'
+}
+
+/** 猜测窗口的混合候选表还包含展示数据，只有显式跳过可以作为普通选择。 */
+export function ruleWindowChoices(window: RuleWindow): readonly RuleCandidate[] {
+  if (ruleWindowInput(window) !== 'guess') return window.candidates
+  const skip = window.candidates.find(candidate => candidate.id === '跳过')
+  return skip ? [{ id: skip.id, label: '跳过' }] : []
+}
+
+export const maxRuleGuesses = 20
+
+export function ruleWindowAcceptsGuesses(window: RuleWindow, guesses: readonly RuleGuess[]): boolean {
+  return ruleWindowInput(window) === 'guess' && window.maxGuesses !== undefined &&
+    guesses.length <= window.maxGuesses && guesses.every(({ seat, roleId }) =>
+      window.guessSeats?.includes(String(seat)) && window.guessRoles?.includes(roleId))
+}
+
+export function ruleWindowGuessGroups(window: Pick<RuleWindow, 'candidates' | 'guessSeats' | 'guessRoles'>) {
+  const seatIds = new Set(window.guessSeats ?? [])
+  const roleIds = new Set(window.guessRoles ?? [])
+  return {
+    seats: window.candidates.filter(candidate => seatIds.has(candidate.id)),
+    roles: window.candidates.filter(candidate => roleIds.has(candidate.id)),
   }
 }
 
@@ -179,7 +227,7 @@ export function parseRuleCommand(value: unknown): RuleCommand | null {
     return { requestId, epoch, action: { type: 'rule.speak', windowId: action.windowId, text: action.text.trim() } }
   }
   if (action.type === 'rule.guess' && hasOnly(action, 'type', 'windowId', 'guesses') &&
-      isRuleId(action.windowId) && Array.isArray(action.guesses) && action.guesses.length <= 5 &&
+      isRuleId(action.windowId) && Array.isArray(action.guesses) && action.guesses.length <= maxRuleGuesses &&
       action.guesses.every(item => isRecord(item) && hasOnly(item, 'seat', 'roleId') &&
         seat(item.seat) && isRuleId(item.roleId))) {
     return { requestId, epoch, action: { type: 'rule.guess', windowId: action.windowId,
@@ -228,6 +276,7 @@ function tool(value: unknown): value is GrimoireTool {
     case 'kill': return hasOnly(value, 'op', 'target', 'cause') && seat(value.target) && oneOf(value.cause, ['demon', 'execution', 'ability', 'unpreventable'])
     case 'revive': return hasOnly(value, 'op', 'target', 'resetAbility') && seat(value.target) && typeof value.resetAbility === 'boolean'
     case 'death': return hasOnly(value, 'op', 'prevent', 'target') && typeof value.prevent === 'boolean' && seat(value.target)
+    case 'suppressDeaths': return hasOnly(value, 'op', 'suppressDemon') && typeof value.suppressDemon === 'boolean'
     case 'vote': return hasOnly(value, 'op', 'target', 'counts') && seat(value.target) && typeof value.counts === 'boolean'
     case 'nomination': return hasOnly(value, 'op', 'cancel') && typeof value.cancel === 'boolean'
     case 'schedule': return hasOnly(value, 'op', 'target', 'hook') && seat(value.target) && oneOf(value.hook, ['firstNight', 'night', 'day'])

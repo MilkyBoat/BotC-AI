@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
+import { readFileSync } from 'node:fs'
 import { parseScriptJson } from '../../script-format/src/index.ts'
+import type { ScriptDocument } from '../../script-format/src/index.ts'
 import { createMechanismModule } from '../src/mechanism-rules.ts'
-import { expectedCounts, randomLineup, seededRandom } from '../src/random-lineup.ts'
+import { assertLineup, expectedCounts, randomLineup, seededRandom, setupCountOptions } from '../src/random-lineup.ts'
 import { readRoleLibrary, rulesForScript } from '../src/role-library.ts'
 import { RuleMatch } from '../src/rule-match.ts'
 
@@ -12,30 +14,111 @@ const sau = parseScriptJson(await readFile(new URL('../../../data/script/%23梦�
 assert(sau.ok)
 const VIGOR = '3_50'
 const script = sau.document
-const other = script.roles.find(role => role.id !== VIGOR)!.id
+const team = (role: { source: unknown }) => typeof role.source === 'object' && role.source !== null ? String((role.source as { team?: unknown }).team ?? '') : ''
 
-test('亡骨魔的 -1 外来者在抽签时调整人数，无外来者可减时不补镇民', () => {
-  assert.deepEqual(expectedCounts(script, [VIGOR, other], 11, 0), { townsfolk: 8, outsider: 0, minion: 2, demon: 1 })
-  assert.deepEqual(expectedCounts(script, [VIGOR, other], 12, 0), { townsfolk: 8, outsider: 1, minion: 2, demon: 1 })
-  assert.deepEqual(expectedCounts(script, [VIGOR, other], 10, 0), { townsfolk: 7, outsider: 0, minion: 2, demon: 1 })
-  assert.deepEqual(expectedCounts(script, [other], 10, 0), { townsfolk: 7, outsider: 0, minion: 2, demon: 1 })
+const idsByTeam = (script: ScriptDocument, teamName: string) =>
+  script.roles.filter(role => team(role) === teamName).map(role => role.id)
+const dealFrom = (script: ScriptDocument, full: { townsfolk: number; outsider: number; minion: number; demon: number }, replace: { team: string; position?: number; id?: string } = { team: '' }) => {
+  const list = [
+    ...idsByTeam(script, 'townsfolk').slice(0, full.townsfolk),
+    ...idsByTeam(script, 'outsider').slice(0, full.outsider),
+    ...idsByTeam(script, 'minion').slice(0, full.minion),
+    ...idsByTeam(script, 'demon').slice(0, full.demon),
+  ]
+  if (replace.id) {
+    const offset = ({ townsfolk: 0, outsider: full.townsfolk, minion: full.townsfolk + full.outsider, demon: full.townsfolk + full.outsider + full.minion } as Record<string, number>)[replace.team]!
+    list[offset + (replace.position ?? 0)] = replace.id
+  }
+  return list
+}
+
+test('外来者增减声明来自导入注记，固定减法无外来者可减时停在 0 且不补镇民', () => {
+  const drain = script.roles.find(role => role.id === VIGOR)!
+  const baron = script.roles.find(role => role.id === '3_51')!
+  assert.deepEqual(drain.setupModifiers, [{ team: 'outsider', deltas: [-1] }])
+  assert.deepEqual(baron.setupModifiers, [{ team: 'outsider', deltas: [1] }])
+  const withOutsider = dealFrom(script, { townsfolk: 8, outsider: 0, minion: 2, demon: 1 }, { team: 'demon', id: VIGOR })
+  assert.equal(new Set(withOutsider).size, 11)
+  assert.deepEqual(expectedCounts(script, withOutsider), [{ townsfolk: 8, outsider: 0, minion: 2, demon: 1 }])
+  assert.doesNotThrow(() => assertLineup(script, withOutsider))
+  const noOutsider = dealFrom(script, { townsfolk: 7, outsider: 1, minion: 2, demon: 1 }, { team: 'demon', id: VIGOR })
+  assert.deepEqual(expectedCounts(script, noOutsider), [{ townsfolk: 8, outsider: 0, minion: 2, demon: 1 }])
+  const extra = dealFrom(script, { townsfolk: 7, outsider: 1, minion: 2, demon: 1 }, { team: 'demon', id: '3_51' })
+  assert.deepEqual(expectedCounts(script, extra), [{ townsfolk: 6, outsider: 2, minion: 2, demon: 1 }])
+  assert.throws(() => assertLineup(script, extra), /人数不符合配置要求/)
 })
 
-test('含亡骨魔的随机阵容通过人数校验且不被抽签压成负数', () => {
-  const base: Record<number, number> = { 7: 0, 8: 1, 9: 2, 10: 0, 11: 1, 12: 2, 13: 0, 14: 1, 15: 2 }
-  let seen = 0
-  for (let count = 7; count <= 15; count++) {
-    for (let seed = 1; seed <= 40; seed++) {
-      const lineup = randomLineup(script, count, seededRandom(seed))
-      assert(!lineup.deal.some(id => !script.roles.some(role => role.id === id)))
-      if (!lineup.deal.includes(VIGOR)) continue
-      seen++
-      assert.equal(lineup.counts.outsider, Math.max(0, base[count]! - 1), `count=${count} seed=${seed}`)
-      assert.equal(lineup.counts.townsfolk + lineup.counts.outsider + lineup.counts.minion + lineup.counts.demon, count)
-      assert.equal(lineup.deal.filter(id => script.roles.find(role => role.id === id)?.source && (script.roles.find(role => role.id === id)!.source as { team?: string }).team === 'outsider').length, lineup.counts.outsider)
-    }
+test('人数配置与角色排列无关：固定减法与可选加一换序结果一致', () => {
+  const script = parseScriptJson(JSON.stringify([
+    { id: 'fixed-minus', name: '固定减', team: 'demon', ability: '固定减少。[ -1 外来者 ]' },
+    { id: 'choice-plus', name: '可选加', team: 'minion', ability: '可选增加。[+1 外来者]' },
+    { id: 'd', name: '恶魔', team: 'demon', ability: '无' },
+    ...Array.from({ length: 10 }, (_, index) => ({ id: `t${index}`, name: `镇${index}`, team: 'townsfolk', ability: '无' })),
+    ...Array.from({ length: 6 }, (_, index) => ({ id: `o${index}`, name: `外${index}`, team: 'outsider', ability: '无' })),
+    { id: 'm2', name: '爪牙', team: 'minion', ability: '无' },
+  ]))
+  assert(script.ok)
+  const roles = script.document.roles
+  const a = roles.find(role => role.id === 'fixed-minus')!
+  const b = roles.find(role => role.id === 'choice-plus')!
+  assert.deepEqual(setupCountOptions(8, [a, b]), setupCountOptions(8, [b, a]), '换角色顺序不改变合法人数')
+  assert.deepEqual(setupCountOptions(8, [a]), [{ townsfolk: 6, outsider: 0, minion: 1, demon: 1 }])
+  assert.deepEqual(setupCountOptions(10, [a]), [{ townsfolk: 7, outsider: 0, minion: 2, demon: 1 }], '基础外来者为 0 时固定 -1 授权停在 0')
+  const deal = ['fixed-minus', 'choice-plus', 't0', 't1', 't2', 't3', 't4', 'o0']
+  assert.equal(deal.length, 8)
+  assert.deepEqual(expectedCounts(script.document, deal), [{ townsfolk: 5, outsider: 1, minion: 1, demon: 1 }])
+  assert.deepEqual(expectedCounts(script.document, [...deal].reverse()), expectedCounts(script.document, deal))
+  assert.doesNotThrow(() => assertLineup(script.document, deal))
+  const shuffleOrder = ['o0', 't0', 'choice-plus', 't1', 't2', 'fixed-minus', 't3', 't4']
+  assert.doesNotThrow(() => assertLineup(script.document, shuffleOrder), '同一角色集合换座位后仍合法')
+  const onlyFixed = ['fixed-minus', 'm2', 't0', 't1', 't2', 't3', 't4', 'o0']
+  assert.equal(onlyFixed.length, 8)
+  assert.equal(expectedCounts(script.document, onlyFixed)[0]?.outsider, 0, '固定负值与可选负值不同：固定负值无可减时允许停在 0')
+})
+
+test('教父只声明 ±1，不补 0；抽签枚举合法选项，负数不截断，零外来者不是全局禁令', () => {
+  const bmr = parseScriptJson(readFileSync(new URL('../../../data/script/%23黯月初升.json', import.meta.url), 'utf8'))
+  assert(bmr.ok)
+  const godfather = bmr.document.roles.find(role => role.id === '2_30')!
+  assert.deepEqual(godfather.setupModifiers, [{ team: 'outsider', deltas: [-1, 1] }])
+  assert.deepEqual(setupCountOptions(10, [godfather]), [{ townsfolk: 6, outsider: 1, minion: 2, demon: 1 }])
+  assert.deepEqual(setupCountOptions(11, [godfather]).map(option => option.outsider).sort(), [0, 2])
+  const deal = (outsiders: number, count: number) =>
+    dealFrom(bmr.document, { townsfolk: count - 3 - outsiders, outsider: outsiders,
+      minion: count >= 10 ? 2 : 1, demon: 1 }, { team: 'minion', id: '2_30' })
+  assert.throws(() => assertLineup(bmr.document, deal(0, 10)), /人数不符合配置要求/)
+  assert.throws(() => assertLineup(bmr.document, deal(2, 10)), /人数不符合配置要求/)
+  assert.doesNotThrow(() => assertLineup(bmr.document, deal(1, 10)))
+  assert.doesNotThrow(() => assertLineup(bmr.document, deal(0, 11)))
+  assert.doesNotThrow(() => assertLineup(bmr.document, deal(2, 11)))
+  let seenZero = false, seenTwo = false
+  for (let seed = 1; seed <= 80; seed++) {
+    const a = randomLineup(bmr.document, 11, seededRandom(seed))
+    if (!a.deal.includes('2_30')) continue
+    if (a.counts.outsider === 0) seenZero = true
+    if (a.counts.outsider === 2) seenTwo = true
+    assert(a.counts.outsider === 0 || a.counts.outsider === 2)
   }
-  assert(seen > 0, '随机抽签应覆盖到亡骨魔')
+  assert(seenZero && seenTwo)
+})
+
+test('多变更各自独立枚举；不支持的人数类别明确报错，不按角色名分支', () => {
+  const script = parseScriptJson(JSON.stringify([
+    { id: 'm-one', name: '甲', team: 'minion', ability: '开局变化。[+1 外来者][-1 外来者]' },
+    { id: 'd', name: '恶魔', team: 'demon', ability: '无' },
+    ...Array.from({ length: 12 }, (_, index) => ({ id: `t${index}`, name: `镇${index}`, team: 'townsfolk', ability: '无' })),
+    ...Array.from({ length: 10 }, (_, index) => ({ id: `o${index}`, name: `外${index}`, team: 'outsider', ability: '无' })),
+    { id: 'm2', name: '爪牙', team: 'minion', ability: '无' },
+  ]))
+  assert(script.ok)
+  const role = script.document.roles.find(role => role.id === 'm-one')!
+  assert.deepEqual(role.setupModifiers, [{ team: 'outsider', deltas: [1] }, { team: 'outsider', deltas: [-1] }])
+  const deity = randomLineup(script.document, 8, seededRandom(3))
+  assert.equal(deity.deal.length, 8)
+  assert.deepEqual(assertLineup(script.document, deity.deal), deity.counts)
+  const invalid = parseScriptJson(JSON.stringify([{ id: 'bad', name: '坏', team: 'minion', ability: '。[+1 镇民]' }]))
+  assert.equal(invalid.ok, false)
+  assert.match(!invalid.ok ? invalid.issues[0]!.message : '', /暂不支持镇民人数变更/)
 })
 
 test('亡骨魔没有 setup 裁定窗口，发牌后无法用裁定把爪牙换角色', () => {

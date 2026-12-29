@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import type { RuleEffectEvent } from '../../../packages/contracts/src/rules.ts'
+import { ruleWindowChoices, ruleWindowGuessGroups, ruleWindowInput, ruleWindowVisibility } from '../../../packages/contracts/src/rules.ts'
+import type { RuleEffectEvent, RuleGuess } from '../../../packages/contracts/src/rules.ts'
 import type { TableEvent, TableView } from '../../../packages/contracts/src/table.ts'
 import type { Submit } from './app.tsx'
 import { ruleEventLine, tableEventLine } from './table-events.ts'
@@ -180,10 +181,20 @@ function RuleWindowCard({ window: item, disabled, submit }: {
   submit: Submit
 }) {
   const [text, setText] = useState('')
+  const [guesses, setGuesses] = useState<RuleGuess[]>([])
+  const input = ruleWindowInput(item)
+  const visibility = ruleWindowVisibility(item)
   const isReason = item.intent === 'nomination-reason'
   const isResponse = item.intent === 'nomination-response'
   const isIntent = item.intent === 'ballot-intent'
   const isConfirm = item.intent === 'ballot-confirm'
+  const privateInput = visibility === 'private'
+  const isPrivateText = input === 'speak' && privateInput
+  const guessLabel = privateInput ? '私下猜测' : '公开猜测'
+  const groups = ruleWindowGuessGroups(item)
+  const seatChoices = groups.seats
+  const roleChoices = groups.roles
+  const maxGuesses = item.maxGuesses ?? 0
   async function speak(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const content = text.trim()
@@ -191,31 +202,70 @@ function RuleWindowCard({ window: item, disabled, submit }: {
     const ok = await submit({ type: 'rule.speak', windowId: item.id, text: content })
     if (ok) setText('')
   }
+  async function guess() {
+    if (disabled) return
+    const ok = await submit({ type: 'rule.guess', windowId: item.id, guesses })
+    if (ok) setGuesses([])
+  }
+  function updateGuess(index: number, patch: Partial<RuleGuess>) {
+    setGuesses(previous => previous.map((guess, current) => current === index ? { ...guess, ...patch } : guess))
+  }
+  const guessReady = guesses.every(guess => Number.isSafeInteger(guess.seat) && guess.seat > 0 && guess.roleId)
   return <div className="rule-window">
     {item.prompt && <strong>{item.prompt}</strong>}
     {isReason && <p className="seat-status">A 陈述 · 提名理由</p>}
     {isResponse && <p className="seat-status">B 回应 · 被提名者说明</p>}
     {isIntent && <p className="seat-status">公开意向投票 · 仅表示意向，不等于已上台或有效票</p>}
     {isConfirm && <p className="seat-status">顺时针确认 · 记入实际有效票</p>}
+    {isPrivateText && <p className="seat-status">私下文本 · 不通过公开聊天提交</p>}
+    {input === 'guess' && <p className="seat-status">{guessLabel} · 最多 {maxGuesses} 组</p>}
     <p className="seat-status">截止 {timeFormat.format(item.expiresAt)}</p>
-    {isReason || isResponse
+    {input === 'speak'
       ? <>
           <form className="compose-line" onSubmit={event => void speak(event)}>
-            <input aria-label={isReason ? '提名理由' : '被提名者回应'} maxLength={300}
-              value={text} onChange={({ target }) => setText(target.value)} />
-            <button type="submit" className="primary" disabled={disabled || !text.trim()}>提交发言</button>
+            <input aria-label={isReason ? '提名理由' : isResponse ? '被提名者回应' : isPrivateText ? '私下文本' : '陈述'}
+              maxLength={item.maxLength ?? 300} value={text} onChange={({ target }) => setText(target.value)} />
+            <button type="submit" className="primary" disabled={disabled || !text.trim()}>{isPrivateText ? '提交私下文本' : '提交发言'}</button>
           </form>
-          <div className="rule-options">
+          {item.candidates.length > 0 && <div className="rule-options">
             {item.candidates.map(candidate => <button key={candidate.id} disabled={disabled}
               onClick={() => void submit({ type: 'rule.choose', windowId: item.id, candidateId: candidate.id })}
               >{candidate.label}</button>)}
-          </div>
+          </div>}
         </>
-      : <div className="rule-options">
-          {item.candidates.map(candidate => <button key={candidate.id} disabled={disabled}
-            onClick={() => void submit({ type: 'rule.choose', windowId: item.id, candidateId: candidate.id })}
-            >{candidate.label}</button>)}
-        </div>}
+      : input === 'guess'
+        ? <>
+            {guesses.map((guess, index) => <div className="compose-line" key={index}>
+              <select aria-label={`第 ${index + 1} 组座位`} value={guess.seat || ''}
+                onChange={({ target }) => updateGuess(index, { seat: Number(target.value) })}>
+                <option value="">选择座位</option>
+                {seatChoices.map(candidate => <option key={candidate.id} value={candidate.id}>{candidate.label}</option>)}
+              </select>
+              <select aria-label={`第 ${index + 1} 组角色`} value={guess.roleId}
+                onChange={({ target }) => updateGuess(index, { roleId: target.value })}>
+                <option value="">选择角色</option>
+                {roleChoices.map(candidate => <option key={candidate.id} value={candidate.id}>{candidate.label}</option>)}
+              </select>
+              <button type="button" disabled={disabled} onClick={() => setGuesses(previous => previous.filter((_, current) => current !== index))}>移除</button>
+            </div>)}
+            <div className="rule-options">
+              {guesses.length < maxGuesses && <button type="button" disabled={disabled}
+                onClick={() => setGuesses(previous => [...previous, { seat: Number(seatChoices[0]?.id ?? 0), roleId: roleChoices[0]?.id ?? '' }])}>添加猜测</button>}
+              <button type="button" className="primary" disabled={disabled || !guessReady}
+                onClick={() => void guess()}>{guesses.length ? '提交猜测' : `提交零组${guessLabel}`}</button>
+            </div>
+            <div className="rule-options">
+              {ruleWindowChoices(item).map(candidate =>
+                <button key={candidate.id} disabled={disabled}
+                  onClick={() => void submit({ type: 'rule.choose', windowId: item.id, candidateId: candidate.id })}
+                  >{candidate.label}</button>)}
+            </div>
+          </>
+        : <div className="rule-options">
+            {item.candidates.map(candidate => <button key={candidate.id} disabled={disabled}
+              onClick={() => void submit({ type: 'rule.choose', windowId: item.id, candidateId: candidate.id })}
+              >{candidate.label}</button>)}
+          </div>}
   </div>
 }
 

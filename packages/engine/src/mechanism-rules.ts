@@ -6,7 +6,7 @@ import type { BallotContext, EffectExpiry, EffectPolicy, GrimoireTool, Json, Nom
 import type { ScriptDocument } from '../../script-format/src/index.ts'
 import { readRoleTiming } from '../../script-format/src/role-timing.ts'
 import { baseMechanismsSchema, mechanismRulesSchema } from './mechanism-schema.ts'
-import type { BaseMechanisms, Expression, Hook, JugglerGuess, MechanismRules, Step, Value } from './mechanism-schema.ts'
+import type { BaseMechanisms, Expression, Hook, HookCondition, JugglerGuess, MechanismRules, RoleMechanism, Step, ToolRule, Value } from './mechanism-schema.ts'
 import type { ModuleCoverageIssue, RuleModule, RuleTransition } from './rule-module.ts'
 
 const validator = new Ajv({ allowUnionTypes: true, allErrors: true })
@@ -98,6 +98,8 @@ interface Frame {
   role?: string
   /** 本帧执行的是复制到的自动角色步骤，不再走本席的裁定窗口。 */
   copied?: string
+  /** 模拟感知角色行动：无真实盘面效果。 */
+  simulated?: true
   hook?: Hook
   restore?: Map<string, Value>
   deathContext?: Map<string, Value>
@@ -161,6 +163,7 @@ interface State {
   /** 裁定继续窗口 → 所属技能会话 ID；首次提问的窗口 ID 即技能 ID。 */
   skillWindows: Map<string, string>
   abilities: Map<number, string>
+  opportunitiesOpened: Set<string>
   toolDepth: number
 }
 
@@ -269,17 +272,17 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
     if (!alive(state, effect.sourceSeat)) return false
     const next = new Set([...visiting, id])
     if (incapableFrom(state, effect.sourceSeat, next)) return false
-    const retain = vigorRetain.exec(id)
-    if (retain) {
-      const minion = Number(retain[1])
-      return teamOf(state, minion) === 'minion' && !incapableFrom(state, minion, next)
-    }
-    const poison = vigorPoison.exec(id)
-    if (poison) {
-      const minion = Number(poison[1])
-      const side = poison[2] === 'cw' ? 1 : -1
-      if (teamOf(state, minion) !== 'minion' || incapableFrom(state, minion, next)) return false
-      return nearestTownsfolk(state, minion, side) === effect.target
+    const found = effectRuleFor({ ...effect, id })
+    if (found?.rule.subjectTeam && found.rule.subjectGroup !== undefined) {
+      const subject = Number(found.match[found.rule.subjectGroup])
+      if (teamOf(state, subject) !== found.rule.subjectTeam) return false
+      // 死爪牙保留能力仍要求其自身未失能；chemical/poison 走各自 effectRules。
+      if (effect.status === 'abilityAfterDeath' && incapableFrom(state, subject, next)) return false
+      if (found.rule.nearest) {
+        const direction = found.rule.nearest.directions[found.match[found.rule.nearest.directionGroup] ?? ''] ?? 0
+        if (incapableFrom(state, subject, next)) return false
+        if (nearestRoleTeam(state, subject, direction, found.rule.nearest.team) !== effect.target) return false
+      }
     }
     return true
   }
@@ -299,20 +302,30 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
     return [...state.roster].some(([seat, roleId]) =>
       roles.get(roleId)?.informationFalsifier === true && alive(state, seat) && capable(state, seat))
   }
-  /** 亡骨魔相关效果：死爪牙与本次亡骨魔共同决定是否仍生效。 */
-  const vigorRetain = /^3_50:retain:(\d+)$/
-  const vigorPoison = /^3_50:vigor-poison:(\d+):(ccw|cw)$/
   function teamOf(state: State, seat: number): Value {
     return state.definitions.get(state.roster.get(seat) ?? '')?.team ?? null
   }
-  function nearestTownsfolk(state: State, from: number, direction: number): number | null {
+  function nearestRoleTeam(state: State, from: number, direction: number, team = 'townsfolk'): number | null {
     const seats = [...state.roster.keys()]
     const index = seats.indexOf(from)
     for (let offset = 1; offset < seats.length; offset++) {
       const seat = seats[(index + direction * offset + seats.length) % seats.length]!
-      if (teamOf(state, seat) === 'townsfolk') return seat
+      if (teamOf(state, seat) === team) return seat
     }
     return null
+  }
+  function effectRuleFor(effect: { id: string; roleId: string }) {
+    const rules = roles.get(effect.roleId)?.effectRules ?? []
+    for (const rule of rules) {
+      const match = new RegExp(rule.match).exec(effect.id)
+      if (match) return { rule, match }
+    }
+    return undefined
+  }
+  function subjectLost(state: State, found: ReturnType<typeof effectRuleFor>): boolean {
+    if (!found?.rule.subjectTeam || found.rule.subjectGroup === undefined) return false
+    const seat = Number(found.match[found.rule.subjectGroup])
+    return teamOf(state, seat) !== found.rule.subjectTeam
   }
   function reconcile(state: State, boundary?: string) {
     const day = Number(state.variables.get('dayNumber'))
@@ -327,44 +340,42 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
         const expired = effect.expires && (day > effect.expires.day || day === effect.expires.day && boundary === effect.expires.phase)
         const lost = effect.policy !== 'persistent' && state.roster.get(effect.sourceSeat) !== effect.roleId ||
           effect.policy === 'source-alive' && !alive(state, effect.sourceSeat)
-        const retain = vigorRetain.exec(id)
-        const poison = vigorPoison.exec(id)
-        const minion = retain ? Number(retain[1]) : poison ? Number(poison[1]) : null
-        const minionLost = minion !== null && teamOf(state, minion) !== 'minion'
-        if (expired || lost || minionLost) { state.effects.delete(id); changed = true; continue }
-        if (poison) {
-          const side = poison[2] === 'cw' ? 1 : -1
-          const nearest = nearestTownsfolk(state, minion!, side)
+        const found = effectRuleFor({ ...effect, id })
+        if (expired || lost || subjectLost(state, found)) { state.effects.delete(id); changed = true; continue }
+        if (found?.rule.nearest && found.rule.subjectGroup !== undefined) {
+          const subject = Number(found.match[found.rule.subjectGroup])
+          const direction = found.rule.nearest.directions[found.match[found.rule.nearest.directionGroup] ?? ''] ?? 0
+          const nearest = nearestRoleTeam(state, subject, direction, found.rule.nearest.team)
           if (nearest !== null && effect.target !== nearest) { effect.target = nearest; changed = true }
         }
       }
     }
-    // 哲学家所选角色造成的醉酒随角色持有者变化：原持有者换角后撤销，后来成为该角色的人补上（与初次授予同一判据）。
+    // 由角色数据声明的 heldEffects：按所选角色持有者重算来源效果（原持有者换角后撤销，后来成为该角色的人补上）。
     for (const [id, effect] of [...state.effects]) {
-      const match = /^3_63:(\d+):philosopher-drunken:(\d+)$/.exec(id)
-      if (!match || effect.status !== 'drunken') continue
-      const philosopher = Number(match[1])
-      const target = Number(match[2])
-      const chosen = state.variables.get(`3_63:${philosopher}:selected`)
-      if (typeof chosen !== 'string') continue
-      const stillHolds = state.roster.get(target) === chosen
-      if (!stillHolds) state.effects.delete(id)
+      const sourceRole = roles.get(effect.roleId)
+      for (const held of sourceRole?.heldEffects ?? []) {
+        const escaped = held.effectId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace('SEAT', '(\\d+)')
+        const match = new RegExp('^' + escaped + '(\\d+)$').exec(id)
+        if (!match || effect.status !== held.status) continue
+        const sourceSeat = effect.sourceSeat
+        const target = Number(match[2])
+        const chosen = state.variables.get(held.selectionKey.replace('SEAT', String(sourceSeat)))
+        if (typeof chosen !== 'string') continue
+        if (state.roster.get(target) !== chosen) state.effects.delete(id)
+      }
     }
-    const philosophers = new Set<number>()
-    for (const key of state.variables.keys()) {
-      const m = /^3_63:(\d+):selected$/.exec(key)
-      if (m) philosophers.add(Number(m[1]))
-    }
-    for (const philosopher of philosophers) {
-      // 哲学家已离场或换角色时不再施加醉酒；其它来源醉酒互不影响。
-      if (state.roster.get(philosopher) !== '3_63') continue
-      const chosen = state.variables.get(`3_63:${philosopher}:selected`)
-      if (typeof chosen !== 'string') continue
-      const holder = [...state.roster.keys()].find(seat => seat !== philosopher && state.roster.get(seat) === chosen)
-      if (holder === undefined) continue
-      const id = `3_63:${philosopher}:philosopher-drunken:${holder}`
-      if (!state.effects.has(id)) state.effects.set(id, { sourceSeat: philosopher, roleId: '3_63', target: holder,
-        status: 'drunken', expires: null, policy: 'source-active' })
+    for (const [sourceSeat, roleId] of [...state.roster]) {
+      const sourceRole = roles.get(roleId)
+      for (const held of sourceRole?.heldEffects ?? []) {
+        const chosen = state.variables.get(held.selectionKey.replace('SEAT', String(sourceSeat)))
+        if (typeof chosen !== 'string') continue
+        const holder = [...state.roster.keys()].find(seat => seat !== sourceSeat && state.roster.get(seat) === chosen)
+        if (holder === undefined) continue
+        if (held.excludeSource && holder === sourceSeat) continue
+        const id = held.effectId.replace('SEAT', String(sourceSeat)) + holder
+        if (!state.effects.has(id)) state.effects.set(id, { sourceSeat, roleId, target: holder,
+          status: held.status, expires: null, policy: held.policy })
+      }
     }
   }
   /** 规则池中该角色能否被 assign：有缺项且无裁定资料的角色不可分配。 */
@@ -506,7 +517,7 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
     const sources = [...role.sources, ...(copy ? roles.get(copy)!.sources : [])]
     return [...new Set(sources.filter(isRuleId))]
   }
-  function rulingWindow(state: State, seat: number, hook: string, now: number): RuleWindow {
+  function rulingWindow(state: State, seat: number, hook: string, now: number, allowedOverride?: GrimoireTool['op'][]): RuleWindow {
     const roleId = state.roster.get(seat)!
     const role = roles.get(roleId)!
     const copy = state.abilities.get(seat)
@@ -517,9 +528,12 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
     const playerFollowup = role.adjudication?.playerFollowup?.[hook as Hook]
     // 公聊声明只属于当前真实角色的裁定；复制到的能力不扩大取证范围。
     const publicSpeech = role.adjudication?.publicSpeech?.[hook as Hook]
+    const permissions = adjudicationPermissions(state, seat, hook)
+    if (allowedOverride) permissions.allowedOps = allowedOverride
     return { id: `mechanism-${++state.nextWindow}`, actor: 'moderator', expiresAt: now + 600_000,
       candidates: [{ id: 'adjudicate', label: '提交工具裁定' }],
-      adjudication: { seat, roleId, hook, sources: rulingSources(state, seat), rules: [role.adjudication?.rules ??
+      adjudication: { seat, roleId, hook, sources: rulingSources(state, seat), ...(permissions.allowedOps ? { allowedOps: permissions.allowedOps } : {}),
+        ...(permissions.constraints.length ? { constraints: permissions.constraints } : {}), rules: [role.adjudication?.rules ??
         `${String(state.definitions.get(roleId)?.name)}：${state.definitions.get(roleId)?.ability ?? ''}\n${role.assumptions.join('\n')}`,
         ...(copied ? [`获得能力 ${copy}：${String(definition?.name)}。`, copied.adjudication?.rules ?? `${state.definitions.get(copy!)?.ability ?? ''}\n${copied.assumptions.join('\n')}`] : []),
         ...(perceived ? [`本人感知角色 ${perceived.name}（${perceivedId}）：${perceived.ability}；首夜顺位 ${perceived.firstNight}，后续夜晚顺位 ${perceived.night}。`] : [])].join('\n'),
@@ -584,11 +598,17 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
   function effectiveRole(state: State, seat: number): { roleId: string; copied: boolean } {
     return { roleId: state.abilities.get(seat) ?? state.roster.get(seat)!, copied: state.abilities.has(seat) }
   }
-  function restoreSuspended(state: State, pending: NonNullable<State['phaseSkill']>) {
+  function restoreSuspended(state: State, pending: NonNullable<State['phaseSkill']>, now?: number) {
     state.frames = pending.suspended.frames
     state.inquiry = pending.suspended.inquiry
     const choice = pending.suspended.choice
     if (!choice) { state.choice = null; return }
+    // 阶段退出时若暂缓的窗口已过期，按超时结算该窗口而不是生成已过期的新窗口。
+    if (now !== undefined && choice.window.expiresAt <= now) {
+      state.variables.set(choice.save, null)
+      state.choice = null
+      return
+    }
     const id = `mechanism-${++state.nextWindow}`
     state.choice = { ...choice, window: { ...choice.window, id } }
   }
@@ -608,21 +628,21 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
     pending.jobs.push(pending.active)
     pending.active = null
   }
-  function finishPhaseSkill(state: State) {
+  function finishPhaseSkill(state: State, now?: number) {
     const pending = state.phaseSkill
     if (!pending) return
     pending.active = null
     const next = pending.jobs.shift()
     if (next) { activatePhaseJob(state, next); return }
     state.phaseSkill = null
-    restoreSuspended(state, pending)
+    restoreSuspended(state, pending, now)
   }
-  function abortPhaseSkill(state: State) {
+  function abortPhaseSkill(state: State, now?: number) {
     const pending = state.phaseSkill
     if (!pending) return
     // 已提交并结算的技能留盘；退出阶段只撤销未完成窗口，不能用整阶段快照抹掉合法已完成结果。
     state.phaseSkill = null
-    restoreSuspended(state, pending)
+    restoreSuspended(state, pending, now)
   }
   function startPhaseSkills(state: State, phase: 'private' | 'public', now: number,
     events: RuleTransition<State>['events'][number][]): { opened: boolean; events: RuleTransition<State>['events'][number][] } {
@@ -721,9 +741,41 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
       })(),
       context: Object.fromEntries(['victim', 'deathCause', 'deathActor', 'deathRole', 'aliveBeforeDeath', 'preventDeath',
         'nominationActor', 'nominationTarget', 'executed', 'executedPlayer', 'lastExecutedRole', 'voteHistory',
-        'nominationHistory', 'woke', 'nightDeaths',
+        'nominationHistory', 'woke', 'nightDeaths', 'suppressDeaths',
         ...(state.choice?.window.adjudication?.hook === 'afterVote' ? ['yesVotes'] : [])]
         .map(key => [key, state.variables.get(key) ?? null])) }
+  }
+  function hookConditionMet(state: State, condition: HookCondition): boolean {
+    if (condition.phase && state.variables.get('phase') !== condition.phase) return false
+    if (condition.sameDayVariable && state.variables.get(condition.sameDayVariable) !== state.variables.get('dayNumber')) return false
+    return true
+  }
+  function effectiveAdjudication(state: State, seat: number, hook: string) {
+    const roleId = state.roster.get(seat)!
+    const copyId = state.abilities.get(seat)
+    const copy = copyId ? roles.get(copyId) : undefined
+    const role = roles.get(roleId)!
+    const adj = (copy?.adjudication?.hooks.includes(hook as Hook) ? copy.adjudication : undefined) ?? role.adjudication
+    return { role, copy, adj }
+  }
+  function adjudicationPermissions(state: State, seat: number, hook: string): { allowedOps: GrimoireTool['op'][] | undefined; constraints: string[] } {
+    const { adj } = effectiveAdjudication(state, seat, hook)
+    const allowedOps = adj?.allowedOps?.[hook as Hook]
+    const constraints = adj?.constraints?.[hook as Hook] ?? []
+    return { allowedOps, constraints }
+  }
+  function toolAllowedByRule(state: State, rule: ToolRule, tool: GrimoireTool): boolean {
+    if (Array.isArray(rule.op) ? !rule.op.includes(tool.op) : rule.op !== tool.op) return true
+    if (rule.when) {
+      if (rule.when.phase && state.variables.get('phase') !== rule.when.phase) return false
+      if (rule.when.sameDayVariable && state.variables.get(rule.when.sameDayVariable) !== state.variables.get('dayNumber')) return false
+      if (rule.when.killCause && (tool.op !== 'kill' || tool.cause !== rule.when.killCause)) return false
+      if (rule.when.deathPrevent !== undefined && (tool.op !== 'death' || tool.prevent !== rule.when.deathPrevent)) return false
+      if (rule.when.deathTargetCurrentVictim && (tool.op !== 'death' || tool.target !== state.variables.get('victim'))) return false
+      if (rule.when.deathCause && state.variables.get('deathCause') !== rule.when.deathCause) return false
+    }
+    if (tool.op === 'effect' && rule.denyStatuses?.includes(String(tool.status))) return false
+    return true
   }
   function adjudicationIssue(state: State, window: RuleWindow, ruling: RuleRuling): AdjudicationRejection | undefined {
     const context = window.adjudication!
@@ -799,24 +851,15 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
       }
       if (tool.op === 'holdWin' && !winRoles.has(context.roleId)) return { issue: 'win_permission', operation }
       if (tool.op === 'death' && context.hook !== 'beforeDeath' || tool.op === 'vote' && context.hook !== 'afterVote' ||
-          tool.op === 'nomination' && context.hook !== 'nomination') return { issue: 'hook', operation }
-      // 麻脸巫婆的死亡裁量只在当夜确实造出恶魔时的本夜死亡窗口成立；其它夜或介入等窗口一律拒绝。
-      if (context.roleId === '3_52' && (tool.op === 'kill' || tool.op === 'death')) {
-        const night = state.variables.get('pit-hag:created:night')
-        if (context.hook !== 'beforeDeath' || night === null || night !== state.variables.get('dayNumber') ||
-            state.variables.get('phase') !== 'night') return { issue: 'hook', operation }
-        if (tool.op === 'kill') {
-          // 增加死亡走 kill，且死亡视为麻脸巫婆造成，不是恶魔攻击。
-          if (tool.cause !== 'ability') return { issue: 'hook', operation }
-        } else {
-          // death 只能阻止当前这笔恶魔造成的真实死亡，不能换目标或拦非恶魔死亡。
-          if (tool.prevent !== true || tool.target !== state.variables.get('victim') ||
-              state.variables.get('deathCause') !== 'demon') return { issue: 'hook', operation }
-        }
+          tool.op === 'nomination' && context.hook !== 'nomination' || tool.op === 'suppressDeaths' && context.hook !== 'night') {
+        return { issue: 'hook', operation }
       }
-      // 洗脑师的疯狂只约束实际言行，不得顺带禁用或醉酒中毒目标能力。
-      if (context.roleId === '3_53' && tool.op === 'effect' &&
-          ['poisoned', 'drunken', 'disabled', 'suppressed'].includes(tool.status)) return { issue: 'hook', operation }
+      const effective = effectiveAdjudication(state, context.seat, context.hook)
+      const staticAllowed = effective.adj?.allowedOps?.[context.hook as Hook]
+      if (staticAllowed && !staticAllowed.includes(tool.op)) return { issue: 'hook', operation }
+      for (const rule of effective.adj?.toolRules?.[context.hook as Hook] ?? []) {
+        if (!toolAllowedByRule(state, rule, tool)) return { issue: 'hook', operation }
+      }
       if (tool.op === 'mark' || tool.op === 'effect') {
         if (owned.has(tool.id) && ruling.mode !== 'exception' && owned.get(tool.id) !== mine) return { issue: 'ownership', operation }
         owned.set(tool.id, mine)
@@ -926,6 +969,7 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
         break
       }
       case 'death': put('victim', tool.target); put('preventDeath', tool.prevent); break
+      case 'suppressDeaths': state.variables.set('suppressDeaths', tool.suppressDemon ? Number(state.variables.get('dayNumber')) : null); break
       case 'vote': {
         const votes = list(state.variables.get('yesVotes') ?? []).filter(seat => seat !== tool.target)
         state.variables.set('yesVotes', tool.counts ? [...votes, tool.target] : votes)
@@ -937,10 +981,8 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
         const mechanism = roles.get(copy ?? state.roster.get(tool.target)!)!
         // 复制到的能力若该阶段自己也由自动步骤执行（如钟表匠的首夜信息），当夜直接执行它的步骤。
         const copyAuto = Boolean(copy) && Boolean(mechanism.adjudication?.autoHooks?.includes(tool.hook as Hook))
-        // 女裁缝有本人的完整确定性步骤（本人选人、同异判断、涡流取反、限次），复制到她也走同一路径，不由主持自由编答案。
-        const copySteps = copy === '3_64' && mechanism.steps[tool.hook].length > 0
-        // 复制到自动角色时直接跑该角色自己的步骤；带裁定资料的复制角色仍由裁定处理。
-        const runCopied = Boolean(copy) && (copyAuto || copySteps || !mechanism.adjudication) && mechanism.steps[tool.hook].length > 0
+        // 同阶段沿用角色自身自动/裁定判断：声明 autoHooks 的能力被复制时走同一自动步骤。
+        const runCopied = Boolean(copy) && (copyAuto || !mechanism.adjudication) && mechanism.steps[tool.hook].length > 0
         // 该阶段本来就由角色自动步骤执行的（如亡骨魔的夜间选目标），调度到的当夜也执行同一份步骤。
         const runAuto = !copy && Boolean(mechanism.adjudication?.autoHooks?.includes(tool.hook as Hook)) &&
           mechanism.steps[tool.hook].length > 0
@@ -949,7 +991,8 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
             : mechanism.adjudication || copy ? [] : mechanism.steps[tool.hook],
           ...(runCopied ? { copied: copy! } : {}) }
         const currentHook = state.frames.findLast(item => item.hook)?.hook
-        const philosopherCopy = Boolean(copy) && state.roster.get(tool.target) === '3_63' &&
+        // 获得/复制能力后，声明 acquiredNightStart 的角色可按目标能力原槽在当前夜晚立即执行一次。
+        const philosopherCopy = Boolean(copy) && Boolean(roles.get(state.roster.get(tool.target)!)?.acquiredNightStart) &&
           state.variables.get('phase') === 'night' && state.frames.length > 0
         if (!philosopherCopy) { state.frames.push(frame); break }
         const field = currentHook === 'firstNight' ? 'firstNight' : 'night'
@@ -967,11 +1010,11 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
             index < active && item.flow === 'demon-info')
           if (demonInfo >= 0) {
             insertAt = demonInfo
-            if (copy === '2_31') {
-              // 疯子位置在 minion-info 与 demon-info 之间；同槽时哲学家先行动。
-              const lunatic = state.frames.findLastIndex((item, index) => index > demonInfo && index < active &&
-                item.actor !== null && item.role === '2_31' && item.hook === currentHook)
-              insertAt = lunatic >= 0 ? lunatic + 1 : demonInfo + 1
+            if (roles.get(copy!)?.firstNightSlot === 'beforeDemon') {
+              // 首夜锚点在 minion-info 与 demon-info 之间；同槽时先获得能力者先行动。
+              const anchorRole = state.frames.findLastIndex((item, index) => index > demonInfo && index < active &&
+                item.actor !== null && item.role !== undefined && roles.get(item.role!)?.firstNightSlot === 'beforeDemon' && item.hook === currentHook)
+              insertAt = anchorRole >= 0 ? anchorRole + 1 : demonInfo + 1
             } else {
               // 顶层原槽帧越靠右越早执行；找到早于目标的末位，插到它之后（更靠左）。
               for (let index = demonInfo - 1; index >= 0; index--) {
@@ -1011,6 +1054,31 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
     }
     reconcile(state)
   }
+  function tryAfterAuto(state: State, frame: Frame, now: number, events: RuleTransition<State>['events'][number][]): boolean {
+    if (!frame.hook || !frame.role || frame.actor === null || state.choice) return false
+    const ownerHook = frame.hook
+    const ownerRole = frame.role
+    const ownerActor = frame.actor
+    const auto = roles.get(ownerRole)?.adjudication?.afterAuto?.find(item => item.after === ownerHook &&
+      (!item.when || hookConditionMet(state, item.when)))
+    if (!auto) return false
+    const key = `${ownerActor}:${ownerRole}:${ownerHook}:${String(state.variables.get('dayNumber'))}`
+    if (state.opportunitiesOpened.has(key)) return false
+    state.opportunitiesOpened.add(key)
+    pause(state, rulingWindow(state, ownerActor, auto.open, now))
+    events.push({ audience: ['moderator'], data: { type: 'rule.effect', kind: 'adjudication-required',
+      data: { seat: ownerActor, roleId: ownerRole, hook: auto.open } } })
+    return true
+  }
+  /** 调度出后续同夜行动后，在行动前检查栈中仍挂起的角色自动能力是否需要立即开一次当夜裁定。 */
+  function tryAfterAutoInStack(state: State, now: number, events: RuleTransition<State>['events'][number][]): boolean {
+    for (let index = state.frames.length - 1; index >= 0; index--) {
+      const item = state.frames[index]!
+      if (!item.hook || !item.role || item.actor === null || item.simulated) continue
+      if (tryAfterAuto(state, item, now, events)) return true
+    }
+    return false
+  }
   function advance(state: State, now: number, events: RuleTransition<State>['events'][number][]): RuleTransition<State> {
     let budget = 5_000
     while (!state.choice && state.frames.length) {
@@ -1036,17 +1104,12 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
           continue
         }
         const adjudicatedHook = !auto && !frame.copied && Boolean(adjudication || state.abilities.has(frame.actor!))
-        const createdNight = state.variables.get('pit-hag:created:night')
-        const pitHagBeforeDeathApplies = frame.role !== '3_52' || frame.hook !== 'beforeDeath' ||
-          (state.variables.get('phase') === 'night' && createdNight !== null && createdNight === state.variables.get('dayNumber'))
         if (adjudicatedHook && frame.hook && !frame.adjudicated) {
           frame.adjudicated = true
-          if (pitHagBeforeDeathApplies) {
-            pause(state, rulingWindow(state, frame.actor!, frame.hook, now))
-            events.push({ audience: ['moderator'], data: { type: 'rule.effect', kind: 'adjudication-required',
-              data: { seat: frame.actor!, roleId: frame.role, hook: frame.hook } } })
-            continue
-          }
+          pause(state, rulingWindow(state, frame.actor!, frame.hook, now))
+          events.push({ audience: ['moderator'], data: { type: 'rule.effect', kind: 'adjudication-required',
+            data: { seat: frame.actor!, roleId: frame.role, hook: frame.hook } } })
+          continue
         }
       }
       if (frame.bind) {
@@ -1061,11 +1124,14 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
           state.identitiesReady = true
           for (const seat of state.roster.keys()) events.push(...identity(state, seat))
         }
-        state.frames.pop()
+        // 自动能力完成后可声明当夜一次性裁定机会；只在角色阶段帧结束时判断，避免中途误触。
+        if (!(frame.hook === 'night' && tryAfterAuto(state, frame, now, events))) state.frames.pop()
         continue
       }
       const evaluate = (expr: Expression) => value(state, frame.actor, expr, now)
-      const push = (steps: Step[]) => state.frames.push({ steps, at: 0, actor: frame.actor })
+      const childFrame = (fields: Partial<Frame> & Pick<Frame, 'steps'>): Frame =>
+        ({ at: 0, actor: frame.actor, ...fields, ...(frame.simulated ? { simulated: true as const } : {}) })
+      const push = (steps: Step[]) => state.frames.push(childFrame({ steps }))
       switch (step.op) {
         case 'grimoire': applyTool(state, step.tool, step.sourceSeat, step.roleId, events); break
         case 'settled':
@@ -1081,12 +1147,18 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
           break
         case 'set': {
           const name = evaluate(step.key)
+          if (frame.simulated && ['alive','poisoned','drunken','suppressed','disabled','protected','woke','nightDeaths','victim','deathCause','deathActor','deathRole','preventDeath','executed','executedPlayer','lastExecutedRole','winBlocked','dayOpen','yesVotes','ghostVotes','suppressDeaths'].includes(String(name))) break
           if (typeof name !== 'string' || !name.trim()) throw new Error('状态变量键需要非空字符串')
           const key = name
           const next = evaluate(step.value)
+          const previous = key === 'phase' ? state.variables.get('phase') : undefined
           state.variables.set(key, next)
           state.mutationSerial++
-          if (key === 'phase' && next === 'night') reconcile(state, 'night')
+          if (key === 'phase' && next === 'night') {
+            if (previous !== 'night') state.variables.set('suppressDeaths', null)
+            reconcile(state, 'night')
+          }
+          if (key === 'phase' && next === 'day') state.variables.set('suppressDeaths', null)
           if (key === 'alive') reconcile(state)
           if (['preventDeath', 'deathRole', 'aliveBeforeDeath', 'deathCheckedTarget'].includes(key)) {
             const context = state.frames.findLast(item => item.deathContext)?.deathContext
@@ -1104,7 +1176,7 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
         case 'emit': {
           const audience = evaluate(step.audience) as RuleAudience
           const data: RuleEffectEvent = { type: 'rule.effect', kind: step.kind, data: evaluate(step.data) }
-          events.push({ audience, data })
+          events.push({ audience: frame.simulated ? [frame.actor!, 'moderator'] : audience, data })
           break
         }
         case 'choose': {
@@ -1125,7 +1197,9 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
           assertChoiceDuration(timeout)
           const intent = step.save === 'openNominations' ? 'open-nominations' as const
             : step.save === 'dayChoice' ? 'nomination-turn' as const : undefined
+          const visibility = step.visibility ?? 'public'
           let window: RuleWindow = { id: `mechanism-${++state.nextWindow}`, actor: actor as RuleViewer, expiresAt: now + timeout,
+            input: 'choose', visibility,
             ...(intent ? { intent } : {}),
             ...(typeof prompt === 'string' ? { prompt } : {}), candidates: [...candidates].map(([id, option]) => ({
               id, label: typeof option === 'number' ? `${option} 号位` : String(state.definitions.get(id)?.name ?? id),
@@ -1152,7 +1226,7 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
             : step.save === 'nominationResponse' ? 'nomination-response' as const : undefined)
           const skipId = intent === 'nomination-reason' ? '跳过陈述' : intent === 'nomination-response' ? '跳过回应' : '跳过'
           const rawWindow: RuleWindow = { id: `mechanism-${++state.nextWindow}`, actor: actor as RuleViewer,
-            expiresAt: now + timeout, speech: true, maxLength,
+            expiresAt: now + timeout, input: 'speak', visibility: step.visibility ?? 'public', maxLength,
             ...(intent ? { intent } : {}),
             ...(typeof step.ballotId === 'string' ? { ballotId: step.ballotId }
               : typeof state.variables.get('ballotId') === 'string' && (intent === 'nomination-reason' || intent === 'nomination-response')
@@ -1180,7 +1254,8 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
             throw new Error('规则猜测的合法候选无效')
           }
           const window: RuleWindow = { id: `mechanism-${++state.nextWindow}`, actor, expiresAt: now + timeout,
-            intent: 'juggler-guesses', maxGuesses: max,
+            input: 'guess', visibility: step.visibility ?? 'public', maxGuesses: max,
+            guessSeats: guessSeats.map(String), guessRoles: [...guessRoles],
             ...(typeof prompt === 'string' ? { prompt } : {}),
             candidates: [{ id: '提交猜测', label: '提交猜测' }, { id: '跳过', label: '跳过（不公开猜测、不使用能力）' }].concat(guessSeats.map(seat => ({ id: String(seat), label: `${seat} 号位` }))).concat(guessRoles.map(roleId => ({ id: roleId, label: String(state.definitions.get(roleId)?.name ?? roleId) }))) }
           state.choice = { window: annotateDayPhase(state, window), save: step.save, candidates: new Map(), maxGuesses: max, guessSeats, guessRoles }
@@ -1309,15 +1384,18 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
           break
         case 'each':
           for (const item of [...list(evaluate(step.items))].reverse()) {
-            state.frames.push({ steps: step.steps, at: 0, actor: frame.actor, bind: { name: step.save, value: item } })
+            state.frames.push(childFrame({ steps: step.steps, bind: { name: step.save, value: item } }))
           }
           break
         case 'call': {
+          if (frame.simulated && (step.flow === 'eliminate' || step.flow === 'check-win')) break
+          if (step.flow === 'eliminate' && state.variables.get('phase') === 'night' &&
+              state.variables.get('suppressDeaths') === state.variables.get('dayNumber') && state.variables.get('deathCause') === 'demon') break
           if (step.flow === 'check-win') {
             if (state.toolDepth > 0 || state.frames.some(item => item.flow === 'check-win')) break
             if (state.lastWinSerial === state.mutationSerial) break
           }
-          const next: Frame = { steps: flows.get(step.flow)!, at: 0, actor: frame.actor, flow: step.flow }
+          const next: Frame = childFrame({ steps: flows.get(step.flow)!, flow: step.flow })
           if (step.flow === 'eliminate') {
             const keys = ['victim', 'deathCause', 'deathActor', 'preventDeath', 'deathRole', 'aliveBeforeDeath', 'deathCheckedTarget']
             const current = new Map(keys.map(key => [key, state.variables.get(key) ?? null]))
@@ -1331,7 +1409,14 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
           reconcile(state, step.hook)
           const players = list(evaluate(step.players)).map(number)
           const field = step.hook === 'firstNight' || step.hook === 'night' ? step.hook : null
-          const order = (seat: number) => field ? state.definitions.get(state.abilities.get(seat) ?? state.roster.get(seat) ?? '')?.[field] ?? 0 : 0
+          const order = (seat: number) => {
+            if (!field) return 0
+            const roleId = state.roster.get(seat) ?? ''
+            const sim = roles.get(roleId)?.simulatePerceived
+            const perceived = sim ? state.variables.get(`perceived:${seat}`) : undefined
+            const effective = typeof perceived === 'string' ? perceived : state.abilities.get(seat) ?? roleId
+            return state.definitions.get(effective)?.[field] ?? 0
+          }
           const sorted = players.sort((a, b) => order(b) - order(a) || b - a)
           const seated = (seat: number): { seat: number } => ({ seat })
           const anchor = step.hook === 'firstNight' && sorted.length === state.roster.size &&
@@ -1339,18 +1424,27 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
           // 首夜按数值升序执行；帧栈后进先出，因此按执行顺序的倒序压栈。
           const entries: ({ seat: number } | { flow: string })[] = anchor
             ? (() => {
-                // 官方首夜锚点：哲学家 → 爪牙信息 → 疯子 → 恶魔信息 → 其余首夜顺位。
+                // 首夜锚点由角色数据声明：beforeMinion → 爪牙信息 → beforeDemon → 恶魔信息 → 其余首夜顺位。
                 const exec = [...sorted].reverse()
-                const philosopher = exec.filter(seat => state.roster.get(seat) === '3_63')
-                const lunatic = exec.filter(seat => state.roster.get(seat) === '2_31')
-                const rest = exec.filter(seat => state.roster.get(seat) !== '3_63' && state.roster.get(seat) !== '2_31')
+                const beforeMinion = exec.filter(seat => roles.get(state.roster.get(seat) ?? '')?.firstNightSlot === 'beforeMinion')
+                const beforeDemon = exec.filter(seat => roles.get(state.roster.get(seat) ?? '')?.firstNightSlot === 'beforeDemon')
+                const rest = exec.filter(seat => !['beforeMinion', 'beforeDemon'].includes(roles.get(state.roster.get(seat) ?? '')?.firstNightSlot ?? ''))
                 return [
-                  ...philosopher.map(seated), { flow: 'minion-info' },
-                  ...lunatic.map(seated), { flow: 'demon-info' },
+                  ...beforeMinion.map(seated), { flow: 'minion-info' },
+                  ...beforeDemon.map(seated), { flow: 'demon-info' },
                   ...rest.map(seated),
                 ].reverse()
               })()
-            : sorted.map(seated)
+            : (() => {
+                if (step.hook !== 'night') return sorted.map(seated)
+                const exec = [...sorted].reverse()
+                const early = exec.filter(seat => roles.get(state.roster.get(seat) ?? '')?.nightSlot !== 'beforeDemon')
+                const delayed = exec.filter(seat => roles.get(state.roster.get(seat) ?? '')?.nightSlot === 'beforeDemon')
+                const demonIndex = early.findIndex(seat => teamOf(state, seat) === 'demon')
+                const position = demonIndex < 0 ? early.length : demonIndex
+                const ordered = [...early.slice(0, position), ...delayed, ...early.slice(position)]
+                return ordered.reverse().map(seated)
+              })()
           for (const entry of entries) {
             if ('flow' in entry) {
               state.frames.push({ steps: flows.get(entry.flow)!, at: 0, actor: frame.actor, flow: entry.flow })
@@ -1359,11 +1453,30 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
             const seat = entry.seat
             const role = state.roster.get(seat)
             const mechanism = role ? roles.get(role) : undefined
+            const simulatedId = mechanism?.simulatePerceived ? state.variables.get(`perceived:${seat}`) : undefined
+            const simulatedRole = typeof simulatedId === 'string' ? roles.get(simulatedId) : undefined
+            const simulatedSteps = simulatedRole?.steps[step.hook] ?? []
+            const simulatedAdjudicated = mechanism?.adjudication?.hooks.includes(step.hook) ||
+              Boolean(mechanism?.adjudication?.playerFollowup?.[step.hook as Hook])
+            if (mechanism?.simulatePerceived && simulatedRole && simulatedSteps.length && role && !simulatedAdjudicated) {
+              const trace: Step[] = step.track ? [{ op: 'set', key: step.track, value: { fn: 'append', args: [{ fn: 'get', args: [step.track] }, seat] } }] : []
+              state.frames.push({ steps: [...trace, ...simulatedSteps], at: 0, actor: seat, role: role as string, hook: step.hook, simulated: true })
+              continue
+            }
             const copied = state.abilities.has(seat) ? roles.get(state.abilities.get(seat)!) : undefined
+            // 复制/获得的能力与自身角色使用同一 autoHooks 判据：自动能力在后续夜晚也自动执行。
+            const copyId = state.abilities.get(seat)
+            const copyRole = copyId ? roles.get(copyId) : undefined
+            const copiedAuto = Boolean(copyId && copyRole && role && (copyRole.adjudication?.autoHooks?.includes(step.hook) || !copyRole.adjudication) && copyRole.steps[step.hook].length)
+            if (copiedAuto && copyId && copyRole && role) {
+              const trace: Step[] = step.track ? [{ op: 'set', key: step.track, value: { fn: 'append', args: [{ fn: 'get', args: [step.track] }, seat] } }] : []
+              state.frames.push({ steps: [...trace, ...copyRole.steps[step.hook]!], at: 0, actor: seat, role, hook: step.hook, copied: copyId })
+              continue
+            }
             // 明确列为 autoHooks 的阶段由角色自身自动步骤执行，不走主持裁定。
             const auto = mechanism?.adjudication?.autoHooks?.includes(step.hook) && !state.abilities.has(seat)
-            // 哲学家自己不处理白天/死亡/胜负，这些阶段只为复制到的能力而保留：复制到的能力也不管时不留空白裁定窗口。
-            if (role === '3_63' && !mechanism?.steps[step.hook].length) {
+            // 只为获得能力而保留本席的阶段不打开空裁定窗口。
+            if (role && roles.get(role)?.acquiredNightStart && !mechanism?.steps[step.hook].length) {
               const copyId = state.abilities.get(seat)
               const copyRole = copyId ? roles.get(copyId) : undefined
               const copyHandles = Boolean(copyRole &&
@@ -1382,6 +1495,7 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
           break
         }
         case 'assign': {
+          if (frame.simulated) break
           state.mutationSerial++
           const player = number(evaluate(step.player))
           const role = String(evaluate(step.role))
@@ -1405,6 +1519,7 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
           break
         }
         case 'setAlignment': {
+          if (frame.simulated) break
           state.mutationSerial++
           const player = number(evaluate(step.player))
           const alignment = evaluate(step.alignment)
@@ -1416,6 +1531,7 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
           break
         }
         case 'ability': {
+          if (frame.simulated) break
           state.mutationSerial++
           // 复用裁定层已有的能力挂载写入：只改变附加能力，不改变真实角色与阵营。
           const target = number(evaluate(step.target))
@@ -1427,6 +1543,7 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
           break
         }
         case 'effect': {
+          if (frame.simulated) break
           // 复用裁定层已有的持续效果写入，按来源记录以便失能、改角或死亡时自动撤销。
           const target = number(evaluate(step.target))
           if (!state.roster.has(target)) throw new Error('规则试图写入无效席位的持续效果')
@@ -1440,11 +1557,13 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
           break
         }
         case 'schedule': {
+          if (frame.simulated) break
           state.mutationSerial++
           const target = number(evaluate(step.target))
           if (!state.roster.has(target)) throw new Error('规则试图安排无效席位的行动')
           applyTool(state, { op: 'schedule', target, hook: step.hook as 'firstNight' | 'night' | 'day' },
             frame.actor ?? target, frame.role ?? '', events)
+          if (tryAfterAutoInStack(state, now, events)) break
           break
         }
         case 'stop':
@@ -1453,7 +1572,7 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
       }
     }
     if (!state.choice && !state.frames.length && state.phaseSkill) {
-      finishPhaseSkill(state)
+      finishPhaseSkill(state, now)
     }
     if (!state.choice && !state.frames.length && state.intervention) {
       const suspended = state.intervention
@@ -1537,7 +1656,7 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
       const variables = new Map<string, Value>([
         ['alive', [...seats]], ['ghostVotes', [...seats]], ['dayNumber', 0], ['phase', 'night'],
         ['poisoned', []], ['drunken', []], ['suppressed', []], ['disabled', []],
-        ['protected', []], ['woke', []], ['nightDeaths', []], ['voteHistory', []],
+        ['protected', []], ['woke', []], ['nightDeaths', []], ['suppressDeaths', null], ['voteHistory', []],
         ['nominationHistory', []], ['nominationLog', []], ['daySkipped', []], ['nominated', []], ['nominators', []], ['daySkillsUsed', []],
         ['ballotSerial', 0], ['ballotId', null], ['ballotRawYes', []], ['ballotEffectiveYes', []], ['ballotThreshold', 0],
         ['executed', false], ['executedPlayer', null], ['lastExecutedRole', null],
@@ -1554,7 +1673,7 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
           { steps: [{ op: 'hook', hook: 'setup', players: { fn: 'players', args: [] }, track: null }],
             at: 0, actor: null, publishIdentity: true },
         ], nextWindow: 0, choice: null, tokens: new Map(), effects: new Map(), winHolds: new Map(), guesses: null, mutationSerial: 0, lastWinSerial: -1,
-        adjudications: new Set(), intervention: null, phaseSkill: null, inquiry: null, ballot: null, pendingEvents: [], dirtyIdentity: new Set(), answers: [], answerMeta: [], skillWindows: new Map(), abilities: new Map(), toolDepth: 0,
+        adjudications: new Set(), intervention: null, phaseSkill: null, inquiry: null, ballot: null, pendingEvents: [], dirtyIdentity: new Set(), answers: [], answerMeta: [], skillWindows: new Map(), abilities: new Map(), opportunitiesOpened: new Set(), toolDepth: 0,
       }
       return advance(state, now, [])
     },
@@ -1576,14 +1695,14 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
     beginDayPhase(state, phase, now) {
       if (phase === 'nomination') {
         const had = state.phaseSkill !== null
-        abortPhaseSkill(state)
+        abortPhaseSkill(state, now)
         state.variables.set('dayPhase', null)
         return had ? { state, windows: currentWindows(state), events: [] } : null
       }
       if (state.variables.get('phase') !== 'day') return null
       if (state.phaseSkill?.phase === phase) return null
       const had = state.phaseSkill !== null
-      abortPhaseSkill(state)
+      abortPhaseSkill(state, now)
       state.variables.set('dayPhase', phase)
       const started = startPhaseSkills(state, phase, now, [])
       if (!started.opened) {
@@ -1662,19 +1781,19 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
         const pending = state.phaseSkill
         const end = pending ? phaseEnd(state, pending.phase) : null
         if (!pending || end !== null && now >= end) {
-          abortPhaseSkill(state)
+          abortPhaseSkill(state, now)
           return advance(state, now, [])
         }
         if (state.choice?.window.id !== resolutionWindow.id) {
           const index = pending.jobs.findIndex(job => job.choice.window.id === resolutionWindow.id)
-          if (index < 0) { abortPhaseSkill(state); return advance(state, now, []) }
+          if (index < 0) { abortPhaseSkill(state, now); return advance(state, now, []) }
           parkActivePhaseJob(state)
           const job = pending.jobs.splice(index, 1)[0]!
           activatePhaseJob(state, job)
         }
       }
       if (resolution.type === 'guesses' && state.choice?.window.id === resolutionWindow.id &&
-          resolutionWindow.intent === 'juggler-guesses') {
+          resolutionWindow.input === 'guess') {
         const choice = state.choice
         const seats = choice.guessSeats ?? [...state.roster.keys()]
         const allowedRoles = new Set(choice.guessRoles ?? [...roles.keys()])
@@ -1687,7 +1806,7 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
         state.choice = null
         return advance(state, now, [])
       }
-      if (resolutionWindow.intent === 'juggler-guesses' && state.choice?.window.id === resolutionWindow.id &&
+      if (resolutionWindow.input === 'guess' && state.choice?.window.id === resolutionWindow.id &&
           (resolution.type === 'timeout' || (resolution.type === 'choice' && resolution.candidateId === '跳过'))) {
         // 超时与主动跳过都不算公开声明，不得产生当夜 0 的结果；显式 guesses:[] 才是公开声明零组。
         state.variables.set(state.choice.save, null)
@@ -1775,7 +1894,7 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
         return { state, windows: [state.choice!.window], events: [{ audience: [choice.window.actor, 'moderator'],
           data: { type: 'rule.effect', kind: 'ability-answer', data: { target: choice.window.actor, answer } } }] }
       }
-      if (choice.window.speech) {
+      if (choice.window.input === 'speak') {
         if (resolution.type === 'speech') {
           state.variables.set(choice.save, resolution.text)
           state.variables.set(`${choice.save}Status`, 'spoken')

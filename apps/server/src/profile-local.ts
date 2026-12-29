@@ -10,7 +10,7 @@ interface LineupOptions {
 }
 
 export async function readLocalTableProfile(scriptFile: string, ruleFile: string, { deal, players, seed }: LineupOptions) {
-  const { script, input, publicRules, title } = await readTableFiles(scriptFile, ruleFile)
+  const { script, input, publicRules, strategies, title } = await readTableFiles(scriptFile, ruleFile)
   if (typeof input === 'object' && input !== null && 'format' in input && input.format === 'role-library-build-input/1') {
     throw new Error('构建输入不是运行规则库：请使用 role-library/1 主库')
   }
@@ -18,7 +18,7 @@ export async function readLocalTableProfile(scriptFile: string, ruleFile: string
   const selected = deal?.split(',').map(id => id.trim())
   if (!isLibrary) {
     if (!selected || players !== undefined || seed !== undefined) throw new Error('使用已展开的规则 JSON 时请通过 --deal 指定席位阵容')
-    return prepareTableProfile(script, input, selected, title, publicRules)
+    return prepareTableProfile(script, input, selected, title, publicRules, strategies)
   }
 
   if ((deal === undefined) === (players === undefined) || (seed !== undefined && players === undefined)) {
@@ -28,7 +28,7 @@ export async function readLocalTableProfile(scriptFile: string, ruleFile: string
   const rules = rulesForScript(library, script)
   if (selected) {
     assertLineup(script, selected)
-    return createTableProfile(script, rules, selected, title, publicRules)
+    return createTableProfile(script, rules, selected, title, publicRules, strategies)
   }
   const playerCount = Number(players)
   const seedValue = seed === undefined ? undefined : Number(seed)
@@ -37,5 +37,5 @@ export async function readLocalTableProfile(scriptFile: string, ruleFile: string
   }
   const draw = (value: number) => randomLineup(script, playerCount, seededRandom(value)).deal
   const lineup = seedValue === undefined ? () => draw(randomInt(2 ** 32)) : draw(seedValue)
-  return createTableProfile(script, rules, lineup, title, publicRules)
+  return createTableProfile(script, rules, lineup, title, publicRules, strategies)
 }

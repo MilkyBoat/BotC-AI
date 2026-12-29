@@ -107,7 +107,7 @@ function fixture(definitions: { id: string; team?: string; ability?: string; fir
         if (deadline !== null && deadline > now) { now = deadline; result.match.view(actor, now); continue }
         break
       }
-      if (pending.speech) {
+      if (pending.input === 'speak' || pending.speech) {
         const view = result.match.view(pending.actor, now)
         assert(result.match.dispatch(pending.actor, { requestId: `test-skip-${++now}`, epoch: view.epoch,
           action: { type: 'rule.choose', windowId: pending.id, candidateId: pending.candidates[0]!.id } }, now).ok)
@@ -287,7 +287,7 @@ test('白天按公开存活人数设置提名截止，过期禁止新提名并�
     action: { type: 'rule.choose', windowId: turn.id, candidateId: '3' } }, nominationDeadline - 1).ok)
   const at = nominationDeadline + 1
   const skip = (seat: number) => {
-    const window = match.view(seat, at).windows.find(item => item.speech)!
+    const window = match.view(seat, at).windows.find(item => item.input === 'speak')!
     assert(match.dispatch(seat, { epoch: 0, requestId: `skip-${seat}`,
       action: { type: 'rule.choose', windowId: window.id, candidateId: window.candidates[0]!.id } }, at).ok)
   }
@@ -392,9 +392,19 @@ test('seven-player evil setup shares teammates and three undealt bluffs only pri
     definitions.slice(0, 7).map(({ id }) => id), [call('minion-info'), call('demon-info')])
   assert.deepEqual(game.effect('evil-team', 6), { demons: [7], minions: [6] })
   assert.deepEqual(game.effect('evil-team', 7), { minions: [6] })
-  const bluffs = game.effect('evil-bluffs', 7)
-  assert(Array.isArray(bluffs) && bluffs.length === 3, `应一次给出三名不在场善良角色伪装：${JSON.stringify(bluffs)}`)
-  assert(bluffs.every(id => ['role-8', 'role-9', 'role-10'].includes(String(id))))
+  // 伪装改为私密主持逐次选择，候选只含未发牌的善良角色，不含发牌角色和固定角色 ID 表。
+  for (const seat of [1, 2, 3, 4, 5, 6, 7]) assert.equal(game.match.view(seat, 0).windows.length, 0)
+  const remaining = ['role-8', 'role-9', 'role-10']
+  for (let pick = 0; pick < 3; pick++) {
+    const window = game.match.pendingWindow!
+    assert.equal(window.actor, 'moderator')
+    assert.equal(window.adjudication, undefined)
+    assert.deepEqual(window.candidates.map(candidate => candidate.id), remaining,
+      '候选应只含当前未发牌的善良角色并排除已选角色')
+    const chosen = remaining.shift()!
+    game.choose('moderator', chosen)
+  }
+  assert.deepEqual(game.effect('evil-bluffs', 7), ['role-8', 'role-9', 'role-10'])
   assert.equal(game.effect('evil-team', 1), undefined)
   assert.equal(game.effect('evil-bluffs', 6), undefined)
 })
@@ -418,7 +428,14 @@ test('官方首夜按锚点顺序注入爪牙信息与恶魔信息，且角色�
     ...role(id, id === 'role-clock' || id === 'role-twin' ? { firstNight: [emit('first-night-acted', id)] } : {}),
   })), dealt.map(({ id }) => id), [set('dayNumber', 1), set('phase', 'night'),
     { op: 'hook', hook: 'firstNight', players: expr('players'), track: 'woke' }])
-  // 伪装由固定规则一次挑出三名不在场善良角色，不再逐个打开主持选择。
+  // 伪装由私密主持逐次选择三名不在场善良角色；公开主持/玩家看不到候选。
+  for (let pick = 0; pick < 3; pick++) {
+    const window = game.match.pendingWindow!
+    assert.equal(window.actor, 'moderator')
+    assert.equal(window.adjudication, undefined)
+    assert(window.candidates.every(candidate => ['role-x', 'role-y', 'role-z'].includes(candidate.id)))
+    game.choose('moderator', window.candidates[0]!.id)
+  }
   const order = game.effects().map(item => item.kind === 'first-night-acted' ? String(item.data) : item.kind)
   const minion = order.indexOf('evil-team')
   const bluff = order.indexOf('evil-bluffs')
@@ -454,6 +471,49 @@ test('protected victims bypass death redirects and other passive death effects',
   ] }), role('other'), role('fourth')], undefined,
     [set('protected', [2]), ...damage(2), emit('alive', get('alive'))])
   assert.deepEqual(game.effect('alive'), [1, 2, 3, 4])
+})
+
+test('模拟感知角色在 if/loop/each/call 子步骤中也不能改真实盘面或公开信息', () => {
+  const definitions = [{ id: 'drunk', team: 'townsfolk' }, { id: 'demon', team: 'demon' },
+    { id: 'other' }, { id: 'last' }, { id: 'fifth' }]
+  const simulatedRole: RoleMechanism = { ...role('drunk', {
+    night: [
+      { op: 'if', test: true, yes: [
+        set('alive', [1]),
+        { op: 'each', items: [2, 3], save: 'v', steps: [set('poisoned', [get('v')])] },
+        { op: 'loop', test: false, steps: [set('nightDeaths', [4])] },
+        call('forged-flow'),
+        emit('fake-nested', 'moderator-visible', [2]),
+      ], no: [] },
+    ],
+  }), simulatePerceived: { preservePerceived: true, noOwnEffect: true } }
+  const build = (withFlow: boolean) => {
+    const parsed = parseScriptJson(JSON.stringify(definitions.map(item => ({ name: item.id, ability: '测试规则', team: 'townsfolk', ...item }))))
+    assert(parsed.ok)
+    const game = structuredClone(base)
+    game.flows = game.flows.filter(flow => flow.id !== 'forged-flow')
+    if (withFlow) game.flows.push({ id: 'forged-flow', steps: [set('woke', [1, 2, 3]), emit('forged-public', true, 'public')] })
+    game.flows.find(flow => flow.id === 'start')!.steps = [set('perceived:1', 'drunk'), hook('night')]
+    const module = createMechanismModule({
+      format: 'mechanism-rules/1', scriptDigest: mechanismScriptDigest(parsed.document), inputs: ['script:fixture.json'],
+      game, roles: [simulatedRole, role('demon'), role('other'), role('last'), role('fifth')],
+    }, definitions.map(item => item.id))
+    return RuleMatch.start({ script: parsed.document, seats: [1, 2, 3, 4, 5], binding: module.binding, module }, 0)
+  }
+  const started = build(true)
+  assert(started.ok)
+  const events = started.match.view('moderator', 0).events.flatMap(({ data }) => data.type === 'rule.effect' ? [data] : [])
+  assert(events.some(event => event.kind === 'fake-nested'), 'if 子步骤仍按模拟记录事件')
+  assert(events.some(event => event.kind === 'forged-public'), 'call 子步骤的模拟事件只对主持/本席可见')
+  const publicEvents = started.match.publicView(0).events.flatMap(({ data }) => data.type === 'rule.effect' ? [data] : [])
+  assert.equal(publicEvents.some(event => event.kind === 'forged-public'), false, 'call 子步骤不会公开泄露')
+  const otherSeatEvents = started.match.view(2, 0).events.flatMap(({ data }) => data.type === 'rule.effect' ? [data] : [])
+  assert.equal(otherSeatEvents.some(event => event.kind === 'forged-public' || event.kind === 'fake-nested'), false, '其他席位收不到模拟信息')
+  const grimoire = started.match.grimoireSnapshot() as { players: { seat: number; alive: boolean; statuses: string[] }[]; context?: unknown }
+  assert.deepEqual(grimoire.players.filter(player => player.alive).map(player => player.seat), [1, 2, 3, 4, 5],
+    'if/loop 子步骤不能真的改变存活')
+  assert.equal(grimoire.players.some(player => player.statuses.includes('poisoned')), false, 'each 子步骤不能真的中毒')
+  assert.equal(JSON.stringify(grimoire).includes('forged-public'), false)
 })
 
 test('setup 规则定义只能静默准备：禁止玩家选择、向玩家发信及投票钩子', () => {
@@ -690,13 +750,13 @@ test('哲学家复制顺序按原槽重排：顺位 5→8→10，场上有 8 时
   ]
   const parsed = parseScriptJson(JSON.stringify(definitions.map(d => ({ ...d, name: d.id }))))
   assert(parsed.ok)
-  const philosopher = role('3_63', {
+  const philosopher: RoleMechanism = { ...role('3_63', {
     night: [
       { op: 'choose', actor, candidates: ['r8'], save: '3_63:1:selected', timeoutMs: 10_000 },
       { op: 'ability', target: actor, role: get('3_63:1:selected') },
       { op: 'schedule', target: actor, hook: 'night' },
     ],
-  })
+  }), acquiredNightStart: true }
   const acted = (roleId: string): RoleMechanism => role(roleId, { night: [emit('acted-' + roleId, actor)] })
   const rules = structuredClone(base)
   rules.flows.find(flow => flow.id === 'start')!.steps = [
@@ -734,13 +794,13 @@ test('哲学家复制未在场角色仍在原顺位槽执行：5→8→10 不缺
   ]
   const parsed = parseScriptJson(JSON.stringify(definitions.map(d => ({ ...d, name: d.id }))))
   assert(parsed.ok)
-  const philosopher = role('3_63', {
+  const philosopher: RoleMechanism = { ...role('3_63', {
     night: [
       { op: 'choose', actor, candidates: ['r8'], save: '3_63:1:selected', timeoutMs: 10_000 },
       { op: 'ability', target: actor, role: get('3_63:1:selected') },
       { op: 'schedule', target: actor, hook: 'night' },
     ],
-  })
+  }), acquiredNightStart: true }
   const acted = (roleId: string): RoleMechanism => role(roleId, { night: [emit('acted-' + roleId, actor)] })
   const rules = structuredClone(base)
   rules.flows.find(flow => flow.id === 'start')!.steps = [
