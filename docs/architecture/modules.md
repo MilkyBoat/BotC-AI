@@ -15,6 +15,8 @@
 | 玩家与策略 | `packages/agent-player`、`packages/agent-storyteller` | 玩家决策、主持公开调度和规则裁定策略提示；策略不越过服务端校验。 |
 | 记忆 | `packages/agent-memory` | 按席证据、原文引用、承诺、来源与检索。 |
 | 规则提取与工具 | `.agents/skills/role-rules`、`tooling/` | 离线规则提取、导入和本地规则运行；复盘与模型用量工具。 |
-| 模拟 | `packages/simulation`、`packages/engine` | 固定种子规则模拟与冒烟验证；不代替真实模型/真人试局。 |
+| 现有规则冒烟 | `packages/simulation`、`tooling/rules`、`packages/engine` | 固定种子的轻量规则检查，不是真实模型整局。 |
+
+计划中的[本地全 AI 模拟器](README.md#本地全-ai-模拟器规划)是房间服务的本机自动化入口，不增加新的规则模块。
 
 与主题有关的边界见[系统架构](README.md)、[契约](contracts.md)、[规则](rules.md)和[Agent 架构](../agents/README.md)。
