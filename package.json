@@ -9,14 +9,18 @@
   "scripts": {
     "check": "pnpm typecheck && pnpm test && pnpm --filter @evolving/web build && node tooling/check-docs.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "node --test packages/*/test/*.test.ts apps/server/test/*.test.ts apps/agent-worker/test/*.test.ts apps/web/src/*.test.ts apps/web/src/developer/*.test.ts .claude/skills/role-rules/test/*.test.ts tooling/replay/replay-markdown.test.mjs",
+    "test": "node --test packages/*/test/*.test.ts apps/server/test/*.test.ts apps/agent-worker/test/*.test.ts apps/web/src/*.test.ts apps/web/src/developer/*.test.ts .claude/skills/role-rules/test/*.test.ts tooling/replay/replay-markdown.test.mjs tooling/wiki/wiki.test.mjs",
     "script:check": "node packages/engine/src/inspect-script.ts",
     "script:play": "node tooling/rules/play-rules.ts",
     "rules:simulate": "node tooling/rules/simulate-library.ts",
-    "replay:md": "node tooling/replay/replay-markdown.mjs"
+    "replay:md": "node tooling/replay/replay-markdown.mjs",
+    "wiki:sync": "node tooling/wiki/cli.mjs"
   },
   "devDependencies": {
     "@types/node": "24.10.1",
+    "cheerio": "^1.2.0",
+    "turndown": "^7.2.5",
+    "turndown-plugin-gfm": "^1.0.2",
     "typescript": "5.9.3"
   },
   "dependencies": {

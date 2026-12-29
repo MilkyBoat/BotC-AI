@@ -50,6 +50,20 @@ TABLE_SERVER_URL=http://127.0.0.1:3000 \
 
 剧本格式、角色库和规则边界见[规则架构](docs/architecture/rules.md)；房间、档案和开发命令见[开发与运行](docs/development.md)。
 
+## Wiki 资料抓取
+
+规则资料工具放在 `tooling/wiki/`，从中文钟楼百科抓取指定角色并清洗成 Markdown：
+
+```bash
+corepack pnpm wiki:sync 钟表匠 共情者
+corepack pnpm wiki:sync --script './data/script/#黯月初升.json'
+corepack pnpm wiki:sync 共情者 --out .runs/wiki-check
+```
+
+- 默认写入 `data/wiki/<角色名>.md`；用 `--out` 先写到临时目录核对。`--script` 只是方便从标准剧本列出角色名，可省。
+- 只抓取给出的角色页及其固定修订；页面里未生成的角色链接保留为官网地址，已有角色文件才改成本地相对链接。
+- 清洗在 `tooling/wiki/cleaner.mjs` 的 `clean()` 中完成，不访问网络；`pnpm test` 用离线样本覆盖清洗、链接、请求和写入。
+
 ## 鸣谢
 
 感谢 [bra1n/townsquare](https://github.com/bra1n/townsquare) 提供开源的在线魔典、城镇广场、投票和角色分发基础，感谢 Blood on the Clocktower 的规则、角色文本和社区资料作者。Blood on the Clocktower 的商标、角色图像和其他素材权利归各自权利人所有；本项目与 The Pandemonium Institute 没有隶属关系。
