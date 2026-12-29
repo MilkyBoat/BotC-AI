@@ -32,7 +32,7 @@ async function main() {
     import: { type: 'boolean' }, lineup: { type: 'string' }, prepare: { type: 'string' }, result: { type: 'string' }, help: { type: 'boolean' },
   } })
   if (values.help || !positionals.length || !values.library) {
-    console.log('用法：node .claude/skills/role-rules/scripts/compile-library.ts <剧本.json>… --library <规则库.json> [--text <资料>] [--resume|--replace] (--prepare <请求.json>|--result <结果.json>)')
+    console.log('用法：node .agents/skills/role-rules/scripts/compile-library.ts <剧本.json>… --library <规则库.json> [--text <资料>] [--resume|--replace] (--prepare <请求.json>|--result <结果.json>)')
     console.log('合并已有规则库：使用 --import。脚本不调用模型，由当前 skill 会话生成结果。')
     process.exitCode = values.help ? 0 : 2
     return

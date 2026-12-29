@@ -12,9 +12,11 @@ corepack pnpm test
 node tooling/check-docs.mjs
 ```
 
-`pnpm check` 依次运行类型检查、测试、Web 检查和构建、文档内部链接检查，默认不调用真实模型。测试覆盖面与真实模型/真人验证分别报告。文档链接检查扫描根文件、`docs`、`apps`、`packages` 和 `.claude/skills/role-rules`；翻到其他位置的文档不会自动纳入。
+`pnpm check` 依次运行类型检查、测试、Web 检查和构建、文档内部链接检查，默认不调用真实模型。测试覆盖面与真实模型/真人验证分别报告。文档链接检查扫描根文件、`docs`、`apps`、`packages` 和 `.agents/skills/role-rules`；翻到其他位置的文档不会自动纳入。
 
 ## 本机启动
+
+以下是当前原型的本机命令，不包含规划中的电脑在线版、剧本上传、AI 文字流或对局恢复。开发顺序见[交付路线](delivery/README.md)。
 
 参考根目录无秘密的 [`.env.example`](../.env.example) 创建本机 `.env`（不要提交真实密钥），填写你所用网关的 `BOTC_MODEL`、`BOTC_MODEL_BASE_URL` 和 `BOTC_MODEL_API_KEY`；可用 `BOTC_MODEL_MAX_TOKENS` 设输出上限（默认 65536，允许 1–384000，实际受模型网关限制）。思考档默认 `high`，`BOTC_MODEL_REASONING=off|low|mid|medium|high` 可供对照，`BOTC_MODERATOR_MODEL_REASONING` 可独立设置私密裁定；独立公开主持进程默认 `high`，不继承通用思考档设置。
 
@@ -67,6 +69,6 @@ corepack pnpm replay:md /path/to/run-dir
 
 ## 规则资料与测试
 
-角色规则按[规则架构](architecture/rules.md)和本地 [role-rules skill](../.claude/skills/role-rules/SKILL.md) 离线准备、校验与入库。`pnpm script:check` 和模拟工具的覆盖报告只用于本机验证，不把旧快照报告作为当前验收；需要查看时生成到本机归档。`pnpm check` 覆盖类型、测试、Web 构建和 Markdown 链接。
+角色规则按[规则架构](architecture/rules.md)和本地 [role-rules skill](../.agents/skills/role-rules/SKILL.md) 离线准备、校验与入库。`pnpm script:check` 和模拟工具的覆盖报告只用于本机验证，不把旧快照报告作为当前验收；需要查看时生成到本机归档。`pnpm check` 覆盖类型、测试、Web 构建和 Markdown 链接。
 
 早期规则和素材只作 Git 历史参考；当前旧 JS 规则实现与 TS 契约不兼容，不能混入运行文档。

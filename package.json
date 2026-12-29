@@ -9,7 +9,7 @@
   "scripts": {
     "check": "pnpm typecheck && pnpm test && pnpm --filter @evolving/web build && node tooling/check-docs.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "node --test packages/*/test/*.test.ts apps/server/test/*.test.ts apps/agent-worker/test/*.test.ts apps/web/src/*.test.ts apps/web/src/developer/*.test.ts .claude/skills/role-rules/test/*.test.ts tooling/replay/replay-markdown.test.mjs tooling/wiki/wiki.test.mjs",
+    "test": "node --test packages/*/test/*.test.ts apps/server/test/*.test.ts apps/agent-worker/test/*.test.ts apps/web/src/*.test.ts apps/web/src/developer/*.test.ts .agents/skills/role-rules/test/*.test.ts tooling/replay/replay-markdown.test.mjs tooling/wiki/wiki.test.mjs",
     "script:check": "node packages/engine/src/inspect-script.ts",
     "script:play": "node tooling/rules/play-rules.ts",
     "rules:simulate": "node tooling/rules/simulate-library.ts",

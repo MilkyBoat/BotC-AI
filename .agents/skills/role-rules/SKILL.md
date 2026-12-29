@@ -26,13 +26,13 @@ argument-hint: "<JSON或图片路径> [补充资料路径] [目标规则库路�
 准备图片来源（运行前确保临时目录已建立）：
 
 ```bash
-node .claude/skills/role-rules/scripts/normalize-image.ts "图片路径.png" --prepare ".runs/本次目录/image-request.json"
+node .agents/skills/role-rules/scripts/normalize-image.ts "图片路径.png" --prepare ".runs/本次目录/image-request.json"
 ```
 
 按请求中的 source 写 `{ "source": "...", "script": [...], "issues": [] }`。不明确的能力、类别、全局规则或夜序必须列入 issues；存在问题时停在识别结果，不生成完整库。标准 `_meta` 保留 `version`、`globalRules`、`jinxes` 及首夜/其它夜晚 ID 列表；没有可靠版本名称不编造。单角色 ID 不明确时使用本次稳定本地 ID 并说明，不冒充官方 ID。
 
 ```bash
-node .claude/skills/role-rules/scripts/normalize-image.ts "图片路径.png" --result ".runs/本次目录/image-result.json" --out ".runs/本次目录/script.json"
+node .agents/skills/role-rules/scripts/normalize-image.ts "图片路径.png" --result ".runs/本次目录/image-result.json" --out ".runs/本次目录/script.json"
 ```
 
 ### 2. 准备规则请求
@@ -40,7 +40,7 @@ node .claude/skills/role-rules/scripts/normalize-image.ts "图片路径.png" --r
 从项目根目录运行，将输入替换为实际路径：
 
 ```bash
-node .claude/skills/role-rules/scripts/compile-library.ts "剧本.json" [--text <资料路径>] --library data/rule/roles.json --resume --prepare ".runs/本次目录/request.json"
+node .agents/skills/role-rules/scripts/compile-library.ts "剧本.json" [--text <资料路径>] --library data/rule/roles.json --resume --prepare ".runs/本次目录/request.json"
 ```
 
 同一批多个剧本可一起传入；相同 ID 有不同完整定义时分别生成，再合并。`--resume` 只跳过同版已存角色；`--replace` 只更新明确目标版本的规则，不能覆盖其它版本。默认基础流程优先读已有规则库的 `game`，新建库时回退仓库默认 `roles.json` 的 `game`；仅在自定义流程时用 `--mechanisms` 指定，版本与已有库不一致会拒绝。
@@ -56,7 +56,7 @@ node .claude/skills/role-rules/scripts/compile-library.ts "剧本.json" [--text 
 ### 4. 校验并入库
 
 ```bash
-node .claude/skills/role-rules/scripts/compile-library.ts "剧本.json" [--text <资料路径>] --library data/rule/roles.json --resume --result ".runs/本次目录/result.json"
+node .agents/skills/role-rules/scripts/compile-library.ts "剧本.json" [--text <资料路径>] --library data/rule/roles.json --resume --result ".runs/本次目录/result.json"
 ```
 
 使用与 prepare 完全相同的输入、资料、角色筛选与基础流程。校验失败修正结果，不能跳过校验；保存原子替换库文件。合并已有分库用同脚本 `--import`，不要手工按角色 ID 去重。版本是完整定义的内容摘要，官方版本标签另存在定义字段，不把摘要冒充官方发布日期。
