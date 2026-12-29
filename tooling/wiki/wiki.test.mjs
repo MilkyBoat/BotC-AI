@@ -188,6 +188,54 @@ test('离线同步写到 角色名.md，已有角色页保留本地链接', asyn
   }
 })
 
+test('离线 --missing-only 跳过已有页面，只抓缺页并保持默认刷新行为', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'botc-wiki-missing-'))
+  try {
+    const html = fixture('page.fixture.html')
+      .replaceAll('示例页面', '缺页页面')
+      .replace('oldid=42', 'oldid=99')
+    const api = { query: { pages: [{ pageid: 8, title: '缺页页面', revisions: [{ revid: 99, parentid: 42, timestamp: '2026-01-01T00:00:00Z', sha1: 'abc', slots: { main: { contentmodel: 'wikitext', content: '缺页正文' } } }] }] } }
+    const requested = []
+    const fetchImpl = async (url) => {
+      requested.push(url)
+      if (url.includes('/api.php')) return new Response(JSON.stringify(api), { status: 200 })
+      return new Response(html, { status: 200 })
+    }
+    writeFileSync(path.join(dir, '已有页面.md'), '本机旧内容')
+    const result = await synchronize({
+      titles: ['已有页面', '缺页页面', '../越界'],
+      outputDir: dir,
+      missingOnly: true,
+      request: { ...requestOptions, minIntervalMs: 0 },
+      fetchImpl,
+    })
+    assert.equal(result.ok, false)
+    assert.deepEqual(result.skipped, ['已有页面'])
+    assert.deepEqual(result.failures.map((item) => item.code), ['invalid-title'])
+    assert.equal(result.pages.length, 1)
+    assert.equal(result.pages[0].title, '缺页页面')
+    assert.ok(requested.length === 2, '只请求缺页，不请求已有页面')
+    assert.equal(readFileSync(path.join(dir, '已有页面.md'), 'utf8'), '本机旧内容')
+    assert.ok(existsSync(path.join(dir, '缺页页面.md')))
+    const options = parseArguments(['--missing-only', '已有页面', '缺页页面'])
+    assert.equal(options.missingOnly, true)
+
+    const refreshHtml = fixture('page.fixture.html').replaceAll('示例页面', '已有页面').replace('oldid=42', 'oldid=77')
+    const refreshApi = { query: { pages: [{ pageid: 9, title: '已有页面', revisions: [{ revid: 77, parentid: 42, timestamp: '2026-01-01T00:00:00Z', sha1: 'def', slots: { main: { contentmodel: 'wikitext', content: '新正文' } } }] }] } }
+    const refresh = await synchronize({
+      titles: ['已有页面'],
+      outputDir: dir,
+      request: { ...requestOptions, minIntervalMs: 0 },
+      fetchImpl: async (url) => new Response(url.includes('/api.php') ? JSON.stringify(refreshApi) : refreshHtml, { status: 200 }),
+    })
+    assert.equal(refresh.ok, true)
+    assert.equal(refresh.pages.length, 1)
+    assert.notEqual(readFileSync(path.join(dir, '已有页面.md'), 'utf8'), '本机旧内容', '默认行为仍刷新已有页面')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('离线同步遇到失败继续其他页面并返回非零状态', async () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'botc-wiki-'))
   try {

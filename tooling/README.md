@@ -1,4 +1,17 @@
-# 离线复盘工具
+# 工具说明
+
+## 本地 Wiki 同步
+
+角色参考以 Markdown 保存在本机 `data/wiki/<角色名>.md`，不提交到 Git。只有显式运行同步命令才会访问中文钟楼百科；房间服务和自动检查不下载 Wiki。
+
+```bash
+corepack pnpm wiki:sync 钟表匠 共情者
+corepack pnpm wiki:sync --script './data/script/#黯月初升.json' --missing-only
+corepack pnpm wiki:sync 共情者 --out .runs/wiki-check
+```
+
+默认行为是刷新给定角色页（未加 `--missing-only`）；`--missing-only` 只跳过输出目录中已有的角色页，仍按原规则校验非法标题并报告其它失败。用 `--script` 可从标准剧本列出角色名，`--out` 可写入临时目录核对。单页失败不会阻止其余页面处理，命令最终返回非零状态；缺少角色页时仍可正常开局，房间服务不联网抓取 Wiki。
+
 
 ## 从 SAV QA 归档导出 Markdown 回放
 
@@ -26,4 +39,4 @@ pnpm replay:md /Users/bytedance/code/.botc-archive/2026-12-28-sav-qa-4519/runs/s
 
 ### 新对局如何采集用量
 
-本机启动 `apps/server/src/main.ts` 时，在原有 `--dsh` 参数之外加 `--model-usage-out "$run_dir/model-usage.jsonl"`。先准备归档目录，文件不能已存在。用量文件权限为 0600，由房间父进程统一汇集两个模型工作进程的请求，只记房间、席位、用途、计时和数字，不记提示词、推理或对话。`pnpm replay:md "$run_dir"` 会自动读取同目录文件；不与旧事件重复累加。旧归档没有用量文件时，仍从开发者日志汇总已留存的玩家与私密裁定用量，并注明盲区。取消、失败或进程突然退出且未返回用量的请求仍可能产生费用，实际账单以供应商为准。
+本机启动 `apps/server/src/main.ts` 时，加 `--model-usage-out "$run_dir/model-usage.jsonl"`；正常启动固定使用仓库锁定的 DeepSeek Harness 和独立公开主持。先准备归档目录，文件不能已存在。用量文件权限为 0600，由房间父进程统一汇集两个模型工作进程的请求，只记房间、席位、用途、计时和数字，不记提示词、推理或对话。`pnpm replay:md "$run_dir"` 会自动读取同目录文件；不与旧事件重复累加。旧归档没有用量文件时，仍从开发者日志汇总已留存的玩家与私密裁定用量，并注明盲区。取消、失败或进程突然退出且未返回用量的请求仍可能产生费用，实际账单以供应商为准。

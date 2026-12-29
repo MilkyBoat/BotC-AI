@@ -36,18 +36,21 @@ function usageFields(record: ModelUsageRecord): ModelUsageRecord {
 }
 
 export function createLocalTrial({ host, port, env = process.env, workerPath = dshWorker, publicHostWorkerPath = dshPublicHostWorker, publicHost = false, developer, onModelUsage }: LocalTrialOptions) {
-  if (!['127.0.0.1', 'localhost', '::1'].includes(host)) throw new Error('--dsh 只支持本机回环地址')
+  if (!['127.0.0.1', 'localhost', '::1'].includes(host)) throw new Error('本机试局只支持本机回环地址')
   const model = env.BOTC_MODEL?.trim()
   const modelBaseUrl = env.BOTC_MODEL_BASE_URL?.trim()
   const modelApiKey = env.BOTC_MODEL_API_KEY?.trim()
   if (!model || !modelBaseUrl || !modelApiKey) {
-    throw new Error('--dsh 需要 BOTC_MODEL、BOTC_MODEL_BASE_URL 和 BOTC_MODEL_API_KEY')
+    throw new Error('需要配置 BOTC_MODEL、BOTC_MODEL_BASE_URL 和 BOTC_MODEL_API_KEY')
   }
 
   const playerAgentToken = env.BOTC_PLAYER_AGENT_TOKEN?.trim() || randomBytes(32).toString('hex')
   const adjudicatorToken = env.BOTC_ADJUDICATOR_TOKEN?.trim() || randomBytes(32).toString('hex')
   const publicHostToken = env.BOTC_PUBLIC_HOST_TOKEN?.trim() || randomBytes(32).toString('hex')
   const publicHostWriteToken = env.BOTC_PUBLIC_HOST_WRITE_TOKEN?.trim() || randomBytes(32).toString('hex')
+  if (playerAgentToken === adjudicatorToken) {
+    throw new Error('玩家和裁定凭据必须不同')
+  }
   if (publicHostToken === playerAgentToken || publicHostToken === adjudicatorToken) {
     throw new Error('公开主持凭据必须独立')
   }

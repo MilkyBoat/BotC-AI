@@ -16,13 +16,19 @@ node tooling/check-docs.mjs
 
 ## 本机启动
 
-在根目录准备本机 `.env`：`BOTC_MODEL`、`BOTC_MODEL_BASE_URL`、`BOTC_MODEL_API_KEY`；可用 `BOTC_MODEL_MAX_TOKENS` 设输出上限（默认 65536，允许 1–384000，实际受模型网关限制）。思考档默认 `high`，`BOTC_MODEL_REASONING=off|low|mid|medium|high` 可供对照，`BOTC_MODERATOR_MODEL_REASONING` 可独立设置私密裁定。公开主持独立进程默认 `high`，不继承通用思考档设置。
+参考根目录无秘密的 [`.env.example`](../.env.example) 创建本机 `.env`（不要提交真实密钥），填写你所用网关的 `BOTC_MODEL`、`BOTC_MODEL_BASE_URL` 和 `BOTC_MODEL_API_KEY`；可用 `BOTC_MODEL_MAX_TOKENS` 设输出上限（默认 65536，允许 1–384000，实际受模型网关限制）。思考档默认 `high`，`BOTC_MODEL_REASONING=off|low|mid|medium|high` 可供对照，`BOTC_MODERATOR_MODEL_REASONING` 可独立设置私密裁定；独立公开主持进程默认 `high`，不继承通用思考档设置。
 
-固定阵容的本地服务示例：
+正常房间服务固定使用仓库锁定的 DeepSeek Harness 托管 AI 玩家与私密裁定，并为每局启动独立公开主持；不提供运行时切换开关。启动只接受本机回环地址（`127.0.0.1`、`localhost`、`::1`），拒绝监听外部地址。建议开局前先同步剧本缺少的 Wiki 资料，给 AI 补上角色玩法和细节。可跳过，下载失败也不影响启动：
+
+```bash
+corepack pnpm wiki:sync --script './data/script/#黯月初升.json' --missing-only
+```
+
+以下命令按固定种子启动房间服务：
 
 ```bash
 node --env-file=.env apps/server/src/main.ts './data/script/#黯月初升.json' \
-  --rules './data/rule/roles.json' --players 10 --seed 1 --port 3000 --dsh --developer
+  --rules './data/rule/roles.json' --players 10 --seed 1 --port 3000 --developer
 ```
 
 网页另开终端：
@@ -32,9 +38,13 @@ TABLE_SERVER_URL=http://127.0.0.1:3000 \
   corepack pnpm -C apps/web dev --port 5173 --strictPort
 ```
 
-打开 `http://127.0.0.1:5173` 创建房间、入席、准备并开局；开局才启动模型。默认随机抽阵容；用 `--players`、`--seed` 或 `--deal` 指定人数、复现种子/角色。`--dsh` 仅限本机回环，托管 AI 玩家与私密裁定，并启动独立公开主持。`--all-ai` 创建全 AI 本机试局（不能用于真人桌）。`--developer` 启用本机开发者窗口。房间和进程内记录重启不恢复；停止服务会结束其启动的本机 Worker。
+打开 `http://127.0.0.1:5173` 创建房间、入席、准备并开局；开局才启动模型。默认随机抽阵容；用 `--players`、`--seed` 或 `--deal` 指定人数、复现种子/角色。`--all-ai` 创建全 AI 本机试局（不能用于真人桌）；`--developer` 启用仅本机回环可访问的开发者窗口；`--help` 查看完整参数。房间和进程内记录重启不恢复；停止服务会结束其启动的本机 Worker。
+
+角色参考保存在本机 `data/wiki/`，房间服务不会联网抓取 Wiki，缺页仍可开局。资料的注入和查询方式见[玩家策略](agents/player-policy.md)。
 
 ## 本机测试接口与权限
+
+正常启动会自动为 AI 玩家、私密裁定、公开主持读/写生成互不相同的随机凭据；若显式配置令牌，会校验玩家、裁定和公开主持凭据不能复用。房间父进程只把房间地址、所需模型配置和对应职责的凭据传给 Worker 或公开主持，不把 `.env` 中的其他字段或密钥传给无关工具。
 
 | 权限/参数 | 用途 |
 | --- | --- |

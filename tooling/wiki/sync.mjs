@@ -38,9 +38,9 @@ const existingTitles = (outputDir) => {
   if (!fs.existsSync(outputDir)) return new Set()
   return new Set(
     fs
-      .readdirSync(outputDir)
-      .filter((name) => name.endsWith('.md'))
-      .map((name) => name.slice(0, -3).normalize('NFC')),
+      .readdirSync(outputDir, { withFileTypes: true })
+      .filter((entry) => entry.isFile() && entry.name.endsWith('.md'))
+      .map((entry) => entry.name.slice(0, -3).normalize('NFC')),
   )
 }
 
@@ -97,6 +97,7 @@ export const synchronize = async ({
   request = requestOptions,
   fetchImpl,
   signal,
+  missingOnly = false,
   onProgress = () => {},
 }) => {
   const absoluteOutputDir = path.resolve(outputDir)
@@ -110,6 +111,7 @@ export const synchronize = async ({
     }
   }).filter(Boolean)
   const pages = []
+  const skipped = []
   const failures = []
   const seen = new Set()
   for (const rawTitle of titles) {
@@ -124,6 +126,11 @@ export const synchronize = async ({
     }
     if (seen.has(title)) continue
     seen.add(title)
+    if (missingOnly && knownTitles.has(title)) {
+      skipped.push(title)
+      onProgress({ title, stage: 'skip' })
+      continue
+    }
     onProgress({ title, stage: 'start' })
     try {
       const page = await syncOne({ title, outputDir: absoluteOutputDir, origin, httpClient, selectedTitles: requestedTitles, knownTitles, signal })
@@ -137,5 +144,5 @@ export const synchronize = async ({
       onProgress({ title, stage: 'failure', failure })
     }
   }
-  return { ok: failures.length === 0, outputDir: absoluteOutputDir, pages, failures }
+  return { ok: failures.length === 0, outputDir: absoluteOutputDir, pages, skipped, failures }
 }

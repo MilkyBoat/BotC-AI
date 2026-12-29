@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
+import { spawn, spawnSync } from 'node:child_process'
+import { createServer } from 'node:http'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { parseEnv } from 'node:util'
 import type { Receipt } from '../../../packages/contracts/src/index.ts'
 import type { ModelUsageRecord } from '../../../packages/contracts/src/developer.ts'
 import type { TableAction } from '../../../packages/contracts/src/table.ts'
@@ -182,9 +186,74 @@ setInterval(() => {}, 1000)
   assert.equal(records.find(record => record.role === 'public')?.hasModeratorReasoning, false)
 })
 
-test('真实本机模式要求模型配置且不监听外部地址', () => {
+test('真实本机模式要求模型配置、独立凭据且不监听外部地址', () => {
   assert.throws(() => createLocalTrial({ host: '0.0.0.0', port: 3000, env }), /本机回环/)
   assert.throws(() => createLocalTrial({ host: '127.0.0.1', port: 3000, env: {} }), /BOTC_MODEL_API_KEY/)
+  assert.throws(() => createLocalTrial({ host: '127.0.0.1', port: 3000, env: {
+    ...env, BOTC_PLAYER_AGENT_TOKEN: 'same', BOTC_ADJUDICATOR_TOKEN: 'same',
+  } }), /玩家和裁定凭据必须不同/)
+  assert.throws(() => createLocalTrial({ host: '127.0.0.1', port: 3000, env: {
+    ...env, BOTC_PUBLIC_HOST_TOKEN: 'same', BOTC_PLAYER_AGENT_TOKEN: 'same',
+  } }), /公开主持凭据必须独立/)
+})
+
+test('正常 CLI 帮助不含 --dsh，缺配置明确报错', { timeout: 8000 }, () => {
+  const main = fileURLToPath(new URL('../src/main.ts', import.meta.url))
+  const script = fileURLToPath(new URL('../../../data/script/%23梦殒春宵.json', import.meta.url))
+  const rules = fileURLToPath(new URL('../../../data/rule/roles.json', import.meta.url))
+  const baseEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('BOTC_')))
+  const help = spawnSync(process.execPath, [main, '--help'], { encoding: 'utf8', env: baseEnv })
+  assert.equal(help.status, 0)
+  assert.match(help.stdout, /用法：node apps\/server\/src\/main\.ts/)
+  assert.doesNotMatch(help.stdout, /--dsh/)
+  const missing = spawnSync(process.execPath, [main, script, '--rules', rules, '--players', '5', '--seed', '1', '--port', '43100'], {
+    encoding: 'utf8', env: baseEnv,
+  })
+  assert.equal(missing.status, 1)
+  assert.match(missing.stderr, /BOTC_MODEL_API_KEY/)
+})
+
+test('正常 CLI 按 .env 模板可启动本机监听且未开局不请求模型', { timeout: 12000 }, async t => {
+  const main = fileURLToPath(new URL('../src/main.ts', import.meta.url))
+  const script = fileURLToPath(new URL('../../../data/script/%23梦殒春宵.json', import.meta.url))
+  const rules = fileURLToPath(new URL('../../../data/rule/roles.json', import.meta.url))
+  const template = parseEnv(await readFile(new URL('../../../.env.example', import.meta.url), 'utf8'))
+  assert.ok(template.BOTC_MODEL && template.BOTC_MODEL_BASE_URL && template.BOTC_MODEL_API_KEY)
+  const baseEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('BOTC_')))
+  const portServer = createServer()
+  portServer.listen(0, '127.0.0.1')
+  await once(portServer, 'listening')
+  const port = (portServer.address() as { port: number }).port
+  await new Promise<void>(resolve => portServer.close(() => resolve()))
+  const child = spawn(process.execPath, [main, script, '--rules', rules, '--players', '5', '--seed', '1', '--host', '127.0.0.1', '--port', String(port)], {
+    env: { ...baseEnv, ...template, BOTC_MODEL: 'model-id', BOTC_MODEL_BASE_URL: 'http://127.0.0.1:1/v1', BOTC_MODEL_API_KEY: 'mock-only' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  let stdout = '', stderr = ''
+  const exited = new Promise<void>(resolve => child.once('exit', () => resolve()))
+  t.after(async () => {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM')
+    await exited
+  })
+  child.stdout.on('data', chunk => { stdout += chunk })
+  child.stderr.on('data', chunk => { stderr += chunk })
+  const listening = new Promise<void>((resolve, reject) => {
+    child.stdout.on('data', () => {
+      if (stdout.includes('房间服务已监听')) resolve()
+    })
+    child.once('exit', code => {
+      if (!stdout.includes('房间服务已监听')) reject(new Error(`CLI 提前退出 ${code}：${stderr}`))
+    })
+  })
+  await listening
+  assert.match(stdout, new RegExp(`http://127\.0\.0\.1:${port}`))
+  const created = await fetch(`http://127.0.0.1:${port}/api/rooms`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'CLI 离线检查' }),
+  })
+  assert.equal(created.status, 201)
+  assert.doesNotMatch(stdout + stderr, /BOTC_MODEL_API_KEY/)
+  child.kill('SIGTERM')
+  await exited
 })
 
 test('模型用量经两个子进程共用的本机通道记录，房号由父进程确定', async t => {
