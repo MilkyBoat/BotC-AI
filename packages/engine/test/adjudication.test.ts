@@ -8,7 +8,7 @@ import type { Expression, Hook, MechanismRules, RoleMechanism, Step } from '../s
 import { RuleMatch } from '../src/rule-match.ts'
 
 const source = 'script:adjudication-fixture.json'
-const base = readBaseMechanisms(JSON.parse(await readFile(new URL('../../../data/rule/game-mechanisms.json', import.meta.url), 'utf8')))
+const base = readBaseMechanisms(JSON.parse(await readFile(new URL('../../../data/rule/roles.json', import.meta.url), 'utf8')).game)
 const fn = (fn: typeof import('../src/mechanism-schema.ts').operations[number], ...args: Expression[]): Expression => ({ fn, args })
 const get = (key: string): Expression => fn('get', key)
 const set = (key: string, value: Expression): Step => ({ op: 'set', key, value })

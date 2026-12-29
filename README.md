@@ -42,7 +42,7 @@ TABLE_SERVER_URL=http://127.0.0.1:3000 \
 
 ## 剧本
 
-仓库自带三份官方标准剧本的 JSON，可按需替换成自己的标准剧本文件：
+仓库只追踪三份官方标准剧本的 JSON。自定义剧本和图片留在本机，开局时可指定自己的剧本路径：
 
 - [暗流涌动](data/script/%23暗流涌动.json)
 - [黯月初升](data/script/%23黯月初升.json)
@@ -60,7 +60,7 @@ corepack pnpm wiki:sync --script './data/script/#黯月初升.json'
 corepack pnpm wiki:sync 共情者 --out .runs/wiki-check
 ```
 
-- 默认写入 `data/wiki/<角色名>.md`；用 `--out` 先写到临时目录核对。`--script` 只是方便从标准剧本列出角色名，可省。
+- 默认写入 `data/wiki/<角色名>.md`，仅在本机保存，不提交到 Git。用 `--out` 可先写到临时目录核对，`--script` 可按剧本列出的角色下载。开局和自动检查都不需要下载 Wiki。
 - 只抓取给出的角色页及其固定修订；页面里未生成的角色链接保留为官网地址，已有角色文件才改成本地相对链接。
 - 清洗在 `tooling/wiki/cleaner.mjs` 的 `clean()` 中完成，不访问网络；`pnpm test` 用离线样本覆盖清洗、链接、请求和写入。
 

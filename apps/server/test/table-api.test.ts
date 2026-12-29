@@ -761,13 +761,11 @@ function invitedSeat(seat: number): number {
 test('玩家凭据经 HTTP 桥提交杂耍艺人 rule.guess，鉴权、房间转发与引擎校验完整走通', async t => {
   const sav = parseScriptJson(await readFile(new URL('../../../data/script/%23梦殒春宵.json', import.meta.url), 'utf8'))
   assert(sav.ok)
-  const { createMechanismModule, readBaseMechanisms } = await import('../../../packages/engine/src/mechanism-rules.ts')
+  const { createMechanismModule } = await import('../../../packages/engine/src/mechanism-rules.ts')
   const { readRoleLibrary, rulesForScript } = await import('../../../packages/engine/src/role-library.ts')
   const { RuleMatch } = await import('../../../packages/engine/src/rule-match.ts')
-  const base = readBaseMechanisms(await readFile(new URL('../../../data/rule/game-mechanisms.json', import.meta.url), 'utf8').then(value => JSON.parse(value)))
   const library = readRoleLibrary(JSON.parse(await readFile(new URL('../../../data/rule/roles.json', import.meta.url), 'utf8')))
   const rules = structuredClone(rulesForScript(library, sav.document))
-  rules.game = base
   rules.game.flows.find(flow => flow.id === 'start')!.steps = [
     { op: 'set', key: 'dayNumber', value: 1 },
     { op: 'set', key: 'phase', value: 'day' },

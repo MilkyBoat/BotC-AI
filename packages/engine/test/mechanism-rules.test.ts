@@ -69,7 +69,7 @@ test('invalid operations and unresolved rules do not create an automatic match',
   assert(result.coverage.issues.some(issue => issue.code === 'ROLE_UNVERIFIED'))
 })
 
-const base = readBaseMechanisms(JSON.parse(await readFile(new URL('../../../data/rule/game-mechanisms.json', import.meta.url), 'utf8')))
+const base = readBaseMechanisms(JSON.parse(await readFile(new URL('../../../data/rule/roles.json', import.meta.url), 'utf8')).game)
 const expr = (fn: typeof import('../src/mechanism-schema.ts').operations[number],
   ...args: Expression[]): Expression => ({ fn, args })
 const get = (key: string): Expression => expr('get', key)

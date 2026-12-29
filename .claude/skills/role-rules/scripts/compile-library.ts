@@ -27,7 +27,7 @@ export async function roleTextFiles(path: string, roleNames: ReadonlySet<string>
 
 async function main() {
   const { positionals, values } = parseArgs({ allowPositionals: true, options: {
-    library: { type: 'string' }, mechanisms: { type: 'string', default: './data/rule/game-mechanisms.json' },
+    library: { type: 'string' }, mechanisms: { type: 'string' },
     text: { type: 'string', multiple: true }, replace: { type: 'boolean' }, resume: { type: 'boolean' },
     import: { type: 'boolean' }, lineup: { type: 'string' }, prepare: { type: 'string' }, result: { type: 'string' }, help: { type: 'boolean' },
   } })
@@ -87,7 +87,11 @@ async function main() {
     typeof role.source === 'object' && roleVersion(item.definition) === roleVersion(role.source))
   if (values.resume) selected = selected.filter(role => !saved(role))
   if (!values.replace && selected.some(saved)) throw new Error('角色此版本已在规则库中；继续用 --resume，更新同版规则用 --replace')
-  const game = readBaseMechanisms(JSON.parse(await readFile(values.mechanisms!, 'utf8')))
+  const game = readBaseMechanisms(values.mechanisms
+    ? JSON.parse(await readFile(values.mechanisms, 'utf8'))
+    : library
+      ? library.game
+      : JSON.parse(await readFile(fileURLToPath(new URL('../../../../data/rule/roles.json', import.meta.url)), 'utf8')).game)
   if (library && JSON.stringify(library.game) !== JSON.stringify(game)) throw new Error('追加规则需要使用规则库相同版本的基础流程')
   const names = new Set(selected.flatMap(role => [role.id, ...(typeof role.source === 'object' && typeof role.source.name === 'string' ? [role.source.name] : [])]))
   const paths = [...new Set((await Promise.all((values.text ?? []).map(path => roleTextFiles(path, names)))).flat())]

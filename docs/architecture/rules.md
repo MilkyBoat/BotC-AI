@@ -5,7 +5,7 @@
 ## 输入、版本与开局人数
 
 - 对局读取用户提供的标准剧本 JSON；导入层保留 `_meta`、完整角色定义、夜序、全局规则、相克和扩展字段。导入通过与可自动执行分别报告。
-- 角色库是 `role-library/1`，基础流程是 `mechanism-rules/1`。同 ID 不同完整定义可以共存，本桌按完整定义选版；只凭 ID 匹配多版时拒绝猜测。定义内容摘要只是本地版本标识，不冒充官方版本号。
+- 唯一角色库是 `data/rule/roles.json`（`role-library/1`），角色定义、角色机制与基础流程 `game` 同库保存；不再单独分发基础流程文件或官方分库。同 ID 不同完整定义可以共存，本桌按完整定义选版；只凭 ID 匹配多版时拒绝猜测。定义内容摘要只是本地版本标识，不冒充官方版本号。导入与编译默认读已有库自己的 `game`，新建库回退仓库默认 `roles.json.game`；自定义基础流程仍可用 `--mechanisms` 指定，与已有库版本不一致时拒绝。
 - 三个官方剧本的完整 JSON 已纳入仓库；用户自定义剧本只放本地归档，不入库。当前角色库含三个官方剧本各 5 个旅行者的定义；轮到真实对局接入时，旅行者加入、离场和流放仍需实现，不能仅因库中有资料算覆盖。
 - 开局人数由角色定义驱动：技能原文末尾方括号里的人数注记只在导入/读库时提取为结构化 `setupModifiers`（`team` 与 `deltas`），运行时只读配置，不再解析技能文本。当前支持外来者人数变更：单值为固定变更，多值为可选项（如 `-1`/`+1`）；不支持镇民、爪牙或恶魔人数变更，并明确报错。引擎按 5～15 人基础表枚举全部合法组合，手填阵容与随机抽签共用校验；固定减值不足时可停在 0，可选减值不足时整组选项无效。当前合法人数选项由引擎枚举并抽签，尚未将人数分支交给说书人选择。
 
@@ -42,10 +42,10 @@
 - `packages/engine/src/mechanism-rules.ts` 的裁定快照仍含具名字段 `pitHagDemon`，由 `pit-hag:created:night`、`pit-hag:created:player`、`pit-hag:created:role` 变量派生，并只在同夜可见；`sameDayVariable` 规则条件也读取 `pit-hag:created:night`。
 - 规则数据仍使用带角色 ID 前缀的状态变量和保存名（如 `3_50:retain`、`3_50:vigor-poison`、`3_52:*`、`3_63:*`、`2_31:*`、`1_8:*` 以及 `3_63:bluff-fallback`、`3_63:bluff-outsider`）。这些是数据键而非在线引擎的角色 ID 分支，迁移时须保留读取名。
 - 引擎的 `get('vortox')` 仍是具名表达式名；其值由 `informationFalsifier` 声明实时计算。它不是角色 ID 分支，但属于尚未完全改名的数据字段。
-- 离线生成与复核脚本仍按角色 ID 补步骤、提示或声明：`.claude/skills/role-rules/scripts/build-official.ts`、`review-official.ts` 和 `mechanism-prompt.ts`。它们不参与在线规则执行；重新生成官方规则库时须保留当前声明字段，不能静默丢失。
+- 离线提示模块仍包含角色补充提示：`.claude/skills/role-rules/scripts/mechanism-prompt.ts`。旧官方重建与复核脚本只用于六份旧分库，已移除（历史保留在 Git）；它们不参与在线规则执行，重新生成角色规则时须保留当前声明字段，不能静默丢失。
 
 ## 剧本导入与本地覆盖检查
 
 用户 JSON 解析见 `packages/script-format`；`pnpm script:check <剧本.json>` 检查导入、往返及可选模块覆盖，`pnpm script:play` 运行本地规则，`pnpm rules:simulate` 批量模拟。覆盖检查可配置角色池、模块 ID 与版本；缺模块、缺角色或未验证交互给出具体原因。本地模拟只验证自动步骤和开发已测边界，不代替真实模型、真人试局或完整感知角色组合验收；配套本机模拟结果稍后另补。本地工具的退出码与输出格式见脚本本身和[开发与运行](../development.md)。
 
-角色规则提取由项目本地[role-rules skill](../../.claude/skills/role-rules/SKILL.md) 准备、校验、合并；它离线读 JSON、图片和资料，不启动对战模型。规则字段与动作以[共享契约](contracts.md)和[规则契约](../../packages/contracts/src/rules.ts)为准。
+角色规则提取由项目本地[role-rules skill](../../.claude/skills/role-rules/SKILL.md) 准备、校验、合并；它离线读 JSON、图片和资料，不启动对战模型。Wiki 资料不随仓库分发，需要时在本机按需生成后用 `--text` 传入。旧版 `role-library-build-input/1` 构建输入和分库格式仍被解析器与 CLI 拒绝。规则字段与动作以[共享契约](contracts.md)和[规则契约](../../packages/contracts/src/rules.ts)为准。

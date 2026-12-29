@@ -8,7 +8,7 @@ import type { MechanismRules } from '../../engine/src/mechanism-schema.ts'
 import { RuleMatch } from '../../engine/src/rule-match.ts'
 import { parseScriptJson } from '../../script-format/src/index.ts'
 
-const base = readBaseMechanisms(JSON.parse(await readFile(new URL('../../../data/rule/game-mechanisms.json', import.meta.url), 'utf8')))
+const base = readBaseMechanisms(JSON.parse(await readFile(new URL('../../../data/rule/roles.json', import.meta.url), 'utf8')).game)
 const parsed = parseScriptJson(JSON.stringify([
   { id: 'a', name: '甲', team: 'townsfolk', ability: '无' },
   { id: 'b', name: '乙', team: 'townsfolk', ability: '无' },

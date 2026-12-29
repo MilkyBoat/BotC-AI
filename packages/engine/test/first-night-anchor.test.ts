@@ -6,7 +6,7 @@ import { createMechanismModule, mechanismScriptDigest, readBaseMechanisms } from
 import type { Expression, MechanismRules, RoleMechanism, Step } from '../src/mechanism-schema.ts'
 import { RuleMatch } from '../src/rule-match.ts'
 
-const base = readBaseMechanisms(JSON.parse(await readFile(new URL('../../../data/rule/game-mechanisms.json', import.meta.url), 'utf8')))
+const base = readBaseMechanisms(JSON.parse(await readFile(new URL('../../../data/rule/roles.json', import.meta.url), 'utf8')).game)
 const actor: Expression = { fn: 'actor', args: [] }
 const players: Expression = { fn: 'players', args: [] }
 const get = (key: string): Expression => ({ fn: 'get', args: [key] })

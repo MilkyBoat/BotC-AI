@@ -10,7 +10,7 @@ import { normalizeImage } from '../scripts/normalize-image.ts'
 
 const root = fileURLToPath(new URL('../../../../', import.meta.url))
 const cli = fileURLToPath(new URL('../scripts/normalize-image.ts', import.meta.url))
-const image = join(root, 'data/script/瓦釜雷鸣1.png')
+const image = fileURLToPath(new URL('./fixtures/tiny.png', import.meta.url))
 const definition = { id: 'image_fixture', name: '图片测试角色', team: 'townsfolk',
   ability: '测试定义：每个夜晚，你可以选择一名玩家。', ruleVersion: '测试技能版', firstNight: 12, otherNight: 34,
   reminders: ['测试提醒'], jinxes: [{ id: 'other_fixture', reason: '测试角色相克' }] }

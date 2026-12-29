@@ -12,7 +12,6 @@ import { createMechanismModule, mechanismScriptDigest } from '../src/mechanism-r
 import { RuleMatch } from '../src/rule-match.ts'
 import { libraryRules, libraryScript, mergeRoleLibrary, readRoleLibrary, rulesForScript } from '../src/role-library.ts'
 import { assertLineup, playerCounts, randomLineup, seededRandom } from '../src/random-lineup.ts'
-import { readBuildInput } from '../../../.claude/skills/role-rules/scripts/build-official.ts'
 import { simulateLibrary } from '../../../tooling/rules/simulate-library.ts'
 
 const parsed = parseScriptJson(JSON.stringify([{ id: 'custom', name: '自创角色', team: 'townsfolk', ability: '首夜选择玩家。' }]))
@@ -199,20 +198,19 @@ test('official random lineups meet every 10–15 player ratio including setup mo
 })
 
 
-test('构建输入格式与运行库隔离：解析器和 CLI 运行路径拒绝 role-library-build-input/1', t => {
+test('旧版构建输入样本与运行库隔离：解析器和 CLI 运行路径拒绝 role-library-build-input/1', t => {
   const root = fileURLToPath(new URL('../../../', import.meta.url))
-  const buildFile = join(root, 'data/rule/build-input/trouble-brewing.json')
-  const input = JSON.parse(readFileSync(buildFile, 'utf8'))
+  const directory = mkdtempSync(join(root, '.legacy-format-test-'))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const legacyFile = join(directory, 'legacy-build-input.json')
+  writeFileSync(legacyFile, JSON.stringify({ format: 'role-library-build-input/1', game: rules.game, inputs: ['script:custom.json'], roles: [] }))
+  const input = JSON.parse(readFileSync(legacyFile, 'utf8'))
   assert.equal(input.format, 'role-library-build-input/1')
   assert.throws(() => readRoleLibrary(input), /构建输入不是运行规则库/)
 
-  const converted = readBuildInput(input)
-  assert.equal(converted.format, 'role-library/1')
-  assert.equal(readRoleLibrary(converted).roles.length, 20)
-
   const script = join(root, 'data/script', '#暗流涌动.json')
   const play = fileURLToPath(new URL('../../../tooling/rules/play-rules.ts', import.meta.url))
-  const result = spawnSync(process.execPath, [play, script, '--rules', buildFile, '--players', '10'],
+  const result = spawnSync(process.execPath, [play, script, '--rules', legacyFile, '--players', '10'],
     { cwd: root, encoding: 'utf8' })
   assert.notEqual(result.status, 0)
   assert.match(result.stderr, /构建输入不是运行规则库/)

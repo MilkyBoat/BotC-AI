@@ -8,3 +8,9 @@ coverage/
 dist/
 *.tsbuildinfo
 .DS_Store
+/data/wiki/*
+!/data/wiki/.gitkeep
+/data/script/*
+!/data/script/\#暗流涌动.json
+!/data/script/\#黯月初升.json
+!/data/script/\#梦殒春宵.json

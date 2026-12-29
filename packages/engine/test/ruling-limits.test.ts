@@ -6,7 +6,7 @@ import { createMechanismModule, mechanismScriptDigest, readBaseMechanisms } from
 import type { MechanismRules, RoleMechanism } from '../src/mechanism-schema.ts'
 import { RuleMatch } from '../src/rule-match.ts'
 
-const base = readBaseMechanisms(JSON.parse(await readFile(new URL('../../../data/rule/game-mechanisms.json', import.meta.url), 'utf8')))
+const base = readBaseMechanisms(JSON.parse(await readFile(new URL('../../../data/rule/roles.json', import.meta.url), 'utf8')).game)
 const source = 'script:ruling-limits.json'
 const blank = (): RoleMechanism['steps'] => ({ setup: [], firstNight: [], night: [], day: [], dawn: [], death: [],
   dayEnd: [], beforeDeath: [], afterDeath: [], nomination: [], afterVote: [], checkWin: [] })

@@ -276,6 +276,43 @@ test('分库 import 保留多版本与 scope，重复导致整批不落盘', t =
   assert.deepEqual(libraryAt(f.library).roles[1]!.mechanism.assumptions, ['分库重新复核'])
 })
 
+test('默认基础流程：已有库读库内 game，新库回退统一库 game，显式版本不一致仍拒绝', t => {
+  const f = fixture(t)
+  const script = f.json('script.json', [alpha])
+  const customGame = { version: 'custom/default-test-1', contract: '仅用于默认基础流程测试。',
+    flows: [{ id: 'start', steps: [] }] }
+  const customGamePath = f.json('custom-mechanisms.json', customGame)
+  const createdLibrary = join(f.directory, 'custom-library.json')
+  const created = spawnSync(process.execPath, [cli, script, '--library', createdLibrary,
+    '--mechanisms', customGamePath, '--prepare', join(f.directory, 'custom-request.json')],
+  { cwd: f.directory, encoding: 'utf8' })
+  success(created)
+  const customResult = join(f.directory, 'custom-result.json')
+  writeFileSync(customResult, JSON.stringify({ roles: [mechanism('alpha', [source(script)])] }))
+  success(spawnSync(process.execPath, [cli, script, '--library', createdLibrary,
+    '--mechanisms', customGamePath, '--result', customResult], { cwd: f.directory, encoding: 'utf8' }))
+
+  const fromExisting = join(f.directory, 'from-existing.json')
+  const existing = spawnSync(process.execPath, [cli, script, '--library', createdLibrary,
+    '--resume', '--prepare', fromExisting], { cwd: f.directory, encoding: 'utf8' })
+  success(existing)
+  assert.deepEqual(JSON.parse(readFileSync(fromExisting, 'utf8')).game, customGame)
+
+  const freshLibrary = join(f.directory, 'fresh-library.json')
+  const fromFresh = join(f.directory, 'from-fresh.json')
+  const fresh = spawnSync(process.execPath, [cli, script, '--library', freshLibrary,
+    '--prepare', fromFresh], { cwd: f.directory, encoding: 'utf8' })
+  success(fresh)
+  const unifiedGame = JSON.parse(readFileSync(join(root, 'data/rule/roles.json'), 'utf8')).game
+  assert.deepEqual(JSON.parse(readFileSync(fromFresh, 'utf8')).game, unifiedGame)
+
+  const mismatch = spawnSync(process.execPath, [cli, script, '--library', createdLibrary,
+    '--mechanisms', f.mechanisms, '--resume', '--prepare', join(f.directory, 'mismatch.json')],
+  { cwd: f.directory, encoding: 'utf8' })
+  assert.equal(mismatch.status, 1)
+  assert.match(mismatch.stderr, /相同版本的基础流程/)
+})
+
 test('拒绝仅 ID 输入、旧订阅参数和冲突模式', t => {
   const f = fixture(t)
   const reference = f.json('reference.json', ['alpha'])
