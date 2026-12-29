@@ -4,6 +4,7 @@ import { once } from 'node:events'
 import { test } from 'node:test'
 import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
 import type { PublicHostView } from '../../../packages/contracts/src/table.ts'
+import type { ModelUsageRecord } from '../../../packages/contracts/src/developer.ts'
 import {
   createDshPublicHostRuntime, createPublicHostPort, publicHostPrompt, publicHostStageFingerprint, publicHostView, type PublicHostPort,
 } from '../src/dsh-public-host.ts'
@@ -57,6 +58,7 @@ test('公开视图只保留公开字段并过滤私密材料，公开 prompt 不
 
 test('公开主持独立工具只可发公开主持发言，能自主说或不调用工具保持沉默', { timeout: 5000 }, async () => {
   const requests: GenerateOptions[] = []
+  const metered: ModelUsageRecord[] = []
   const port = fakePort(view())
   const runtime = await createDshPublicHostRuntime({
     model: 'fixture',
@@ -67,7 +69,7 @@ test('公开主持独立工具只可发公开主持发言，能自主说或不�
     }),
   })
   try {
-    const actor = runtime.bind({ port, cooldownMs: 0 })
+    const actor = runtime.bind({ port, cooldownMs: 0, onModelUsage: record => metered.push(record) })
     await actor.poll()
     await actor.whenIdle()
     assert.equal(requests.length, 1)
@@ -83,6 +85,13 @@ test('公开主持独立工具只可发公开主持发言，能自主说或不�
     await actor.whenIdle()
     assert.equal(requests.length, 2, '出现新公开变化后允许再次判断')
     assert.equal(port.spoken.length, 1, '不调用工具即保持沉默')
+    const starts = metered.filter(record => record.phase === 'started')
+    // 替身的 decide 只处理用户输入；模型计量也会记录工具结果回传的请求。
+    assert.ok(starts.length >= requests.length)
+    assert.deepEqual(new Set(metered.filter(record => record.phase === 'ended').map(record => record.requestId)),
+      new Set(starts.map(record => record.requestId)))
+    assert.ok(metered.every(record => record.actor === 'publicHost' && record.source === 'decision'))
+    assert.doesNotMatch(JSON.stringify(metered), /新的公开讨论|大家可以开始交流/)
   } finally {
     await runtime.close()
   }

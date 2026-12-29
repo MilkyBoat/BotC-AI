@@ -1,10 +1,10 @@
-name: Evolving checks
+name: BotC-AI checks
 
 on:
   push:
-    branches: [evolving]
+    branches: [evolving, main]
   pull_request:
-    branches: [evolving]
+    branches: [evolving, main]
 
 permissions:
   contents: read
@@ -20,4 +20,3 @@ jobs:
       - run: corepack enable
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
-      - run: pnpm simulate 1

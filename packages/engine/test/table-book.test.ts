@@ -90,6 +90,27 @@ test('疯子只从本席身份事件读到感知恶魔和相关技能，裁定�
   assert.deepEqual(judgeWithout.book, fullBook)
 })
 
+test('真实规则窗口按角色声明下发公聊取证范围：洗脑师全桌、畸形秀演员本席、无声明行动不带', async () => {
+  const script = await scriptOf('#梦殒春宵.json')
+  const rules = structuredClone(rulesForScript(library, script))
+  rules.game.flows.find(flow => flow.id === 'start')!.steps = [
+    { op: 'set', key: 'dayNumber', value: 1 },
+    { op: 'set', key: 'phase', value: 'day' },
+    { op: 'hook', hook: 'day', players: { fn: 'players', args: [] }, track: null },
+    { op: 'choose', actor: 'moderator', candidates: ['继续'], save: 'continued', timeoutMs: 600_000 },
+  ]
+  const deal = ['3_53', '3_52', '3_51']
+  const module = createMechanismModule(rules, deal)
+  const started = RuleMatch.start({ script, seats: [1, 2, 3], binding: module.binding, module }, 0)
+  assert(started.ok)
+  const day = started.match.view('moderator', 0).windows.find(window => window.adjudication?.roleId === '3_53' && window.adjudication.hook === 'day')
+  assert(day, '真实洗脑师白天裁定窗口')
+  assert.deepEqual(day.adjudication?.publicSpeech, { scope: 'table' })
+  const book = buildTableBook(script, 'social-deduction-table/5', readPublicGameRules(publicRules, 'social-deduction-table/5'))
+  const materials = adjudicatorMaterials(book, started.match.view('moderator', 0))
+  assert.deepEqual(materials.adjudication?.publicSpeech, { scope: 'table' })
+})
+
 test('裁定公开发言按席位和所属白天取，换角后本席材料跟着身份事件更新，开局邪恶资料单列带引用', async () => {
   const { withPublicSpeech } = await import('../../contracts/src/materials.ts')
   const script = await scriptOf('#梦殒春宵.json')
@@ -99,14 +120,18 @@ test('裁定公开发言按席位和所属白天取，换角后本席材料跟�
     { from: 1, text: '今天继续猜', at: 20, day: 2 },
     { from: 2, text: '我觉得 3 号可疑', at: 11, day: 1 },
   ]
-  const juggler = { book, adjudication: { seat: 1, roleId: '3_61', hook: 'night', sources: ['s'] } }
-  assert.deepEqual(withPublicSpeech(juggler, speech, 2).publicSpeech, [speech[0]], '杂耍艺人只看本人前一白天')
-  assert.equal(withPublicSpeech(juggler, speech, 1).publicSpeech?.length, 0, '第一天夜里没有前一白天')
-  const cerenovus = { book, adjudication: { seat: 1, roleId: '3_53', hook: 'nomination', sources: ['s'] } }
+  const previousSeat = { book, adjudication: { seat: 1, roleId: 'fixture', hook: 'day', sources: ['s'],
+    publicSpeech: { scope: 'seat' as const, previousDay: true as const } } }
+  assert.deepEqual(withPublicSpeech(previousSeat, speech, 2).publicSpeech, [speech[0]], '前一日本席取证只取本人前一白天')
+  assert.equal(withPublicSpeech(previousSeat, speech, 1).publicSpeech?.length, 0, '第一天没有前一白天')
+  const cerenovus = { book, adjudication: { seat: 1, roleId: 'fixture', hook: 'nomination', sources: ['s'],
+    publicSpeech: { scope: 'table' as const } } }
   assert.deepEqual(withPublicSpeech(cerenovus, speech, 1).publicSpeech, [speech[0], speech[2]])
-  const mutant = { book, adjudication: { seat: 1, roleId: '3_59', hook: 'day', sources: ['s'] } }
+  const mutant = { book, adjudication: { seat: 1, roleId: 'fixture', hook: 'day', sources: ['s'],
+    publicSpeech: { scope: 'seat' as const } } }
   assert.deepEqual(withPublicSpeech(mutant, speech, 1).publicSpeech, [speech[0]])
-  assert.equal(withPublicSpeech({ ...juggler, adjudication: { ...juggler.adjudication, roleId: '3_70' } }, speech, 2).publicSpeech, undefined)
+  const undeclared = { book, adjudication: { seat: 1, roleId: 'fixture', hook: 'day', sources: ['s'] } }
+  assert.equal(withPublicSpeech(undeclared, speech, 1).publicSpeech, undefined, '没有声明不附公聊')
 
   const role: RuleView = {
     viewer: 1, epoch: 0, windows: [], cursor: 2,

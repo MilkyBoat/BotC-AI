@@ -1,4 +1,5 @@
 // 这份结构同时约束模型输出和外部规则文件。
+import type { PublicSpeechRule } from '../../contracts/src/materials.ts'
 type Scalar = string | number | boolean | null
 export type Value = Scalar | Value[] | { [key: string]: Value }
 export type Expression = Scalar | Expression[] | { fn: Operation; args: Expression[] }
@@ -43,11 +44,22 @@ export interface RoleMechanism {
   id: string
   /** 白天主动技能所属阶段；声明后脱离提名菜单，由日间阶段入口统一开启。 */
   dayPhase?: 'private' | 'public'
+  /** 该角色存活且能力有效时，全桌镇民信息类技能的真值取反；由 get("vortox") 统一读取。 */
+  informationFalsifier?: true
   steps: Record<Hook, Step[]>
   sources: string[]
   assumptions: string[]
   gaps: string[]
-  adjudication?: { rules: string; hooks: Hook[]; reminders: string[]; playerFollowup?: Partial<Record<Hook, Step[]>>; autoHooks?: Hook[]; requiresChoice?: Hook[] }
+  adjudication?: {
+    rules: string
+    hooks: Hook[]
+    reminders: string[]
+    playerFollowup?: Partial<Record<Hook, Step[]>>
+    autoHooks?: Hook[]
+    requiresChoice?: Hook[]
+    /** 按裁定钩子声明是否附公聊取证：本席或全桌，默认取当天，可显式取前一日。 */
+    publicSpeech?: Partial<Record<Hook, PublicSpeechRule>>
+  }
 }
 export interface BaseMechanisms {
   version: string
@@ -104,10 +116,15 @@ const definitions = {
     step('stop'),
   ] },
 }
+const publicSpeechRule = {
+  type: 'object', additionalProperties: false, required: ['scope'],
+  properties: { scope: enm(['seat', 'table']), previousDay: { const: true } },
+}
 const roleSchema = (id: object, source: object) => ({
   ...obj({ id, steps: obj(Object.fromEntries(hooks.map(hook => [hook, steps]))),
     sources: arr(source), assumptions: arr(str), gaps: arr(str) }),
-  properties: { id, dayPhase: enm(['private', 'public']), steps: obj(Object.fromEntries(hooks.map(hook => [hook, steps]))),
+  properties: { id, dayPhase: enm(['private', 'public']), informationFalsifier: { const: true },
+    steps: obj(Object.fromEntries(hooks.map(hook => [hook, steps]))),
     sources: arr(source), assumptions: arr(str), gaps: arr(str),
     adjudication: {
       type: 'object', additionalProperties: false, required: ['rules', 'hooks', 'reminders'],
@@ -118,6 +135,8 @@ const roleSchema = (id: object, source: object) => ({
         autoHooks: { ...arr(enm(hooks)), minItems: 1, uniqueItems: true },
         // 声明这些阶段的裁定结算必须先取得本角色本人的选择答案，避免无选择结算。
         requiresChoice: { ...arr(enm(hooks)), minItems: 1, uniqueItems: true },
+        // 按裁定钩子声明公聊取证范围；只允许声明实际走主持裁定的阶段。
+        publicSpeech: { type: 'object', additionalProperties: false, properties: Object.fromEntries(hooks.map(hook => [hook, publicSpeechRule])) },
       },
     } },
 })

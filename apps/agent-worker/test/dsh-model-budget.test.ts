@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { test } from 'node:test'
+import type { ModelUsageRecord } from '../../../packages/contracts/src/developer.ts'
 import { readDshOutputBudget, readDshReasoning, readModeratorReasoning, readPublicHostReasoning, readWorkerReasoning } from '../src/dsh-model-budget.ts'
 import { createDshRoomRuntime } from '../src/dsh-runtime.ts'
 
@@ -16,6 +17,7 @@ test('模型输出预算限制在配置范围内', () => {
 
 test('DSH 发送输出预算，并给 DeepSeek V4 显式关闭长推理', { timeout: 8000 }, async t => {
   const requests: { maxTokens: number | undefined; path: string | undefined; thinking: { type: string } | undefined }[] = []
+  const metered: ModelUsageRecord[] = []
   const server = createServer(async (request, response) => {
     const chunks: Buffer[] = []
     for await (const chunk of request) chunks.push(chunk)
@@ -28,7 +30,9 @@ test('DSH 发送输出预算，并给 DeepSeek V4 显式关闭长推理', { time
       id: 'budget-mock', object: 'chat.completion.chunk', created: 1, model: 'fixture',
       choices: [{ index: 0, delta: { role: 'assistant', content: 'mock' }, finish_reason: 'stop' }],
     }
-    response.end('data: ' + JSON.stringify(frame) + '\n\ndata: [DONE]\n\n')
+    const usage = { prompt_tokens: 50, prompt_cache_hit_tokens: 30, completion_tokens: 5, total_tokens: 55 }
+    response.end('data: ' + JSON.stringify(frame) + '\n\ndata: ' +
+      JSON.stringify({ ...frame, choices: [], ...(body.thinking ? { usage } : {}) }) + '\n\ndata: [DONE]\n\n')
   })
   server.listen(0, '127.0.0.1')
   t.after(() => {
@@ -50,7 +54,7 @@ test('DSH 发送输出预算，并给 DeepSeek V4 显式关闭长推理', { time
       ...(maxTokens === undefined ? {} : { maxTokens }),
     })
     try {
-      const actor = runtime.bind({ port: {
+      const actor = runtime.bind({ onModelUsage: record => metered.push(record), port: {
         viewer: 2,
         async read() {
           return { rule: { viewer: 2, epoch: 0, cursor: 0, events: [], windows: [{
@@ -74,6 +78,12 @@ test('DSH 发送输出预算，并给 DeepSeek V4 显式关闭长推理', { time
     request.maxTokens === 65536 && JSON.stringify(request.thinking) === JSON.stringify({ type: 'enabled' })))
   assert.ok(requests.slice(3).every(request => request.path === '/v1/chat/completions' &&
     request.maxTokens === 6144 && request.thinking === undefined))
+  const ends = metered.filter(record => record.phase === 'ended')
+  assert.equal(ends.length, requests.length)
+  assert.ok(ends.every(record => record.actor === 2 && record.source === 'decision'))
+  assert.deepEqual(ends.filter(record => record.model === 'deepseek-v4.1-flash-1214').map(record => record.usage),
+    Array(3).fill({ inputTokens: 20, cacheReadTokens: 30, outputTokens: 5, totalTokens: 55 }))
+  assert.ok(ends.filter(record => record.model === 'fixture').every(record => record.usage === undefined))
 })
 
 test('默认 high，显式 off/low/mid 均可配置，非法值拒绝', () => {

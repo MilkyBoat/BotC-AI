@@ -26,6 +26,8 @@ import { readDshOutputBudget, readDshReasoning } from './dsh-model-budget.ts'
 import type { DshReasoning } from './dsh-model-budget.ts'
 import { adjudicationToolParameters } from './dsh-rule-tool.ts'
 import { developerContent, observeDshDecision } from './dsh-trace.ts'
+import { createModelUsageMeter } from './dsh-model-usage.ts'
+import type { ModelUsageMeter, ModelUsageSink } from './dsh-model-usage.ts'
 import { adviceTool, createDshBranchHost } from './dsh-fork.ts'
 import type { DshModeratorBranchController } from './dsh-fork.ts'
 import { dshContextWindow, mountDshCompaction } from './dsh-common.ts'
@@ -60,7 +62,6 @@ const adjudicationFeedback: Record<AdjudicationRejection['issue'], string> = {
   mode: '当前窗口要求有规则依据的例外裁定。',
   already_asked: '本角色本阶段的玩家选择已经问过并作答，不能重复或替换询问。请用已取得的答案继续结算。',
   win_permission: '只有规则赋予特殊胜负或暂停胜负的角色才能使用 win 或 holdWin。',
-  ability_required: '哲学家选择角色后必须在同一笔裁定里用 ability 挂载所选能力；该角色在场时还要对该玩家施加 drunken 效果。',
   choice_required: '本次技能尚未取得玩家本人的选择。请先用 ask 向本人提问，得到答案后再提交结算。',
 }
 
@@ -433,6 +434,7 @@ interface ActorOptions {
   onResult?: (event: DecisionEvent) => void
   onTrace?: (event: DshTrace) => void
   onDeveloperEvent?: (event: DeveloperEvent) => void
+  onModelUsage?: ModelUsageSink
   /** 运行时内部：agent.id → actor，供全局工具绑定到当前调用者。 */
   agentOwners?: Map<string, DshRoomActor>
   branchTimeoutMs?: number
@@ -461,19 +463,21 @@ export class DshRoomActor {
   #owners: Map<string, DshRoomActor>
   #branches: DshModeratorBranchController | undefined
   #branchTimeoutMs: number | undefined
+  #usageMeter: ModelUsageMeter
   #seen: Delivery = {
     ruleCursor: 0, messageCount: 0, speechKeys: new Set(),
     skillRefs: new Set(), evidenceRefs: new Set(), publicHistoryRefs: new Set(),
     voteRecords: new Set(), dialogueRecords: new Set(),
   }
 
-  constructor(ctx: Context, options: ActorOptions) {
+  constructor(ctx: Context, options: ActorOptions, usageMeter: ModelUsageMeter) {
     this.#ctx = ctx
     this.#options = options
     this.#now = options.now ?? Date.now
     this.#reasoning = options.reasoning ?? 'high'
     this.#owners = options.agentOwners ?? new Map()
     this.#branchTimeoutMs = options.branchTimeoutMs
+    this.#usageMeter = usageMeter
   }
 
   get sessionId(): string { return this.#sessionId }
@@ -542,6 +546,7 @@ export class DshRoomActor {
               ctx: this.#ctx, agent,
               deniedTools: [viewTool, playerTool, speakTool, guessTool, refereeTool, chatTool, evidenceTool, branchTool],
               epoch: () => this.#currentEpoch ?? 0,
+              ...(this.#options.onModelUsage ? { metering: { meter: this.#usageMeter, emit: this.#options.onModelUsage } } : {}),
               ...(this.#branchTimeoutMs === undefined ? {} : { branchTimeoutMs: this.#branchTimeoutMs }),
             })
           }
@@ -1082,9 +1087,13 @@ export class DshRoomActor {
         emit('decision_dispatch', { attempt, sessionId: handle.agent.session.id })
         try {
           if (controller.signal.aborted || this.#now() >= window.expiresAt) break
-          handle.agent.followup(input)
-          // 取消由 abort 监听调用 DSH cancel；这里等到 DSH 真正 idle，避免旧轮次未收尾时开始本席下一决策。
-          await handle.agent.whenIdle()
+          const { port, onModelUsage } = this.#options
+          await this.#usageMeter.follow(handle.agent.session.id,
+            onModelUsage && { actor: port.viewer, source: 'decision', emit: onModelUsage }, async () => {
+              handle.agent.followup(input)
+              // 同席仍等旧 DSH 轮次真正结束；房间硬截止不会等这里。
+              await handle.agent.whenIdle()
+            })
         } finally {
           stopCommitWatch()
         }
@@ -1259,6 +1268,7 @@ export async function createDshRoomRuntime(model: ModelBinding) {
     throw error
   }
 
+  const usageMeter = createModelUsageMeter(ctx)
   const owners = new Map<string, DshRoomActor>()
   const actorOf = (execAgent: { id: string } | undefined): DshRoomActor | undefined =>
     execAgent ? owners.get(execAgent.id) : undefined
@@ -1365,7 +1375,7 @@ export async function createDshRoomRuntime(model: ModelBinding) {
       const actor = new DshRoomActor(ctx, {
         ...options, model: model.model, reasoning, agentOwners: owners,
         ...(model.branchTimeoutMs === undefined ? {} : { branchTimeoutMs: model.branchTimeoutMs }),
-      })
+      }, usageMeter)
       actors.add(actor)
       return actor
     },

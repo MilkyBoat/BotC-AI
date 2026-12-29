@@ -6,6 +6,7 @@ import { loadRoomAgentPort } from '../../../packages/agent-runtime/src/room-agen
 import { createDshRoomRuntime } from './dsh-runtime.ts'
 import { readDshOutputBudget, readWorkerReasoning } from './dsh-model-budget.ts'
 import { DshSyntheticAdapter, selectFirstCandidate } from './dsh-stub.ts'
+import { reportModelUsage } from './dsh-model-usage.ts'
 
 async function main(): Promise<void> {
   const { values } = parseArgs({ options: {
@@ -55,6 +56,7 @@ async function main(): Promise<void> {
         })())
     const actors = ports.map(port => runtime!.bind({
       port,
+      ...(process.env.BOTC_RECORD_MODEL_USAGE === '1' && process.channel ? { onModelUsage: reportModelUsage } : {}),
       ...(process.channel ? { onDeveloperEvent(event: DeveloperEvent) {
         if (process.connected) process.send?.({ type: 'botc-developer', event }, undefined, undefined, () => {})
       } } : {}),

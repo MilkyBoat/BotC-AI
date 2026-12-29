@@ -95,7 +95,7 @@ test('黯月初升十席：AI 玩家拿到完整的公开规则与角色卡，�
   await assert.rejects(room.seat(1).read(), /HTTP 403/)
 })
 
-test('房间把公聊按所属白天留给裁定：杂耍艺人夜间只看本人前一白天，洗脑师只看当天', async () => {
+test('房间按规则声明把公聊按所属白天留给裁定：全桌当天、本席前一天或不下发', async () => {
   const { TableRoom } = await import('../../../packages/room/src/table.ts')
   const { RuleMatch } = await import('../../../packages/engine/src/rule-match.ts')
   const { parseScriptJson } = await import('../../../packages/script-format/src/index.ts')
@@ -121,11 +121,14 @@ test('房间把公聊按所属白天留给裁定：杂耍艺人夜间只看本�
     },
   })
   let now = 1_000
-  const dayWindow = (now: number, roleId: string, id: string) => ({
-    id, actor: 'moderator', expiresAt: now + 600_000, candidates: [],
-    adjudication: { seat: 1, roleId, hook: 'day', sources: ['s'], rules: '依据公开话语裁定', reminders: [] },
+  const dayWindow = (now: number, publicSpeech: { scope: 'seat' | 'table'; previousDay?: true } | undefined) => ({
+    id: 'w-1', actor: 'moderator', expiresAt: now + 600_000, candidates: [],
+    adjudication: {
+      seat: 1, roleId: 'fixture', hook: 'day', sources: ['s'], rules: '依据公开话语裁定', reminders: [],
+      ...(publicSpeech ? { publicSpeech } : {}),
+    },
   })
-  const room = new TableRoom('ABCDEF', '公开证据测试', profile(now => [dayWindow(now, '3_53', 'w-1')]), true)
+  const room = new TableRoom('ABCDEF', '公开证据测试', profile(now => [dayWindow(now, { scope: 'table' })]), true)
   assert(room.startAllAi(now))
   const chat = (seat: number, id: string, text: string) => room.command(seat, { requestId: id, epoch: 0,
     action: { type: 'chat.public', text } }, now)
@@ -136,10 +139,25 @@ test('房间把公聊按所属白天留给裁定：杂耍艺人夜间只看本�
     [1, '第一天一号猜二号是镇民', 1, now], [2, '第一天二号跟话', 1, now],
   ])
 
-  // 夜晚（同样规则类型换成杂耍艺人）不出现在夜里的发言当成白天猜测。
+  // 其余声明：本席取证只取本席消息，前一天声明不拿当天聊天，无声明不下发。
+  const seatRoom = new TableRoom('ABCDEH', '本席公开证据', profile(now => [dayWindow(now, { scope: 'seat' })]), true)
+  assert(seatRoom.startAllAi(now))
+  assert(seatRoom.command(2, { requestId: 'seat-chat', epoch: 0, action: { type: 'chat.public', text: '二号说话' } }, now).ok)
+  const seatMaterials = seatRoom.adjudicatorView(now)?.materials as AdjudicatorMaterials
+  assert.deepEqual(seatMaterials.publicSpeech, [], '本席声明不拿其他席位的发言')
+
+  const noneRoom = new TableRoom('ABCDEI', '无声明公开证据', profile(now => [dayWindow(now, undefined)]), true)
+  assert(noneRoom.startAllAi(now))
+  assert(noneRoom.command(1, { requestId: 'none-chat', epoch: 0, action: { type: 'chat.public', text: '不授权的聊天' } }, now).ok)
+  assert.equal((noneRoom.adjudicatorView(now)?.materials as AdjudicatorMaterials).publicSpeech, undefined, '没有声明不授权公聊')
+
+  // 夜晚声明前一日时，不把夜里的聊天当成白天猜测。
   const nightRoom = new TableRoom('ABCDEG', '夜间公开证据', profile(now => [{
     id: 'w-night', actor: 'moderator', expiresAt: now + 600_000, candidates: [],
-    adjudication: { seat: 1, roleId: '3_61', hook: 'night', sources: ['s'], rules: '夜间核对白天猜测', reminders: [] },
+    adjudication: {
+      seat: 1, roleId: 'fixture', hook: 'night', sources: ['s'], rules: '核对白天猜测', reminders: [],
+      publicSpeech: { scope: 'seat', previousDay: true },
+    },
   }]), true)
   assert(nightRoom.startAllAi(now))
   assert(nightRoom.command(2, { requestId: 'night-chat', epoch: 0, action: { type: 'chat.public', text: '夜里的讨论' } }, now).ok)

@@ -5,6 +5,7 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { SessionId, SessionLogOffset, buildForkSeed } from '@deepseek-ai/dsh-session'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import type { ModelUsageMeter, ModelUsageSink } from './dsh-model-usage.ts'
 
 /** 异步分叉只产出建议文本；不能获得任何游戏写工具。 */
 export const adviceTool = 'botc_branch_advice'
@@ -59,6 +60,7 @@ export function createDshBranchHost(options: {
   maxBranches?: number
   branchTimeoutMs?: number
   now?: () => number
+  metering?: { meter: ModelUsageMeter; emit: ModelUsageSink }
 }): DshBranchHost {
   const { ctx, agent } = options
   const maxBranches = options.maxBranches ?? 2
@@ -137,11 +139,17 @@ export function createDshBranchHost(options: {
       if (controller.signal.aborted) cancel()
       try {
         if (controller.signal.aborted) return { branchId, task, status: 'cancelled', advice: adviceText, epoch }
-        handle.agent.followup(createUserMessage({
+        const input = createUserMessage({
           content: [{ type: 'text', text: `[后台分支任务]\n${task}\n只输出建议，不执行游戏动作；调用 ${adviceTool} 提交最终建议。` }],
           source: { kind: 'user' },
-        }))
-        await handle.agent.whenIdle()
+        })
+        const act = async () => {
+          handle.agent.followup(input)
+          await handle.agent.whenIdle()
+        }
+        const { metering } = options
+        if (metering) await metering.meter.follow(childId, { actor: 'moderator', source: 'branch', emit: metering.emit }, act)
+        else await act()
         const status = controller.signal.aborted ? 'cancelled' : adviceText ? 'completed' : 'failed'
         return { branchId, task, status, advice: adviceText, epoch }
       } finally {

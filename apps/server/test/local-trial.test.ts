@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import test from 'node:test'
 import type { Receipt } from '../../../packages/contracts/src/index.ts'
+import type { ModelUsageRecord } from '../../../packages/contracts/src/developer.ts'
 import type { TableAction } from '../../../packages/contracts/src/table.ts'
 import { createLocalTrial } from '../src/local-trial.ts'
 import { createTableApi } from '../src/table-api.ts'
@@ -184,4 +185,29 @@ setInterval(() => {}, 1000)
 test('真实本机模式要求模型配置且不监听外部地址', () => {
   assert.throws(() => createLocalTrial({ host: '0.0.0.0', port: 3000, env }), /本机回环/)
   assert.throws(() => createLocalTrial({ host: '127.0.0.1', port: 3000, env: {} }), /BOTC_MODEL_API_KEY/)
+})
+
+test('模型用量经两个子进程共用的本机通道记录，房号由父进程确定', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'botc-model-usage-'))
+  const worker = join(directory, 'worker.mjs')
+  await writeFile(worker, `
+if (process.env.BOTC_RECORD_MODEL_USAGE !== '1' || !process.send) process.exit(1)
+const actor = process.argv.includes('--adjudicator') ? 'moderator' : 'publicHost'
+process.send({ type: 'botc-model-usage', roomId: 'WRONG', record: {
+  actor, requestId: actor, at: new Date().toISOString(), model: 'fixture', source: 'decision', phase: 'ended',
+  status: 'completed', elapsedMs: 1, prompt: '不应记录',
+  usage: { inputTokens: 10, outputTokens: 2, cacheReadTokens: 5, text: '不应记录' },
+} })
+setInterval(() => {}, 1000)
+`)
+  const records: { roomId: string; record: ModelUsageRecord }[] = []
+  const trial = createLocalTrial({ host: '127.0.0.1', port: 4321, workerPath: worker, publicHostWorkerPath: worker,
+    publicHost: true, env, onModelUsage: (roomId, record) => records.push({ roomId, record }),
+  })
+  t.after(async () => { trial.close(); await rm(directory, { recursive: true, force: true }) })
+  trial.onRoomStarted('0ABC12', [])
+  for (let i = 0; i < 80 && records.length < 2; i++) await delay(25)
+  assert.deepEqual(records.map(item => item.record.actor).sort(), ['moderator', 'publicHost'])
+  assert.ok(!JSON.stringify(records).includes('不应记录'))
+  assert.ok(records.every(item => item.roomId === '0ABC12' && item.record.phase === 'ended' && item.record.usage?.cacheReadTokens === 5))
 })

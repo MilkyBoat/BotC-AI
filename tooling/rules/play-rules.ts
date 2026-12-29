@@ -123,6 +123,7 @@ async function main() {
   const parsed = parseScriptJson(await readFile(path, 'utf8'))
   if (!parsed.ok) throw new Error(JSON.stringify(parsed.issues))
   const input = JSON.parse(await readFile(values.rules, 'utf8'))
+  if (input?.format === 'role-library-build-input/1') throw new Error('构建输入不是运行规则库：请使用 role-library/1 主库')
   const isLibrary = input.format === 'role-library/1'
   const rules = isLibrary ? rulesForScript(readRoleLibrary(input), parsed.document) : readMechanismRules(input)
   const ids = rules.roles.map(role => role.id)

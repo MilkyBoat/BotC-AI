@@ -11,6 +11,9 @@ interface LineupOptions {
 
 export async function readLocalTableProfile(scriptFile: string, ruleFile: string, { deal, players, seed }: LineupOptions) {
   const { script, input, publicRules, title } = await readTableFiles(scriptFile, ruleFile)
+  if (typeof input === 'object' && input !== null && 'format' in input && input.format === 'role-library-build-input/1') {
+    throw new Error('构建输入不是运行规则库：请使用 role-library/1 主库')
+  }
   const isLibrary = typeof input === 'object' && input !== null && 'format' in input && input.format === 'role-library/1'
   const selected = deal?.split(',').map(id => id.trim())
   if (!isLibrary) {

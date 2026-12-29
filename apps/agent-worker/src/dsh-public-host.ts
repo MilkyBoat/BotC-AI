@@ -18,6 +18,8 @@ import type { RuleEvent } from '../../../packages/contracts/src/rules.ts'
 import { dshContextWindow, mountDshCompaction } from './dsh-common.ts'
 import { readDshOutputBudget, readDshReasoning } from './dsh-model-budget.ts'
 import type { DshReasoning } from './dsh-model-budget.ts'
+import { createModelUsageMeter } from './dsh-model-usage.ts'
+import type { ModelUsageMeter, ModelUsageSink } from './dsh-model-usage.ts'
 
 const hostTool = 'botc_host_say'
 const keyEnv = 'BOTC_MODEL_API_KEY'
@@ -276,6 +278,7 @@ interface PublicHostActorOptions {
   cooldownMs?: number
   turnTimeoutMs?: number
   onResult?: (result: PublicHostResult) => void
+  onModelUsage?: ModelUsageSink
 }
 
 interface HostTurn {
@@ -323,12 +326,14 @@ export class DshPublicHostActor {
   #seenMessageCount = 0
   #seenSpeechCount = 0
   #latest: PublicHostView | undefined
+  #usageMeter: ModelUsageMeter
 
-  constructor(ctx: Context, options: PublicHostActorOptions & { model: string; reasoning?: DshReasoning }) {
+  constructor(ctx: Context, options: PublicHostActorOptions & { model: string; reasoning?: DshReasoning }, usageMeter: ModelUsageMeter) {
     this.#ctx = ctx
     this.#options = options
     this.#model = options.model
     this.#reasoning = options.reasoning ?? 'high'
+    this.#usageMeter = usageMeter
   }
 
   get finished(): boolean { return this.#finished }
@@ -494,8 +499,12 @@ export class DshPublicHostActor {
               event.data.id === input.id) committed = true
         })
         try {
-          handle.agent.followup(input)
-          await handle.agent.whenIdle()
+          const { onModelUsage } = this.#options
+          await this.#usageMeter.follow(handle.agent.session.id,
+            onModelUsage && { actor: 'publicHost', source: 'decision', emit: onModelUsage }, async () => {
+              handle.agent.followup(input)
+              await handle.agent.whenIdle()
+            })
         } finally {
           stopCommitWatch()
         }
@@ -566,10 +575,11 @@ export async function createDshPublicHostRuntime(model: ModelBinding) {
     await ctx.fiber.dispose()
     throw error
   }
+  const usageMeter = createModelUsageMeter(ctx)
   const actors = new Set<DshPublicHostActor>()
   return {
     bind(options: Omit<PublicHostActorOptions, 'model'>) {
-      const actor = new DshPublicHostActor(ctx, { ...options, model: model.model, reasoning: model.reasoning ?? 'high' })
+      const actor = new DshPublicHostActor(ctx, { ...options, model: model.model, reasoning: model.reasoning ?? 'high' }, usageMeter)
       actors.add(actor)
       return actor
     },

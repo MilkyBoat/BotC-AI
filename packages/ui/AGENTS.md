@@ -2,4 +2,4 @@
 
 组件优先表达受众、席位状态与反馈，支持单手触达和明确的消息范围。
 
-从[WEB-001](../../docs/06-delivery/tasks/WEB-001.md)确认任务范围、前置和验收。涉及本模块取舍时查[房间交互](../../docs/01-product/m1-room.md)。
+按[产品与房间](../../docs/product/README.md)与[质量验收](../../docs/quality.md)确认界面边界；涉及取舍时查[模块边界](../../docs/architecture/modules.md)。

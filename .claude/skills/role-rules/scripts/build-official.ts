@@ -595,6 +595,7 @@ function applyDeterministicAuto(library: RoleLibrary) {
   // 涡流的当夜信息约束由既有 setup 步骤在开局自动写入，首夜起就生效，不靠主持临时标记。
   const vortox = library.roles.find(item => item.mechanism.id === '3_48')
   if (vortox?.mechanism.adjudication) {
+    vortox.mechanism.informationFalsifier = true
     vortox.mechanism.adjudication.hooks = ['checkWin']
     vortox.mechanism.adjudication.autoHooks = ['setup', 'night', 'dayEnd']
     const night = vortox.mechanism.steps.night
@@ -620,6 +621,19 @@ function applyDeterministicAuto(library: RoleLibrary) {
     if (choose?.op === 'choose' && !choose.prompt) {
       choose.prompt = '筑梦师，请选择今晚要查看的玩家（不能选自己或旅行者）。'
     }
+  }
+}
+
+/** 需要读取公聊的裁定钩子由角色资料显式声明，引擎不再按角色 ID 补取。 */
+export function applyPublicSpeechDeclarations(library: RoleLibrary) {
+  const declarations: Record<string, Record<string, { scope: 'seat' | 'table'; previousDay?: true }>> = {
+    '3_59': { day: { scope: 'seat' }, nomination: { scope: 'seat' } },
+    '2_39': { day: { scope: 'seat' } },
+    '3_53': { day: { scope: 'table' }, nomination: { scope: 'table' } },
+  }
+  for (const [id, publicSpeech] of Object.entries(declarations)) {
+    const adjudication = library.roles.find(item => item.mechanism.id === id)?.mechanism.adjudication
+    if (adjudication) adjudication.publicSpeech = publicSpeech
   }
 }
 
@@ -754,12 +768,24 @@ export function applyJugglerAuto(library: RoleLibrary) {
   juggler.gaps.push('需要主持或技能在白天中途给予该角色时，才在第一日结束后关闭机会；单纯首日资格已覆盖。')
 }
 
+/**
+ * 离线重建顺序保留机制声明字段（如 publicSpeech、informationFalsifier）；修改本脚本时不要丢掉这些字段。
+ * 本脚本仅用于生成官方规则库；运行期规则执行在 packages/engine。
+ */
+export function readBuildInput(value: unknown): RoleLibrary {
+  const input = value as { format?: unknown }
+  if (input?.format !== 'role-library-build-input/1') {
+    throw new Error('官方重建输入需要使用 role-library-build-input/1 格式')
+  }
+  return readRoleLibrary({ ...input, format: 'role-library/1' })
+}
+
 export async function buildOfficialLibrary() {
   const game = readBaseMechanisms(JSON.parse(await readFile('./data/rule/game-mechanisms.json', 'utf8')))
   let library: RoleLibrary | null = null
   for (const name of ['trouble-brewing', 'bad-moon-rising', 'sects-and-violets']) {
     for (const suffix of ['', '-completion']) {
-      const part = readRoleLibrary(JSON.parse(await readFile(`./data/rule/${name}${suffix}.json`, 'utf8')))
+      const part = readBuildInput(JSON.parse(await readFile(`./data/rule/build-input/${name}${suffix}.json`, 'utf8')))
       part.game = game
       library = mergeRoleLibrary(library, libraryScript(part), libraryRules(part), suffix === '-completion')
     }
@@ -822,6 +848,7 @@ export async function buildOfficialLibrary() {
   applyArtistAuto(library)
   applyJugglerAuto(library)
   applyTwinAuto(library)
+  applyPublicSpeechDeclarations(library)
   for (const [id, phase] of [['3_62', 'private'], ['3_65', 'private'], ['3_61', 'public'], ['1_12', 'public']] as const) {
     const role = library.roles.find(item => item.mechanism.id === id)
     if (role) role.mechanism.dayPhase = phase

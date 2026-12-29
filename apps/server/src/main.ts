@@ -1,4 +1,5 @@
 import { parseArgs } from 'node:util'
+import { appendFileSync, writeFileSync } from 'node:fs'
 import { createSimulatedPlayer } from '../../agent-worker/src/simulated-player.ts'
 import { createLocalTrial } from './local-trial.ts'
 import { createDeveloperRooms } from './developer-room.ts'
@@ -10,23 +11,33 @@ try {
     allowPositionals: true,
     options: {
       rules: { type: 'string' }, deal: { type: 'string' }, players: { type: 'string' }, seed: { type: 'string' },
-      developer: { type: 'boolean' }, 'all-ai': { type: 'boolean' },
+      developer: { type: 'boolean' }, 'all-ai': { type: 'boolean' }, 'model-usage-out': { type: 'string' },
       host: { type: 'string', default: '127.0.0.1' },
       port: { type: 'string', default: '3000' }, dsh: { type: 'boolean' }, help: { type: 'boolean' },
     },
   })
   const [script] = positionals
   if (values.help || !script || positionals.length !== 1 || !values.rules) {
-    console.log('用法：node apps/server/src/main.ts <剧本.json> --rules <规则或角色库.json> [--deal 角色ID,角色ID,... | --players 10 [--seed 1]] [--host 127.0.0.1] [--port 3000] [--dsh [--developer] [--all-ai]]')
+    console.log('用法：node apps/server/src/main.ts <剧本.json> --rules <规则或角色库.json> [--deal 角色ID,角色ID,... | --players 10 [--seed 1]] [--host 127.0.0.1] [--port 3000] [--dsh [--developer] [--all-ai] [--model-usage-out <文件>]]')
     if (!values.help) process.exitCode = 2
   } else {
     const port = Number(values.port)
     if (!Number.isInteger(port) || port < 1 || port > 65_535) throw new Error('端口需要是 1 到 65535 的整数')
     if (values.developer && !values.dsh) throw new Error('--developer 需要本机 --dsh 模式')
     if (values['all-ai'] && !values.dsh) throw new Error('--all-ai 需要本机 --dsh 模式')
+    const usagePath = values['model-usage-out']
+    if (usagePath !== undefined && (!usagePath.trim() || !values.dsh)) throw new Error('--model-usage-out 需要本机 --dsh 模式和新的输出文件')
     const developer = values.developer ? createDeveloperRooms() : undefined
-    const trial = values.dsh ? createLocalTrial({ host: values.host, port, developer, publicHost: true }) : undefined
     const profile = await readLocalTableProfile(script, values.rules, values)
+    let usageWriteFailed = false
+    const trial = values.dsh ? createLocalTrial({ host: values.host, port, developer, publicHost: true,
+      ...(usagePath ? { onModelUsage(roomId, record) {
+        if (usageWriteFailed) return
+        try { appendFileSync(usagePath, JSON.stringify({ ...record, roomId }) + '\n') }
+        catch { usageWriteFailed = true; console.error('无法继续写入本机模型用量文件；此前记录可能不完整。') }
+      } } : {}),
+    }) : undefined
+    if (usagePath) writeFileSync(usagePath, '', { flag: 'wx', mode: 0o600 })
     const roomOptions = trial ? {
       adjudicatorToken: trial.adjudicatorToken, playerAgentToken: trial.playerAgentToken,
       onRoomStarted: trial.onRoomStarted, onRoomEnded: trial.onRoomEnded,

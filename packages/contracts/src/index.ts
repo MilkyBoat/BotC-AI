@@ -70,7 +70,7 @@ export type Rejection =
   | 'WRONG_PHASE' | 'NOT_ALLOWED' | 'EXPIRED' | 'NOT_READY' | 'ALREADY_DONE'
 export interface AdjudicationRejection {
   issue: 'source' | 'ask_alone' | 'target' | 'expiration' | 'role' | 'audience' | 'win_last' | 'hook' | 'ownership' | 'missing_mark' | 'mode'
-  | 'already_asked' | 'win_permission' | 'ability_required' | 'choice_required'
+  | 'already_asked' | 'win_permission' | 'choice_required'
   operation?: number
 }
 export type Receipt =

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
 import type { RoomAgentPort } from '../../../packages/agent-runtime/src/room-agent-port.ts'
+import type { ModelUsageRecord } from '../../../packages/contracts/src/developer.ts'
 import { createDshRoomRuntime } from '../src/dsh-runtime.ts'
 import { mountDshCompaction, dshContextWindow } from '../src/dsh-common.ts'
 import { Context } from '@deepseek-ai/cordis'
@@ -30,6 +31,7 @@ function moderatorPort(state: { windowId: string; epoch: number }) {
 test('私密主持真实 DSH 分叉：子会话从已闭合前缀启动、只有只读建议工具，结果不唤醒主线而在下个窗口追加建议', { timeout: 10000 }, async () => {
   const state = { windowId: 'w1', epoch: 1 }
   const requests: GenerateOptions[] = []
+  const metered: ModelUsageRecord[] = []
   let branchCalls = 0
   const runtime = await createDshRoomRuntime({ model: 'fixture', adapter: new DshSyntheticAdapter(options => {
     requests.push(options)
@@ -38,7 +40,7 @@ test('私密主持真实 DSH 分叉：子会话从已闭合前缀启动、只有
     return { name: 'botc_rule', args: { mode: 'normal', reason: '无需操作', tools: [] } }
   }) })
   try {
-    const actor = runtime.bind({ port: moderatorPort(state) })
+    const actor = runtime.bind({ port: moderatorPort(state), onModelUsage: record => metered.push(record) })
     await actor.poll(); await actor.whenIdle()
     state.windowId = 'w2'
     await actor.poll(); await actor.whenIdle()
@@ -63,6 +65,9 @@ test('私密主持真实 DSH 分叉：子会话从已闭合前缀启动、只有
     const w4Input = JSON.stringify(finalRequest.messages.filter(m => m.role === 'user').at(-1)!.content)
     assert.equal(w4Input.includes('建议检查3号'), false, '建议不会在后续窗口重复追加')
     assert.equal((JSON.stringify(finalRequest.messages).match(/建议检查3号/g) ?? []).length, 1, '仅在会话历史保留一次')
+    assert.ok(metered.some(record => record.phase === 'ended' && record.actor === 'moderator' && record.source === 'branch'))
+    assert.ok(metered.some(record => record.phase === 'ended' && record.actor === 'moderator' && record.source === 'decision'))
+    assert.doesNotMatch(JSON.stringify(metered), /建议检查3号|分析3号/)
   } finally {
     await runtime.close()
   }

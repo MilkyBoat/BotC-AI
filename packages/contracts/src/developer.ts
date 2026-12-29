@@ -17,6 +17,28 @@ export interface DeveloperEvent {
   content?: DeveloperContent
 }
 
+/** 仅用于本机用量归档；不携带提示词、正文或游戏状态。 */
+export type ModelUsageRecord = {
+  actor: RuleViewer | 'publicHost'
+  requestId: string
+  at: string
+  model: string
+  source: 'decision' | 'compaction' | 'branch'
+} & ({ phase: 'started' } | {
+  phase: 'ended'
+  status: 'completed' | 'cancelled' | 'error' | 'incomplete'
+  elapsedMs: number
+  firstOutputMs?: number
+  usage?: {
+    /** 不含缓存读取和写入的输入量；三者相加才是完整输入。 */
+    inputTokens: number
+    outputTokens: number
+    totalTokens?: number
+    cacheReadTokens?: number
+    cacheWriteTokens?: number
+  }
+})
+
 export interface DeveloperAgent {
   actor: RuleViewer
   events: DeveloperEvent[]

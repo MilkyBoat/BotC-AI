@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process'
 import type { ChildProcess } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
+import type { ModelUsageRecord } from '../../../packages/contracts/src/developer.ts'
 import type { DeveloperRooms } from './developer-room.ts'
 
 const dshWorker = fileURLToPath(new URL('../../agent-worker/src/dsh-main.ts', import.meta.url))
@@ -15,9 +16,26 @@ interface LocalTrialOptions {
   publicHostWorkerPath?: string
   publicHost?: boolean
   developer?: DeveloperRooms | undefined
+  onModelUsage?: (roomId: string, record: ModelUsageRecord) => void
 }
 
-export function createLocalTrial({ host, port, env = process.env, workerPath = dshWorker, publicHostWorkerPath = dshPublicHostWorker, publicHost = false, developer }: LocalTrialOptions) {
+/** 归档只接收计量字段，不透传子进程附带的正文或嵌套字段。 */
+function usageFields(record: ModelUsageRecord): ModelUsageRecord {
+  const { actor, requestId, at, model, source } = record
+  const base = { actor, requestId, at, model, source }
+  if (record.phase === 'started') return { ...base, phase: 'started' }
+  const { status, elapsedMs, firstOutputMs, usage } = record
+  return { ...base, phase: 'ended', status, elapsedMs,
+    ...(firstOutputMs === undefined ? {} : { firstOutputMs }),
+    ...(usage ? { usage: { inputTokens: usage.inputTokens, outputTokens: usage.outputTokens,
+      ...(usage.totalTokens === undefined ? {} : { totalTokens: usage.totalTokens }),
+      ...(usage.cacheReadTokens === undefined ? {} : { cacheReadTokens: usage.cacheReadTokens }),
+      ...(usage.cacheWriteTokens === undefined ? {} : { cacheWriteTokens: usage.cacheWriteTokens }),
+    } } : {}),
+  }
+}
+
+export function createLocalTrial({ host, port, env = process.env, workerPath = dshWorker, publicHostWorkerPath = dshPublicHostWorker, publicHost = false, developer, onModelUsage }: LocalTrialOptions) {
   if (!['127.0.0.1', 'localhost', '::1'].includes(host)) throw new Error('--dsh 只支持本机回环地址')
   const model = env.BOTC_MODEL?.trim()
   const modelBaseUrl = env.BOTC_MODEL_BASE_URL?.trim()
@@ -42,6 +60,7 @@ export function createLocalTrial({ host, port, env = process.env, workerPath = d
     BOTC_MODEL: model,
     BOTC_MODEL_BASE_URL: modelBaseUrl,
     BOTC_MODEL_API_KEY: modelApiKey,
+    ...(onModelUsage ? { BOTC_RECORD_MODEL_USAGE: '1' } : {}),
     ...(env.BOTC_MODEL_MAX_TOKENS === undefined ? {} : { BOTC_MODEL_MAX_TOKENS: env.BOTC_MODEL_MAX_TOKENS }),
   }
   const workerEnv = {
@@ -67,11 +86,16 @@ export function createLocalTrial({ host, port, env = process.env, workerPath = d
     map: Map<string, ChildProcess>, roomId: string, args: string[], workerEnv: NodeJS.ProcessEnv, report: boolean,
   ) {
     const worker = spawn(process.execPath, args, {
-      env: workerEnv, stdio: report ? ['ignore', 'ignore', 'ignore', 'ipc'] : 'ignore',
+      env: workerEnv, stdio: report || onModelUsage ? ['ignore', 'ignore', 'ignore', 'ipc'] : 'ignore',
     })
     map.set(roomId, worker)
+    if (report && developer || onModelUsage) worker.on('message', message => {
+      // 房号由启动子进程的父进程绑定，不接受子进程自行指定房号。
+      if (onModelUsage && message && typeof message === 'object' && 'type' in message && message.type === 'botc-model-usage' &&
+        'record' in message) onModelUsage(roomId, usageFields(message.record as ModelUsageRecord))
+      else if (report) developer?.record(roomId, message)
+    })
     if (report && developer) {
-      worker.on('message', message => developer.record(roomId, message))
       worker.once('spawn', () => {
         if (map.get(roomId) === worker) developer.status(roomId, 'running')
       })

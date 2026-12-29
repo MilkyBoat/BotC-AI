@@ -88,6 +88,9 @@ export function rulesForScript(library: RoleLibrary, script: ScriptDocument): Me
 }
 
 export function readRoleLibrary(value: unknown): RoleLibrary {
+  if ((value as { format?: unknown } | null)?.format === 'role-library-build-input/1') {
+    throw new Error('构建输入不是运行规则库：请先转换为 role-library/1')
+  }
   const library = value as RoleLibrary
   if (library?.format !== 'role-library/1' || !Array.isArray(library.roles) || !library.roles.length ||
       !Array.isArray(library.inputs) || library.roles.some(role => !role?.definition || !role.mechanism ||

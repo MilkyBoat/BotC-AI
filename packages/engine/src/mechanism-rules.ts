@@ -70,6 +70,9 @@ export function readMechanismRules(value: unknown): MechanismRules {
       if (!role.adjudication!.hooks.includes(hook as Hook)) throw new Error(`角色 ${role.id} 的玩家后续行动缺少 ${hook} 裁定`)
       check(steps)
     }
+    for (const hook of Object.keys(role.adjudication?.publicSpeech ?? {})) {
+      if (!role.adjudication!.hooks.includes(hook as Hook)) throw new Error(`角色 ${role.id} 的 ${hook} 公聊声明缺少对应裁定钩子`)
+    }
     const noisySetup = setupPlayerAction(role.steps.setup) ?? setupPlayerAction(role.adjudication?.playerFollowup?.setup ?? [])
     if (noisySetup) throw new Error(`角色 ${role.id} 的 setup 阶段只能由主持静默准备：${noisySetup}`)
   }
@@ -291,9 +294,10 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
   function alive(state: State, seat: number) {
     return list(state.variables.get('alive') ?? []).includes(seat)
   }
-  /** 涡流约束按当前盘面即时求得：真实角色仍是涡流且存活、清醒健康，不看阵营。 */
+  /** 信息取反约束按当前盘面即时求得：声明了 informationFalsifier 的角色仍存活且清醒健康，不看阵营。 */
   function vortoxActive(state: State) {
-    return [...state.roster].some(([seat, roleId]) => roleId === '3_48' && alive(state, seat) && capable(state, seat))
+    return [...state.roster].some(([seat, roleId]) =>
+      roles.get(roleId)?.informationFalsifier === true && alive(state, seat) && capable(state, seat))
   }
   /** 亡骨魔相关效果：死爪牙与本次亡骨魔共同决定是否仍生效。 */
   const vigorRetain = /^3_50:retain:(\d+)$/
@@ -511,6 +515,8 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
     const perceivedId = state.variables.get(`perceived:${seat}`)
     const perceived = typeof perceivedId === 'string' && perceivedId !== roleId ? state.definitions.get(perceivedId) : undefined
     const playerFollowup = role.adjudication?.playerFollowup?.[hook as Hook]
+    // 公聊声明只属于当前真实角色的裁定；复制到的能力不扩大取证范围。
+    const publicSpeech = role.adjudication?.publicSpeech?.[hook as Hook]
     return { id: `mechanism-${++state.nextWindow}`, actor: 'moderator', expiresAt: now + 600_000,
       candidates: [{ id: 'adjudicate', label: '提交工具裁定' }],
       adjudication: { seat, roleId, hook, sources: rulingSources(state, seat), rules: [role.adjudication?.rules ??
@@ -519,7 +525,8 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
         ...(perceived ? [`本人感知角色 ${perceived.name}（${perceivedId}）：${perceived.ability}；首夜顺位 ${perceived.firstNight}，后续夜晚顺位 ${perceived.night}。`] : [])].join('\n'),
         reminders: [...(role.adjudication?.reminders ?? []), ...role.gaps,
           ...(playerFollowup ? ['本阶段由引擎在裁定后安排规则指定的本人选择。先提交本阶段通知，无需使用 ask。'] : []),
-          ...(copied ? [...(copied.adjudication?.reminders ?? []), ...copied.gaps] : [])] } }
+          ...(copied ? [...(copied.adjudication?.reminders ?? []), ...copied.gaps] : [])],
+        ...(publicSpeech ? { publicSpeech } : {}) } }
   }
   function pause(state: State, window: RuleWindow) {
     state.choice = { window, save: '', candidates: new Map() }

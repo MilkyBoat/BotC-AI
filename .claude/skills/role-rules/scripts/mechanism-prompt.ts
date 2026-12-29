@@ -11,7 +11,7 @@ set.key 可为表达式。get 读取共享变量，缺失为 null。每席持久
 
 choose 的 actor 是 actor() 或字符串 moderator；candidates 只能唯一数字或非空字符串列表，不能含对象/数组/null。结果存入 save，超时是 null，空候选跳过，后续必须处理 null。默认 timeoutMs 120000，可用表达式计算剩余时间，now() 读取服务端当前时间。玩家收到私密信息受众 [actor(),"moderator"]，公开行为用 public；身份、个人投票、夜间目标不得作为公开事件。hook 对玩家列表触发阶段，track 通常 null。
 
-team 是角色类别，alignment 是独立善恶阵营。所有镇民信息技能必须检查 get("vortox")：涡流在场并生效时信息强制错误，即使该镇民醉酒中毒，也不能给正确答案；涡流 setup/阶段检查设置该共享布尔值，死亡或能力失效时撤销。爪牙互认不是镇民信息，不受影响。
+team 是角色类别，alignment 是独立善恶阵营。所有镇民信息技能必须检查 get("vortox")：当声明 informationFalsifier: true 的角色存活且能力有效时，信息强制错误，即使该镇民醉酒中毒，也不能给正确答案；死亡或能力失效时按引擎实时判定撤销，不依赖 setup 写入的旧布尔值。爪牙互认不是镇民信息，不受影响。裁定需要公聊原话时，在 adjudication.publicSpeech 按钩子声明 {scope:'seat'|'table', previousDay?:true}，不要靠角色 ID 让引擎补取。
 assign{player,role}只变角色不改阵营，setAlignment{player,alignment}明确改阵营。酒鬼/疯子的感知角色在 setup 设置 perceived:<席位>；真实身份不能发给本人。active 检查存活、poisoned/drunken/disabled；酒鬼在 setup 加入 disabled，不能把感知技能当真实技能执行。信息技能失效仍须有由主持选择的合法信息候选；非信息技能必须检查 active。suppressed 是当夜不醒来，不等于醉酒中毒。玩家不能收到自身醉酒中毒的真相。
 
 杀人先 set victim、deathActor、deathCause（demon/execution/ability），再 call eliminate；禁止直接 remove alive。beforeDeath 全员钩子可设置 preventDeath；afterDeath 使用死亡上下文处理接任/连带死亡。protected 只保护恶魔负面能力，特殊免死应在 beforeDeath。复活更新 alive 并发公开复活事件，不泄露身份。nomination 钩子读取 nominationActor/Target，afterVote 可修改 yesVotes，dayEnd 读取 executedPlayer/lastExecutedRole。checkWin 可设 winBlocked 或调用 win-good/win-evil。dayEndActive:<席位> 在日终清理前保存 active 布尔值；黄昏特殊胜利应读取此快照，不能受其他角色提前清毒影响。普通胜负由基础流程处理，不在每个恶魔无条件重复胜负。

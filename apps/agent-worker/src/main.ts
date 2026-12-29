@@ -2,6 +2,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
 import { readDshOutputBudget, readPublicHostReasoning } from './dsh-model-budget.ts'
 import { createDshPublicHostRuntime, loadPublicHostPort } from './dsh-public-host.ts'
+import { reportModelUsage } from './dsh-model-usage.ts'
 
 async function main(): Promise<void> {
   const { values } = parseArgs({ options: {
@@ -36,7 +37,9 @@ async function main(): Promise<void> {
       model, baseUrl, maxTokens: readDshOutputBudget(process.env.BOTC_MODEL_MAX_TOKENS),
       reasoning: readPublicHostReasoning(process.env),
     })
-    const actor = runtime.bind({ port })
+    const actor = runtime.bind({ port,
+      ...(process.env.BOTC_RECORD_MODEL_USAGE === '1' && process.channel ? { onModelUsage: reportModelUsage } : {}),
+    })
     while (!controller.signal.aborted && !actor.finished) {
       await actor.poll(controller.signal)
       if (!actor.finished) await sleep(1000, undefined, { signal: controller.signal })

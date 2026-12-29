@@ -842,3 +842,24 @@ test('白天同阶段 B 可先提交，不覆盖 A 的在途窗口；A 之后仍
   assert(match.dispatch(1, { requestId: 'a-next', epoch: 0,
     action: { type: 'rule.choose', windowId: a.id, candidateId: '提交' } }, 1_200).ok)
 })
+
+
+test('informationFalsifier 声明驱动 get(vortox)：角色存活且清醒有效时取反，失能或换角立即失效', () => {
+  const definitions = [
+    { id: 'falsifier', team: 'demon', ability: '测试取反者' },
+    { id: 'other', team: 'townsfolk', ability: '测试普通角色' },
+  ]
+  const falsifier = role('falsifier')
+  falsifier.informationFalsifier = true
+  const plain = fixture(definitions, [falsifier, role('other')], ['falsifier', 'other'], [
+    emit('vortox-before', get('vortox')),
+    { op: 'effect', id: 'falsifier-drunken', target: 1, status: 'drunken', expires: null, policy: 'persistent' },
+    emit('vortox-drunken', get('vortox')),
+    { op: 'effect', id: 'falsifier-drunken', target: 1, status: 'drunken', expires: null, policy: 'persistent' },
+  ])
+  assert.equal(plain.effect('vortox-before'), true, '声明角色存活且清醒时取反')
+  assert.equal(plain.effect('vortox-drunken'), false, '失能后取消失效')
+  const noFalsifier = fixture([{ id: 'ordinary', team: 'townsfolk', ability: '测试' }, { id: 'other', team: 'townsfolk', ability: '测试' }],
+    [role('ordinary'), role('other')], ['ordinary', 'other'], [emit('vortox', get('vortox'))])
+  assert.equal(noFalsifier.effect('vortox'), false, '没有声明角色的规则不取反')
+})

@@ -1,5 +1,5 @@
 import type { Cursor, RequestId } from './index.ts'
-import type { AdjudicatorMaterials } from './materials.ts'
+import type { AdjudicatorMaterials, PublicSpeechRule } from './materials.ts'
 
 export type RuleViewer = number | 'moderator'
 export type RuleActor = RuleViewer | 'system'
@@ -97,6 +97,8 @@ export interface RuleWindow {
     rules: string
     reminders: readonly string[]
     sources?: readonly string[]
+    /** 本钩子需要核查公聊时，由规则声明取证席位范围及是否取前一日。 */
+    publicSpeech?: PublicSpeechRule
   }
 }
 

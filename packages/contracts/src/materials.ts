@@ -43,10 +43,17 @@ export interface PublicSpeechEntry {
   day: number | null
 }
 
+/** 规则按裁定钩子声明的公聊取证范围。 */
+export interface PublicSpeechRule {
+  scope: 'seat' | 'table'
+  /** 取前一个白天的公聊；仅在前一日回溯取证时显式声明。 */
+  previousDay?: true
+}
+
 export interface AdjudicatorMaterials {
   book: TableBook
   /** 仅在当前存在私密裁定窗口时提供本次授权的角色、阶段和来源。 */
-  adjudication?: { seat: number; roleId: string; hook: string; sources: readonly string[] }
+  adjudication?: { seat: number; roleId: string; hook: string; sources: readonly string[]; publicSpeech?: PublicSpeechRule }
   /** 只有确实需要判断公开发言的裁定窗口，才给出对应席位和白天的公聊原话。 */
   publicSpeech?: readonly PublicSpeechEntry[]
 }
@@ -92,28 +99,25 @@ function openingKnowledge(view: RuleView, seat: number, roomId?: string): Openin
 export function adjudicatorMaterials(book: TableBook, view: RuleView): AdjudicatorMaterials {
   const window = view.windows.find(item => item.adjudication)
   if (!window?.adjudication) return { book }
-  const { seat, roleId, hook, sources } = window.adjudication
-  return { book, adjudication: { seat, roleId, hook, sources: sources ?? [] } }
+  const { seat, roleId, hook, sources, publicSpeech } = window.adjudication
+  return {
+    book,
+    adjudication: {
+      seat, roleId, hook, sources: sources ?? [],
+      ...(publicSpeech ? { publicSpeech } : {}),
+    },
+  }
 }
 
-/** 裁定需要判断公开发言时，只取对应席位和对应白天的公聊，不用全桌近期消息代替。 */
+/** 按规则声明取证：本席或全桌、当天或前一日，分别取末 20 或 40 条，不用全桌近期消息代替。 */
 export function withPublicSpeech(
   materials: AdjudicatorMaterials, speech: readonly PublicSpeechEntry[], day: number | null,
 ): AdjudicatorMaterials {
   const context = materials.adjudication
-  if (!context || day === null) return materials
-  const { roleId, hook, seat } = context
-  if (roleId === '3_61' && hook === 'night') {
-    // 杂耍艺人夜间读取其本人前一个白天公开说出的猜测。
-    return { ...materials, publicSpeech: speech.filter(item => item.from === seat && item.day === day - 1).slice(-20) }
-  }
-  if ((roleId === '3_59' || roleId === '2_39') && (hook === 'day' || hook === 'nomination')) {
-    // 畸形秀演员、造谣者：判断该席位当天公开说过什么。
-    return { ...materials, publicSpeech: speech.filter(item => item.from === seat && item.day === day).slice(-20) }
-  }
-  if (roleId === '3_53' && (hook === 'day' || hook === 'nomination')) {
-    // 洗脑师：目标保留在魔典标记里，附当天全桌公聊，由主持按魔典目标核对。
-    return { ...materials, publicSpeech: speech.filter(item => item.day === day).slice(-40) }
-  }
-  return materials
+  if (!context?.publicSpeech || day === null) return materials
+  const { seat, publicSpeech } = context
+  const targetDay = publicSpeech.previousDay ? day - 1 : day
+  const matching = speech.filter(item =>
+    item.day === targetDay && (publicSpeech.scope === 'table' || item.from === seat))
+  return { ...materials, publicSpeech: matching.slice(-(publicSpeech.scope === 'seat' ? 20 : 40)) }
 }
