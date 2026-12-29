@@ -25,7 +25,7 @@ async function main() {
   } })
   const [image] = positionals
   if (values.help || positionals.length !== 1 || !image || !(values.prepare || values.result && values.out)) {
-    console.log('用法：node .claude/skills/role-rules/scripts/normalize-image.ts <图片> --prepare <请求.json> 或 --result <识别结果.json> --out <剧本.json>')
+    console.log('用法：node .agents/skills/role-rules/scripts/normalize-image.ts <图片> --prepare <请求.json> 或 --result <识别结果.json> --out <剧本.json>')
     process.exitCode = values.help ? 0 : 2
     return
   }

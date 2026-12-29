@@ -14,6 +14,8 @@ import { libraryRules, libraryScript, mergeRoleLibrary, readRoleLibrary, rulesFo
 import { assertLineup, playerCounts, randomLineup, seededRandom } from '../src/random-lineup.ts'
 import { simulateLibrary } from '../../../tooling/rules/simulate-library.ts'
 
+const compileCli = fileURLToPath(new URL('../../../.agents/skills/role-rules/scripts/compile-library.ts', import.meta.url))
+
 const parsed = parseScriptJson(JSON.stringify([{ id: 'custom', name: '自创角色', team: 'townsfolk', ability: '首夜选择玩家。' }]))
 assert(parsed.ok)
 const script = parsed.document
@@ -53,8 +55,7 @@ test('custom JSON and optional notes import into a resumable versioned library',
   writeFileSync(join(notes, '自创角色.md'), '首夜选择一名其他玩家，并私下告诉他一个信号。')
   writeFileSync(join(directory, 'custom.json'), JSON.stringify(script.source))
   writeFileSync(join(directory, 'game.json'), JSON.stringify(rules.game))
-  const cli = fileURLToPath(new URL('../../../.claude/skills/role-rules/scripts/compile-library.ts', import.meta.url))
-  const args = [cli, 'custom.json', '--mechanisms', 'game.json', '--text', notes, '--library', 'library.json']
+  const args = [compileCli, 'custom.json', '--mechanisms', 'game.json', '--text', notes, '--library', 'library.json']
   const run = (extra: string[]) => spawnSync(process.execPath, [...args, ...extra], { cwd: directory,
     env: { ...process.env, PATH: '' }, encoding: 'utf8' })
   assert.equal(run(['--prepare', 'request.json']).status, 0)
@@ -85,8 +86,7 @@ test('current-session prepare and import never invoke a model provider', t => {
   writeFileSync(join(directory, 'game.json'), JSON.stringify(rules.game))
   writeFileSync(join(directory, 'result.json'), JSON.stringify({ roles: rules.roles.map(role => ({ ...role,
     sources: [`script:script.json:${mechanismScriptDigest(script).slice(0, 16)}`] })) }))
-  const cli = fileURLToPath(new URL('../../../.claude/skills/role-rules/scripts/compile-library.ts', import.meta.url))
-  const run = (extra: string[]) => spawnSync(process.execPath, [cli, 'script.json', '--library', 'library.json',
+  const run = (extra: string[]) => spawnSync(process.execPath, [compileCli, 'script.json', '--library', 'library.json',
     '--mechanisms', 'game.json', ...extra], { cwd: directory, encoding: 'utf8', env: { ...process.env, PATH: '' } })
   assert.equal(run([]).status, 1)
   const prepare = run(['--prepare', 'request.json'])
@@ -159,8 +159,7 @@ test('未验证原创角色可从当前会话结果导入并进入真实裁定�
     sources: [`script:script.json:${mechanismScriptDigest(script).slice(0, 16)}`], gaps: ['开放能力由主持裁定'],
     adjudication: { rules: '开局由主持在魔典静默标记准备值，不向玩家发送。', hooks: ['setup'], reminders: ['setup 不能向玩家发送信号'] },
   }] }))
-  const compile = fileURLToPath(new URL('../../../.claude/skills/role-rules/scripts/compile-library.ts', import.meta.url))
-  const imported = spawnSync(process.execPath, [compile, 'script.json', '--mechanisms', 'game.json',
+  const imported = spawnSync(process.execPath, [compileCli, 'script.json', '--mechanisms', 'game.json',
     '--library', 'library.json', '--result', 'result.json'], { cwd: directory, encoding: 'utf8', env: { ...process.env, PATH: '' } })
   assert.equal(imported.status, 0, imported.stderr)
   const library = readRoleLibrary(JSON.parse(readFileSync(join(directory, 'library.json'), 'utf8')))
