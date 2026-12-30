@@ -157,6 +157,10 @@ export interface DayStatus {
   remainingNominators: number[]
   /** 已有待处决人选；与剩余提名席位分开，空位表示当前没有确定人选。 */
   pendingExecution: number | null
+  /** 引擎结算：当天是否仍开放白天操作。已实际处决（含未致死）或已入夜后为 false。 */
+  dayOpen?: boolean
+  /** 引擎结算：当天实际处决的席位；尚未处决为 null。 */
+  executedPlayer?: number | null
 }
 
 export type TableEvent =

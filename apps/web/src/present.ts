@@ -37,6 +37,34 @@ const effectLabels: Record<string, string> = {
 }
 
 /** 公屏只显示已确认的规则结果。私人裁定、私聊、手记不进入此列表。 */
+export interface PublicNomination {
+  key: string
+  day?: number
+  actor: number
+  target: number
+  statement?: string
+  statementState?: 'spoken' | 'skipped' | 'unsubmitted'
+  response?: string
+  responseState?: 'spoken' | 'skipped' | 'unsubmitted'
+  ballotId?: string
+  voters?: number[]
+  thinkUntil?: number
+  confirmedSeats: number[]
+  yesSeats: number[]
+  pendingSeat?: number
+  executed?: boolean
+  result?: {
+    player?: number
+    votes?: number
+    threshold?: number
+    qualifies?: boolean
+    status?: string
+    topTarget?: number
+    topCount?: number
+    tied?: boolean
+  }
+}
+
 export interface PublicEventLine {
   key: string
   kind: 'day' | 'night' | 'nom' | 'vote' | 'death' | 'execution' | 'revive' | 'host' | 'info'
@@ -49,13 +77,39 @@ export interface PublicEventLine {
   seats?: number[]
   yes?: number
   pass?: boolean
+  nomination?: PublicNomination
 }
 
-export function publicTimeline(view: TableView): PublicEventLine[] {
+function publicRuleEvents(view: TableView) {
+  return view.publicRule?.events ?? view.rule?.events ?? []
+}
+
+function ballotIdOf(data: Record<string, Data>) {
+  return typeof data.ballotId === 'string' ? data.ballotId : undefined
+}
+
+function seatOf(data: Record<string, Data>) {
+  const value = typeof data.seat === 'number' ? data.seat : typeof data.actor === 'number' ? data.actor : undefined
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : undefined
+}
+
+function updatePendingSeat(nomination: PublicNomination) {
+  if (!nomination.voters || nomination.result) {
+    delete nomination.pendingSeat
+    return
+  }
+  const next = nomination.voters.find(seat => !nomination.confirmedSeats.includes(seat))
+  if (next === undefined) delete nomination.pendingSeat
+  else nomination.pendingSeat = next
+}
+
+function analyzePublic(view: TableView): { lines: PublicEventLine[]; active: PublicNomination | null } {
   const lines: PublicEventLine[] = []
-  const ruleEvents = view.rule?.events ?? view.publicRule?.events ?? []
-  const seen = new Set<string>()
+  const ruleEvents = publicRuleEvents(view)
   let currentDay: number | undefined
+  let current: PublicNomination | null = null
+  let currentLine: PublicEventLine | null = null
+  const nominations: PublicNomination[] = []
   for (const { cursor, data } of ruleEvents) {
     const key = `rule-${cursor}`
     if (data.type === 'rule.choice') continue
@@ -79,40 +133,112 @@ export function publicTimeline(view: TableView): PublicEventLine[] {
         const day = typeof d.day === 'number' ? d.day : undefined
         lines.push({ key, kind: 'night', text: day ? `第 ${day} 夜` : '夜晚', at: 0, ...(day ? { day } : {}) })
       }
+      current = null
+      currentLine = null
       continue
     }
-    if (data.kind === 'nomination-turn') continue
+    if (data.kind === 'nomination-turn' || data.kind === 'ballot-intent') continue
+    const d = fields(data.data)
     if (data.kind === 'ballot-opened') {
-      const player = typeof fields(data.data).player === 'number' ? fields(data.data).player as number : undefined
-      if (player !== undefined) {
-        lines.push({ key, kind: 'info', text: `${seatName(view, player)} 开始被投票`, at: 0, target: player })
-        seen.add(`ballot-${player}`)
+      if (current) {
+        const player = typeof d.player === 'number' ? d.player : undefined
+        const ballotId = ballotIdOf(d)
+        if ((player === undefined || player === current.target) && (!ballotId || !current.ballotId || ballotId === current.ballotId)) {
+          if (ballotId) current.ballotId = ballotId
+          if (Array.isArray(d.voters)) current.voters = d.voters.filter((seat): seat is number => typeof seat === 'number')
+          if (typeof d.thinkUntil === 'number') current.thinkUntil = d.thinkUntil
+          if (!current.result) updatePendingSeat(current)
+        }
       }
       continue
     }
-    if (data.kind === 'ballot-intent') continue
-    const d = fields(data.data)
+    if (data.kind === 'nomination') {
+      const actor = typeof d.actor === 'number' ? d.actor : undefined
+      const target = typeof d.target === 'number' ? d.target : undefined
+      if (actor !== undefined && target !== undefined) {
+        current = {
+          key, ...(currentDay ? { day: currentDay } : {}), actor, target,
+          confirmedSeats: [], yesSeats: [],
+        }
+        nominations.push(current)
+        currentLine = {
+          key, kind: 'nom', text: `${seatName(view, actor)} 提名 ${seatName(view, target)}`, at: 0,
+          actor, target, nomination: current,
+        }
+        lines.push(currentLine)
+      }
+      continue
+    }
+    if (data.kind === 'nomination-reason' || data.kind === 'nomination-reason-skipped' || data.kind === 'nomination-reason-unsubmitted') {
+      if (!current) continue
+      if (data.kind === 'nomination-reason') {
+        const text = typeof d.text === 'string' ? d.text : ''
+        if (text) { current.statement = text; current.statementState = 'spoken' }
+      } else {
+        current.statementState = data.kind === 'nomination-reason-skipped' ? 'skipped' : 'unsubmitted'
+      }
+      continue
+    }
+    if (data.kind === 'nomination-response' || data.kind === 'nomination-response-skipped' || data.kind === 'nomination-response-unsubmitted') {
+      if (!current) continue
+      if (data.kind === 'nomination-response') {
+        const text = typeof d.text === 'string' ? d.text : ''
+        if (text) { current.response = text; current.responseState = 'spoken' }
+      } else {
+        current.responseState = data.kind === 'nomination-response-skipped' ? 'skipped' : 'unsubmitted'
+      }
+      continue
+    }
     if (data.kind === 'ballot-confirm' || data.kind === 'ballot-confirmed') {
-      const seat = typeof d.seat === 'number' ? d.seat : typeof d.actor === 'number' ? d.actor as number : undefined
-      const target = typeof d.target === 'number' ? d.target as number : undefined
-      if (seat !== undefined && typeof d.choice === 'string') {
-        const choice = d.choice === '赞成' ? '赞成' : d.choice === '反对' ? '反对' : d.choice
-        lines.push({ key, kind: 'info', text: `${seatName(view, seat)} 对 ${target === undefined ? '提名' : seatName(view, target)} 确认：${choice}`, at: 0, seat, ...(target === undefined ? {} : { target }) })
+      if (!current) continue
+      const ballotId = ballotIdOf(d)
+      if (ballotId && current.ballotId && ballotId !== current.ballotId) continue
+      const seat = seatOf(d)
+      if (seat === undefined) continue
+      if (!current.confirmedSeats.includes(seat)) {
+        current.confirmedSeats.push(seat)
+        if (d.choice === '赞成') current.yesSeats.push(seat)
+      }
+      updatePendingSeat(current)
+      continue
+    }
+    if (data.kind === 'ballot-result') {
+      if (current) {
+        const player = typeof d.player === 'number' ? d.player : undefined
+        const ballotId = ballotIdOf(d)
+        if ((player === undefined || player === current.target) && (!ballotId || !current.ballotId || ballotId === current.ballotId)) {
+          if (ballotId && !current.ballotId) current.ballotId = ballotId
+          current.result = {
+            ...(player !== undefined ? { player } : {}),
+            ...(typeof d.votes === 'number' ? { votes: d.votes } : {}),
+            ...(typeof d.threshold === 'number' ? { threshold: d.threshold } : {}),
+            ...(typeof d.qualifies === 'boolean' ? { qualifies: d.qualifies } : {}),
+            ...(typeof d.status === 'string' ? { status: d.status } : {}),
+            ...(typeof d.topTarget === 'number' ? { topTarget: d.topTarget } : {}),
+            ...(typeof d.topCount === 'number' ? { topCount: d.topCount } : {}),
+            ...(typeof d.tied === 'boolean' ? { tied: d.tied } : {}),
+          }
+          updatePendingSeat(current)
+        }
       }
       continue
     }
     if (data.kind === 'player-died') {
-      const seat = typeof d.player === 'number' ? d.player as number : undefined
+      const seat = typeof d.player === 'number' ? d.player : undefined
       if (seat !== undefined) lines.push({ key, kind: 'death', text: `${seatName(view, seat)} 死亡`, at: 0, seat, ...(currentDay ? { day: currentDay } : {}) })
       continue
     }
     if (data.kind === 'player-executed') {
-      const seat = typeof d.player === 'number' ? d.player as number : undefined
-      if (seat !== undefined) lines.push({ key, kind: 'execution', text: `${seatName(view, seat)} 被处决`, at: 0, seat, ...(currentDay ? { day: currentDay } : {}) })
+      const seat = typeof d.player === 'number' ? d.player : undefined
+      if (seat !== undefined) {
+        const executedNomination = [...nominations].reverse().find(item => item.target === seat && !item.executed)
+        if (executedNomination) executedNomination.executed = true
+        lines.push({ key, kind: 'execution', text: `${seatName(view, seat)} 被处决`, at: 0, seat, ...(currentDay ? { day: currentDay } : {}) })
+      }
       continue
     }
     if (data.kind === 'player-revived') {
-      const seat = typeof d.player === 'number' ? d.player as number : undefined
+      const seat = typeof d.player === 'number' ? d.player : undefined
       if (seat !== undefined) lines.push({ key, kind: 'revive', text: `${seatName(view, seat)} 复活`, at: 0, seat })
       continue
     }
@@ -122,62 +248,205 @@ export function publicTimeline(view: TableView): PublicEventLine[] {
       continue
     }
     if (data.kind === 'game-stopped') { lines.push({ key, kind: 'info', text: '对局已结束', at: 0 }); continue }
-    if (data.kind === 'nomination' || data.kind === 'nomination-reason' || data.kind === 'nomination-response') {
-      const actor = typeof d.actor === 'number' ? d.actor as number : undefined
-      const target = typeof d.target === 'number' ? d.target as number : undefined
-      if (actor !== undefined && target !== undefined) {
-        if (data.kind === 'nomination') {
-          const dup = `nom-${actor}-${target}-${currentDay}`
-          if (!seen.has(dup)) {
-            seen.add(dup)
-            lines.push({ key, kind: 'nom', text: `${seatName(view, actor)} 提名 ${seatName(view, target)}`, at: 0, actor, target })
-          }
-        } else if (data.kind === 'nomination-reason') {
-          lines.push({ key, kind: 'info', text: `${seatName(view, actor)} 陈述提名理由${typeof d.text === 'string' && d.text ? `：${d.text}` : ''}`, at: 0, actor, target })
-        } else {
-          lines.push({ key, kind: 'info', text: `${seatName(view, target)} 回应${typeof d.text === 'string' && d.text ? `：${d.text}` : ''}`, at: 0, actor, target })
-        }
-      }
-      continue
-    }
-    if (data.kind === 'ballot-result') {
-      const player = typeof d.player === 'number' ? d.player : undefined
-      const votes = typeof d.votes === 'number' ? d.votes : undefined
-      const threshold = typeof d.threshold === 'number' ? d.threshold : undefined
-      const text = player !== undefined && votes !== undefined
-        ? `${seatName(view, player)} 投票结果：${votes} 票${threshold !== undefined ? `（门槛 ${threshold} 票）` : ''}${d.qualifies === true ? ' · 过半' : d.qualifies === false ? ' · 未过半' : ''}`
-        : ruleEventLine(data, view)
-      if (text) lines.push({ key, kind: 'info', text, at: 0 })
-      continue
-    }
     // 只收录公开结果，不把私人裁定、技能回复或本席私密内容当成公开事件。
   }
-  // 房间事件的公开动作用于补齐没有规则游标的提名结果；私聊、公聊、说书人私密回复与手记绝不进入时间线。
+  // 房间事件只补充公开的主持发言；提名、放弃提名与私聊、公聊、手记、私密回复不进事件栏。
   for (const [index, event] of view.events.entries()) {
     if (event.kind === 'host.speech') {
       lines.push({ key: `host-${index}`, kind: 'host', text: `说书人：${event.text}`, at: event.at })
-    } else if (event.kind === 'nomination.timeout' || event.kind === 'nomination.skip' || event.kind === 'nomination.unsubmitted') {
-      const label = event.kind === 'nomination.skip' ? '放弃今天的提名'
-        : event.kind === 'nomination.timeout' ? '提名操作超时'
-          : event.phase === 'reason' ? '未提交提名理由' : event.phase === 'response' ? '未提交回应' : '未完成提名'
-      lines.push({ key: `ev-${index}`, kind: 'info', text: `${seatName(view, event.seat)} ${label}`, at: event.at })
     }
   }
-  return lines
+  return { lines, active: current }
 }
 
-/** 本席可见的说书人私密回复（只来自本席受权的规则事件）。 */
-export interface StoryLine { id: string; text: string; at: number }
-export function storyLines(view: TableView): StoryLine[] {
-  const lines: StoryLine[] = []
-  for (const { cursor, data } of view.rule?.events ?? []) {
+export function publicTimeline(view: TableView): PublicEventLine[] {
+  return analyzePublic(view).lines
+}
+
+export function activeNomination(view: TableView): PublicNomination | null {
+  return analyzePublic(view).active
+}
+
+/** 尚未出结果的当前提名；已出票的提名保留在事件卡里，不再占据中央区。 */
+export function liveNomination(view: TableView): PublicNomination | null {
+  const active = activeNomination(view)
+  return active && !active.result && !active.executed ? active : null
+}
+
+/** 服务端公开确认处决后，白天尚未完成的白天操作必须立即撤下，不等待本地计时或他人放弃提名。 */
+export function executedThisDay(view: TableView): boolean {
+  let executed = false
+  for (const { data } of publicRuleEvents(view)) {
     if (data.type !== 'rule.effect') continue
-    if (data.kind !== 'adjudicated-message' && data.kind !== 'ability-answer' && data.kind !== 'ability-question' && data.kind !== 'privateQuestion' && data.kind !== 'artistAnswer') continue
-    const d = fields(data.data)
-    const text = typeof d.text === 'string' ? d.text : typeof d.answer === 'string' ? d.answer : typeof data.data === 'string' ? data.data : null
-    if (text !== null) lines.push({ id: `rule-${cursor}`, text, at: 0 })
+    if (data.kind === 'day-start' || data.kind === 'night-start') { executed = false; continue }
+    if (data.kind === 'phase') {
+      const d = fields(data.data)
+      if (d.phase === 'day' || d.phase === 'night' || d.phase === 'opening' || d.phase === 'discussion') executed = false
+      continue
+    }
+    if (data.kind === 'player-executed') executed = true
   }
-  return lines
+  return executed
+}
+
+/** 当前计票席只读服务端提供的确认窗口或公开确认进度，不按本地计时推断。 */
+export function currentTallySeat(view: TableView, windows: readonly RuleWindow[], now = Date.now()): number | null {
+  const active = liveNomination(view)
+  if (active && active.confirmedSeats.length > 0) return active.pendingSeat ?? null
+  const confirmWindow = windows.find(window => window.intent === 'ballot-confirm')
+  if (confirmWindow) {
+    if (typeof confirmWindow.ballot?.voter === 'number') return confirmWindow.ballot.voter
+    if (typeof confirmWindow.actor === 'number') return confirmWindow.actor
+  }
+  if (!active) return null
+  // 公开的 thinkUntil 是服务端给出的意向阶段截止点；未到之前只有公开意向，不显示计票指针。
+  if (active.thinkUntil !== undefined && now < active.thinkUntil) return null
+  return active.pendingSeat ?? null
+}
+
+export interface StoryLine {
+  id: string
+  kind: 'reply' | 'action' | 'notice' | 'question'
+  text: string
+  at: number
+  seq: number
+  title?: string
+}
+
+export interface OpeningNotice {
+  id: string
+  kind: 'evil-team' | 'evil-bluffs'
+  title: string
+  details: string[]
+  text: string
+  seq: number
+}
+
+function openingEntries(view: TableView): { id: string; kind: 'evil-team' | 'evil-bluffs'; data: unknown; seq: number }[] {
+  if (!ownRule(view)) return []
+  const material = view.materials?.openingKnowledge ?? []
+  if (material.length) return material.map((entry, index) => {
+    const cursor = /:rule:(\d+)$/.exec(entry.ref)?.[1]
+    return {
+      id: cursor === undefined ? entry.ref : `rule-${cursor}`,
+      kind: entry.kind,
+      data: entry.data,
+      seq: cursor === undefined ? index : Number(cursor),
+    }
+  })
+  return (view.rule?.events ?? []).flatMap(({ cursor, data }) => {
+    if (data.type !== 'rule.effect' || (data.kind !== 'evil-team' && data.kind !== 'evil-bluffs')) return []
+    return [{ id: `rule-${cursor}`, kind: data.kind, data: data.data, seq: cursor }]
+  })
+}
+
+export function openingNotices(view: TableView): OpeningNotice[] {
+  const out: OpeningNotice[] = []
+  for (const entry of openingEntries(view)) {
+    if (entry.kind === 'evil-bluffs') {
+      if (!Array.isArray(entry.data)) continue
+      const roles = entry.data.filter((id): id is string => typeof id === 'string').map(id => roleName(view, id))
+      const details = [`可诈称角色：${roles.join('、') || '无'}`]
+      out.push({ id: entry.id, kind: entry.kind, title: '可诈称角色', details, text: details.join('；'), seq: entry.seq })
+      continue
+    }
+    const data = asRecord(entry.data)
+    const details: string[] = []
+    if (Array.isArray(data.demons)) {
+      const seats = data.demons.filter((seat): seat is number => typeof seat === 'number').map(seat => `${seat} 号 ${seatName(view, seat)}`)
+      details.push(`恶魔：${seats.join('、') || '无'}`)
+    }
+    if (Array.isArray(data.minions)) {
+      const seats = data.minions.filter((seat): seat is number => typeof seat === 'number').map(seat => `${seat} 号 ${seatName(view, seat)}`)
+      details.push(`爪牙：${seats.join('、') || '无'}`)
+    }
+    if (details.length) out.push({ id: entry.id, kind: entry.kind, title: '邪恶阵营告知', details, text: details.join('；'), seq: entry.seq })
+  }
+  return out
+}
+
+export function openingBluffs(view: TableView): string[] {
+  const entry = [...openingEntries(view)].reverse().find(item => item.kind === 'evil-bluffs')
+  if (!entry || !Array.isArray(entry.data)) return []
+  return entry.data.filter((id): id is string => typeof id === 'string').slice(0, 3)
+}
+
+function ownRule(view: TableView) {
+  const seat = view.access ? view.access.seat : view.viewer
+  return seat !== null && seat > 0 && view.rule?.viewer === seat ? view.rule : null
+}
+
+/** 初次快照建立基线；只弹出此后新增的本席告知或答复。同一游标的重放不打断玩家。 */
+export function newStoryDeliveries(lines: readonly StoryLine[], seen: Set<string>): StoryLine[] {
+  return lines.filter(line => {
+    if (seen.has(line.id) || (line.kind !== 'notice' && line.kind !== 'reply')) return false
+    seen.add(line.id)
+    return true
+  })
+}
+
+/** 本席可见的说书人会话：首夜告知、已确认回复和本人实际完成的待办动作。 */
+export function storyLines(view: TableView): StoryLine[] {
+  const rule = ownRule(view)
+  if (!rule) return []
+  const lines: StoryLine[] = []
+  const seen = new Set<string>()
+  const push = (line: StoryLine) => {
+    if (seen.has(line.id)) return
+    seen.add(line.id)
+    lines.push(line)
+  }
+  for (const notice of openingNotices(view)) {
+    push({ id: notice.id, kind: 'notice', text: notice.text, title: notice.title, at: 0, seq: notice.seq })
+  }
+  const publicMessages = new Set(view.publicRule?.events.flatMap(({ data }) =>
+    data.type === 'rule.effect' && data.kind === 'adjudicated-message' ? [fields(data.data).text] : []))
+  for (const { cursor, data } of rule.events) {
+    if (data.type === 'rule.choice') {
+      if (data.window.actor !== rule.viewer) continue
+      const text = storyActionText(data, view)
+      if (text) push({ id: `choice-${cursor}`, kind: 'action', text, at: 0, seq: cursor })
+      continue
+    }
+    if (data.type !== 'rule.effect') continue
+    if (data.kind === 'evil-team' || data.kind === 'evil-bluffs') continue
+    if (data.kind !== 'adjudicated-message' && data.kind !== 'ability-answer' && data.kind !== 'ability-question' && data.kind !== 'artistAnswer') continue
+    const d = fields(data.data)
+    // 私问原文已经随本席操作回执记录，不再用 privateQuestion 当作说书人回复。
+    if (typeof d.target === 'number' && d.target !== rule.viewer) continue
+    if (data.kind === 'adjudicated-message' && publicMessages.has(d.text)) continue
+    const text = typeof d.text === 'string' ? d.text : typeof d.answer === 'string' ? d.answer : typeof data.data === 'string' ? data.data : null
+    if (text !== null) push({ id: `rule-${cursor}`, kind: data.kind === 'ability-question' ? 'question' : 'reply', text, at: 0, seq: cursor })
+  }
+  return lines.sort((a, b) => a.seq - b.seq || a.id.localeCompare(b.id))
+}
+
+export function storyActionText(event: Extract<RuleEvent, { type: 'rule.choice' }>, view: TableView): string | null {
+  const input = ruleWindowInput(event.window)
+  const privateInput = ruleWindowVisibility(event.window) === 'private'
+  const intent = event.window.intent
+  if (event.guesses) {
+    const label = privateInput ? '私下猜测' : '公开猜测'
+    return event.guesses.length
+      ? `你已提交${label}：${event.guesses.map((guess: RuleGuess) => `${seatName(view, guess.seat)}＝${roleName(view, guess.roleId)}`).join('、')}`
+      : `你已提交零组${label}`
+  }
+  if (typeof event.text === 'string' && event.text) {
+    return `你已提交${privateInput ? '私下' : '公开'}陈述：${event.text}`
+  }
+  if (event.candidateId === null) return null
+  const picked = event.window.candidates.find(candidate => candidate.id === event.candidateId)
+  const label = picked?.label ?? event.candidateId
+  if (input === 'guess') return '你已跳过猜测'
+  if (intent === 'ballot-intent') return `你已提交表决意向：${label}（尚未确认）`
+  if (intent === 'ballot-confirm') return `你已确认投票：${label}`
+  if (label.startsWith('跳过')) {
+    if (intent === 'nomination-reason') return '你已跳过提名陈述'
+    if (intent === 'nomination-response') return '你已跳过回应'
+    return `你已${label}`
+  }
+  if (intent === 'nomination-turn') return `你选择提名：${label}`
+  return `你已提交：${label}`
 }
 
 export function phaseName(view: TableView): string {
@@ -207,6 +476,18 @@ export function currentDayNumber(view: TableView): number | null {
     }
   }
   return null
+}
+
+/** 只根据服务端公开确认的死亡事件得到已死亡席位；公开复活后撤掉。 */
+export function publicDeathSeats(view: TableView): Set<number> {
+  const dead = new Set<number>()
+  for (const { data } of publicRuleEvents(view)) {
+    if (data.type !== 'rule.effect') continue
+    const d = fields(data.data)
+    if (data.kind === 'player-died' && typeof d.player === 'number') dead.add(d.player)
+    else if (data.kind === 'player-revived' && typeof d.player === 'number') dead.delete(d.player)
+  }
+  return dead
 }
 
 /** 规则窗口回执的展示文本；与公共规则描述一致，不依赖具体角色名做裁定。 */
@@ -246,6 +527,12 @@ export function ruleEventLine(event: RuleEvent, view: TableView): string {
     if (event.kind === 'identity') return `身份更新：${typeof d.name === 'string' ? d.name : typeof d.roleId === 'string' ? roleName(view, d.roleId) : '已确认'}`
     if (event.kind === 'evil-bluffs' && Array.isArray(event.data)) {
       return `可诈称的角色：${event.data.filter(role => typeof role === 'string').map(role => roleName(view, role)).join('、')}`
+    }
+    if (event.kind === 'evil-team') {
+      const details: string[] = []
+      if (Array.isArray(d.demons)) details.push(`恶魔：${d.demons.map(seat => typeof seat === 'number' ? seatName(view, seat) : String(seat)).join('、')}`)
+      if (Array.isArray(d.minions)) details.push(`爪牙：${d.minions.map(seat => typeof seat === 'number' ? seatName(view, seat) : String(seat)).join('、')}`)
+      return details.length ? `邪恶阵营：${details.join('；')}` : '邪恶阵营信息'
     }
     if (event.kind === 'nomination-turn' && typeof d.actor === 'number') return `轮到 ${seatName(view, d.actor)} 提名`
     if (event.kind === 'nomination' && typeof d.actor === 'number' && typeof d.target === 'number') {

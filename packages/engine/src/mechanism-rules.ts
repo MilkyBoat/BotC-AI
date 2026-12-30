@@ -1690,6 +1690,9 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
         publicAlive: alive,
         nominators,
         pendingExecution: resolved || tied || typeof topTarget !== 'number' ? null : topTarget,
+        dayOpen: !resolved && state.variables.get('dayOpen') !== false,
+        executedPlayer: resolved && typeof (state.variables.get('executedPlayer') ?? null) === 'number'
+          ? state.variables.get('executedPlayer') as number : null,
       }
     },
     beginDayPhase(state, phase, now) {

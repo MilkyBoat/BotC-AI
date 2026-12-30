@@ -361,6 +361,19 @@ export class RuleMatch<State> {
     return this.#grimoire ? structuredClone(this.#grimoire(structuredClone(this.#state))) : undefined
   }
 
+  /**
+   * 全部规则事件的只读审计条目（供本机开发者原样转发）：每条保留引擎内稳定游标、
+   * 原事件受众与原始规则事件；只给规则事件自身带的时间，不为规则效果补时间。
+   */
+  auditLog(): { cursor: number; audience: RuleAudience; data: RuleEvent; at?: number }[] {
+    return this.#events.map((item, index) => ({
+      cursor: index + 1,
+      audience: structuredClone(item.audience),
+      data: structuredClone(item.data),
+      ...(item.data.type === 'rule.choice' ? { at: item.data.at } : {}),
+    }))
+  }
+
   view(viewer: RuleViewer, now: number, after = 0): RuleView {
     if (!this.#isViewer(viewer)) throw new Error('规则视角无效')
     if (!Number.isSafeInteger(now) || now < this.#lastTime) throw new Error('规则视图的查询时间无效')

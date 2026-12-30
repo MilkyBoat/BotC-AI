@@ -49,6 +49,6 @@
 | `/internal/rooms/:id/adjudicator/{view,commands}` | 本机私密裁定入口，使用独立裁定令牌；只在窗口内提供必要魔典与来源。 |
 | `/internal/rooms/:id/player-agents/:seat/{view,commands,social-commands,decision-failed}` | 本机 AI 玩家入口，使用独立玩家令牌；只能操作受控的 AI 席位，复用同一玩家视图与对话/规则授权。 |
 | `/internal/rooms/:id/public-host/{view,commands}` | 公开主持视图与公开发言入口，读/写凭据分离；只读公开事件、公聊和阶段，不支持提交游戏动作。 |
-| `/api/developer/rooms/:id` | 显式开启的本机开发接口，仅环回访问；可诊断会话/魔典/终局强制结束，不是玩家或主持视图。 |
+| `/api/developer/rooms/:id` | 显式开启的本机开发接口（`--developer`、仅环回访问）；可诊断会话/魔典/终局强制结束，并只读原样转发 `roomEvents`（房间已确认事件，带稳定游标与受众、聊天带服务端 `at`）与 `ruleEvents`（引擎全部权威规则事件，带稳定游标、原受众，仅 `rule.choice` 自带时间，缺时间不补）。这是已写入记录，不是真人已读证明；不进入玩家、主持或模型视图。 |
 
 具体字段和本地端口约定见代码契约；运行与启动参数见[开发与运行](../development.md)，角色规则语义见[规则架构](rules.md)。

@@ -35,7 +35,7 @@ interface PromptSnapshot {
   round?: string
 }
 
-interface DecisionContext {
+export interface DecisionContext {
   actor: RuleViewer
   events: DeveloperEvent[]
   snapshots: PromptSnapshot[]
@@ -43,7 +43,7 @@ interface DecisionContext {
 
 type ActionTool = 'botc_chat' | 'botc_rule' | 'botc_choose' | 'botc_speak'
 
-interface Proposal {
+export interface Proposal {
   tool?: ActionTool
   args?: JsonObject
   receipt: DeveloperEvent
@@ -190,7 +190,7 @@ function roundForPrompt(prompt: JsonObject | undefined): string | undefined {
   return recent
 }
 
-function namedRole(value: unknown, view: DeveloperRoomView): string {
+export function namedRole(value: unknown, view: DeveloperRoomView): string {
   return typeof value === 'string' ? view.roleNames?.[value] ?? value : '未知'
 }
 
@@ -245,7 +245,7 @@ function isChatKind(value: unknown): value is ChatKind {
   return value === 'chat.public' || value === 'chat.private' || value === 'chat.pass'
 }
 
-function parseTableMessage(value: unknown): (ChatFact & { explicitAt: boolean }) | undefined {
+export function parseTableMessage(value: unknown): (ChatFact & { explicitAt: boolean }) | undefined {
   if (!isRecord(value) || !isChatKind(value.kind)) return undefined
   const from = seatNumber(value.from)
   if (from === undefined) return undefined
@@ -319,7 +319,7 @@ function modelKey({ details }: DeveloperEvent): string | undefined {
   return JSON.stringify([modelRequest, turn, step, tool])
 }
 
-function decisionContexts(view: DeveloperRoomView): DecisionContext[] {
+export function decisionContexts(view: DeveloperRoomView): DecisionContext[] {
   const contexts: DecisionContext[] = []
   for (const agent of view.agents) {
     const groups = new Map<string, DeveloperEvent[]>()
@@ -355,7 +355,7 @@ function actionToolFor(action: string): Proposal['tool'] | undefined {
   return undefined
 }
 
-function acceptedProposals(context: DecisionContext): Proposal[] {
+export function acceptedProposals(context: DecisionContext): Proposal[] {
   const proposals: Proposal[] = []
   const modelCalls = new Map<string, number | null>()
   const dispatchCounts = new Map<string, number>()
@@ -416,7 +416,7 @@ function receiptStatus(proposal: Proposal): string {
   return replayed ? '服务端已受理（重复确认）' : '服务端已受理'
 }
 
-function ruleItem(op: JsonObject, base: Omit<TimelineItem, 'id' | 'title' | 'category'>, view: DeveloperRoomView): Omit<TimelineItem, 'id'> | undefined {
+export function ruleItem(op: JsonObject, base: Omit<TimelineItem, 'id' | 'title' | 'category'>, view: DeveloperRoomView): Omit<TimelineItem, 'id'> | undefined {
   const defaultCategory: TimelineCategory = 'ruling'
   const operation = textOf(op.op)
   if (!operation) return undefined
@@ -591,11 +591,11 @@ function proposalItems(proposal: Proposal, context: DecisionContext, view: Devel
   return { items, ...(asked.length ? { asked: asked.join('\n') } : {}) }
 }
 
-function ruleEventTitle(kind: string): string {
+export function ruleEventTitle(kind: string): string {
   return ruleEventTitles[kind] ?? '规则信息'
 }
 
-function ruleEventText(kind: string, payload: unknown, view: DeveloperRoomView): string {
+export function ruleEventText(kind: string, payload: unknown, view: DeveloperRoomView): string {
   if (kind === 'evil-bluffs' && Array.isArray(payload)) {
     const roles = payload.filter((id): id is string => typeof id === 'string').map(id => namedRole(id, view))
     return roles.length ? `伪装角色：${roles.join('、')}` : '无伪装角色'

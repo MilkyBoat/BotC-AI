@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>开发者工具 · 对局观察</title>
+<style>
+:root{color-scheme:dark;--bg:#10151b;--panel:#181f27;--soft:#1d2630;--line:#2e3945;--text:#f1eee8;--muted:#a9b5c1;--dim:#8e9ca9;--gold:#edc483;--mint:#9be2cf;--red:#f2aba6;--blue:#b9cfff;font:14px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}
+*{box-sizing:border-box}body{margin:0;color:var(--text);background:radial-gradient(ellipse at 25% 0%,#232c36 0%,var(--bg) 51%) fixed}button,select{font:inherit;color:inherit}button{cursor:pointer}[hidden]{display:none!important}button:focus-visible,select:focus-visible,summary:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--gold);outline-offset:3px}h1,h2,h3,p{margin:0}h1{font-size:23px;letter-spacing:.03em}h2{font-size:23px}h3{font-size:15px}small{font-size:12px;color:var(--muted)}time{font-variant-numeric:tabular-nums}main,.frame{width:min(1500px,100%);margin:auto;padding-inline:clamp(16px,3vw,46px)}.mast{background:#141a21ee;border-bottom:1px solid var(--line)}.brand{min-height:83px;display:flex;align-items:center;justify-content:space-between;gap:16px}.brand-left,.brand-right,.row,.tabs,.seg,.jump,.line-title,.talk-top,.proof-top{display:flex;align-items:center;gap:10px}.brand-left{gap:15px}.emblem{width:42px;height:42px;border:1px solid #706044;border-radius:13px;display:grid;place-items:center;color:var(--gold);background:#27251f;flex:none}.emblem svg,.tab svg,.glyph svg{width:19px;height:19px}.brand-sub{font-size:12px;color:var(--muted);margin-top:1px}.brand-right{flex-wrap:wrap;justify-content:flex-end}.pill{display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border:1px solid var(--line);border-radius:20px;white-space:nowrap;color:var(--muted);font-size:12px;font-weight:500;background:#151c23}.pill.gold{color:var(--gold);border-color:#66543b;background:#27231e}.pill.ok{color:var(--mint);border-color:#365b55;background:#1d302f}.pill.no{color:var(--red);border-color:#684744;background:#352628}.pill.info{color:var(--blue);border-color:#445574;background:#222e43}.tabs{gap:4px;flex-wrap:wrap}.tab{display:inline-flex;align-items:center;gap:8px;white-space:nowrap;background:none;border:0;border-bottom:2px solid transparent;color:var(--muted);padding:13px 15px 12px}.tab[aria-selected=true]{color:var(--gold);background:linear-gradient(0deg,#caa56a16,transparent);border-color:var(--gold)}.tab:hover,.quiet:hover{color:var(--gold)}main{padding-top:23px;padding-bottom:28px}.replay{display:flex;align-items:center;justify-content:space-between;gap:10px 22px;flex-wrap:wrap;background:#141b22;border:1px solid var(--line);border-radius:11px;padding:11px 14px}.replay-title{font-weight:700;white-space:nowrap}.replay-title svg{width:15px;height:15px;color:var(--gold)}.seg,.jump{flex-wrap:wrap;gap:6px}.quiet,.segment,.back,.pick,.mini,.inspect{background:transparent;border:1px solid var(--line);border-radius:7px;padding:6px 10px;color:var(--muted)}.segment[aria-pressed=true],.mini[aria-pressed=true],.back:hover,.inspect:hover{color:var(--gold);background:#2c2720;border-color:#775e3d}.back,.inspect{color:var(--gold)}.intro{display:flex;align-items:end;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:22px 0 14px}.intro p{color:var(--muted);margin-top:2px}.eyebrow{color:var(--gold);font-size:11px;letter-spacing:.14em;font-weight:750;margin-bottom:3px}.workspace{display:grid;grid-template-columns:minmax(196px,240px) minmax(0,1fr);gap:14px;align-items:start}.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;min-width:0;overflow:hidden}.panel-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:14px 17px;border-bottom:1px solid var(--line);flex-wrap:wrap}.panel-head strong{font-size:16px}.sidebar>div+div{border-top:1px solid var(--line)}.side-group{padding:11px 9px}.side-label{display:block;padding:0 7px 8px;font-size:11px;letter-spacing:.09em;font-weight:700;color:var(--muted)}.pick{width:100%;text-align:left;display:flex;align-items:center;gap:9px;margin:2px 0;padding:8px;border-color:transparent;color:var(--text)}.pick:hover{background:var(--soft)}.pick[aria-pressed=true]{background:#2c2821;border-color:#6f593c;color:var(--gold)}.pick strong{font-weight:600;overflow-wrap:anywhere}.pick small{margin-left:auto;flex:none;color:var(--muted);font-variant-numeric:tabular-nums}.glyph{width:25px;height:25px;display:grid;place-items:center;border-radius:7px;background:#273444;color:var(--blue);flex:none;font-size:12px;font-variant-numeric:tabular-nums}.glyph.gold{background:#382e22;color:var(--gold)}.glyph svg{width:15px;height:15px}.side-group label{display:block;margin:0 7px 6px;color:var(--muted);font-size:12px}.side-group select{display:block;width:calc(100% - 14px);margin-inline:7px;padding:8px 10px;border-radius:7px;border:1px solid var(--line);background:#121920}.talks{display:grid;grid-template-columns:minmax(0,1fr) minmax(228px,285px);gap:14px;align-items:start}.chat-scroll{max-height:487px;min-height:232px;overflow:auto;scrollbar-color:#53606b #171e26;scrollbar-gutter:stable}.talk{padding:12px 16px;border-bottom:1px solid #28323c;display:grid;grid-template-columns:133px minmax(0,1fr);gap:15px;min-height:53px}.talk-top{justify-content:space-between;align-items:baseline;gap:6px;min-width:0}.sender{color:#ddd9cd;font-weight:650;overflow-wrap:anywhere}.talk time{font-size:11px;color:var(--dim)}.talk p{overflow-wrap:anywhere;white-space:pre-wrap}.talk:last-child{border:0}.callout{padding:17px}.callout h3{font-size:17px;margin:4px 0 6px}.callout p,.empty,.subtle{color:var(--muted)}.callout .inspect{margin-top:14px;text-align:left}.callout .note{padding-top:13px;margin-top:14px;border-top:1px solid var(--line);font-size:12px}.scope-strip{padding:11px 16px;border-bottom:1px solid #38525a;background:#1c2c33;color:#c4e5e1}.detail{padding:17px;display:grid;gap:13px}.proof{background:#151d25;border:1px solid var(--line);border-radius:9px;padding:14px 15px}.proof-top{align-items:baseline;justify-content:space-between;flex-wrap:wrap;margin-bottom:6px}.proof p{color:#dedfdf;overflow-wrap:anywhere}.proof p+p{margin-top:5px}.step{display:inline-block;margin-right:8px;color:var(--gold);font-size:12px}.missing{border-style:dashed;border-color:#6e5940}.missing p{color:var(--gold)}details.proof>summary{cursor:pointer;color:var(--muted)}details.proof[open]>summary{margin-bottom:8px}.event-title{font-size:21px}.list-sub{padding:0 7px 4px;color:var(--muted);font-size:12px}.side-item .pick{align-items:flex-start}.side-item .pick .glow{margin-top:4px}.side-item .pick small{display:block;margin-top:3px}.glow{width:8px;height:8px;border-radius:50%;background:var(--gold);flex:none}.glow.private{background:var(--blue)}.glow.rule{background:var(--mint)}.statline{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.vote{display:flex;flex-wrap:wrap;gap:5px;align-items:center}.vote .glyph{width:26px;height:26px;color:var(--gold);background:#392e22}.event-note{padding:14px 16px;border-radius:9px;background:#1c2b2a;border:1px solid #38564f}.event-note strong{color:var(--mint)}.event-note p{margin-top:3px;color:#d0dfdb}.split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}.role-table{width:100%;border-collapse:collapse;text-align:left}.role-table th,.role-table td{border-bottom:1px solid var(--line);padding:10px 12px;vertical-align:top}.role-table th{color:var(--muted);font-size:12px;font-weight:550}.role-table td:nth-child(2){font-size:15px;font-weight:650}.role-table tr:last-child td{border-bottom:0}.role-table tr:has(button[aria-pressed=true]){background:#2c2821}.seat-btn{font-size:13px;white-space:nowrap}.role-detail{display:grid;gap:12px}.role-detail dl{margin:0;display:grid;grid-template-columns:5em minmax(0,1fr);gap:8px}.role-detail dt{color:var(--muted)}.role-detail dd{margin:0}.empty{padding:20px}.footer{margin-top:14px;color:var(--dim);font-size:12px}.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--mint)}
+@media(max-width:1060px){.talks{grid-template-columns:1fr}.chat-scroll{max-height:400px}.workspace{grid-template-columns:minmax(176px,210px) minmax(0,1fr)}}
+@media(max-width:730px){.workspace,.split{grid-template-columns:1fr}.sidebar{display:flex;flex-wrap:wrap}.sidebar>div{flex:1 1 175px}.sidebar>div+div{border-top:0;border-left:1px solid var(--line)}.tab{font-size:12px;padding-inline:8px}.tab svg{display:none}.brand{min-height:76px}.brand-right{gap:5px}.talk{grid-template-columns:1fr;gap:3px}.talk-top{justify-content:flex-start;gap:12px}.role-table th,.role-table td{padding:8px 7px}.seat-btn{padding-inline:4px}}
+</style>
+</head>
+<body>
+<header class="mast"><div class="frame">
+  <div class="brand"><div class="brand-left"><div class="emblem" id="logo" aria-hidden="true"></div><div><h1>开发者工具</h1><div class="brand-sub">对局观察与调优</div></div></div><div class="brand-right"><span class="pill gold">离线样例</span><span class="pill">梦殒春宵 · 8 席</span></div></div>
+  <nav class="tabs" role="tablist" aria-label="对局观察页签" id="tabs"></nav>
+</div></header>
+<main>
+  <div class="replay" aria-label="回看时点"><div class="row replay-title" id="replay-title"></div><div class="seg" id="moments" aria-label="选择回看时点"></div><button class="back" id="latest" data-moment="3">回到最新</button></div>
+  <div id="content" role="tabpanel" tabindex="0"></div>
+  <p class="footer"><span class="dot" aria-hidden="true"></span>　所有席位、对话和操作均为虚构样例，不连接真实房间，也不修改对局。</p>
+</main>
+<script>
+'use strict';
+const paths = {
+  eye:'<path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2.8"/>',
+  chat:'<path d="M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-8l-5 3v-3H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z"/><path d="M7 9h10M7 13h7"/>',
+  vote:'<path d="m7 10 5 5 7-8M3 17v3h18v-3M4 17h16"/>',
+  host:'<path d="M5 5h14v11H9l-4 3V5Z"/><path d="M9 9h6m-6 3h4"/>',
+  star:'<path d="m12 2 2.4 7.6L22 12l-7.6 2.4L12 22l-2.4-7.6L2 12l7.6-2.4L12 2Z"/>',
+  book:'<path d="M12 5v15M3 4h5a4 4 0 0 1 4 2 4 4 0 0 1 4-2h5v14h-5a4 4 0 0 0-4 2 4 4 0 0 0-4-2H3Z"/>',
+  clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  lock:'<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 1 1 8 0v3"/>',
+};
+const icon = name => `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">${paths[name]}</svg>`;
+const labels = [['chat','会话'],['vote','提名与处决'],['host','说书人操作'],['star','技能和规则计算'],['book','魔典']];
+const moments = [['20:42:00','第 2 天 · 私聊'],['20:46:56','第 2 天 · 待处决'],['20:47:08','第 2 夜 · 刚入夜'],['20:51:20','第 2 夜 · 最新记录']];
+const people = [null,['青桥','艺术家','善良'],['霜叶','筑梦师','善良'],['北窗','钟表匠','善良'],['灰羽','女巫','邪恶'],['长街','城镇公告员','善良'],['鹿鸣','诺-达鲺','邪恶'],['雪灯','博学者','善良'],['河汐','心上人','善良']];
+const seat = n => `${n} 号 ${people[n][0]}`;
+const badge = (text,tone='') => `<span class="pill ${tone}">${text}</span>`;
+const glyph = (name,tone='') => `<span class="glyph ${tone}" aria-hidden="true">${paths[name] ? icon(name) : name}</span>`;
+const at = t => `<time datetime="${t}">${t}</time>`;
+const snapshot = () => moments[state.moment][0];
+const inTime = row => row.time <= snapshot();
+const inspect = (actor,id,label) => `<button class="inspect" data-agent="${actor}" data-decision="${id}">${label} →</button>`;
+const backToRoom = '<button class="quiet" data-room-chat>← 返回房间会话</button>';
+const state = { tab:0, moment:3, group:'public', actor:'', decision:'', vote:'second', host:'night', skill:'dream', seat:4 };
+
+// 虚构样例：同一确认消息重复收录；另有两笔真实独立、正文相同的发言。
+const message = (id,time,from,to,text) => ({id,time,from,to,text,group:to ? [from,to].sort((a,b)=>a-b).join('-') : 'public'});
+const reply = message('chat-02','20:41:39',3,2,'我首夜收到的距离是 2。你那边有能对得上的消息吗？');
+const source = [
+  message('chat-01','20:41:14',2,3,'先对一下昨晚的信息。你愿意先说你的那条吗？'),reply,{...reply},
+  message('chat-03','20:41:54',2,3,'我昨晚看了 4 号。她可能是女裁缝，也可能是女巫。'),
+  message('chat-04','20:42:03',3,2,'先不报死身份。等公聊听她自己怎么说。'),
+  message('chat-05','20:41:51',5,7,'如果有人报查验，我们先让他讲清楚是哪个晚上。'),
+  message('chat-06','20:42:22',7,5,'同意。我会提醒大家别把两种可能当成一条定论。'),
+  message('chat-07','20:43:03',1,null,'先把信息对齐，再讨论今天要不要提名。'),
+  message('chat-08','20:43:14',3,null,'我是钟表匠。首夜给我的距离是 2，不能单凭这个锁一对。'),
+  message('chat-09','20:43:26',2,null,'我昨晚查了 4 号。收到的是女裁缝或女巫，不是查到了女巫。'),
+  message('chat-10','20:43:42',4,null,'我报女裁缝。她说的两种可能里有我，这不能证明我是邪恶。'),
+  message('chat-11','20:43:55',6,null,'先听回应。'),
+  message('chat-12','20:44:01',7,null,'我想先听 6 号说明为什么昨天两次换说法，再决定投不投。'),
+  message('chat-13','20:44:18',5,null,'就算有一个人说错了，也不能把同一条消息当作两份证据。'),
+  message('chat-14','20:44:31',6,null,'先听回应。'),
+  message('chat-15','20:44:39',8,null,'我今天还没决定要不要提名。我先听陈述。'),
+  message('chat-16','20:44:47',2,null,'我建议先对 4 号投票。票还没开始计，不要把举手意向当成最后结果。'),
+];
+const messages = [...new Map(source.map(row=>[row.id,row])).values()].sort((a,b)=>a.time.localeCompare(b.time));
+const groups = [['public','公聊'],['2-3','2 号 ↔ 3 号'],['5-7','5 号 ↔ 7 号']];
+const actors = [['2',`${seat(2)} · AI`],['3',`${seat(3)} · AI`],['4',`${seat(4)} · AI`],['5',`${seat(5)} · AI`],['6',`${seat(6)} · AI`],['7',`${seat(7)} · AI`],['8',`${seat(8)} · AI`],['publicHost','公开主持'],['privateHost','私密裁定']];
+const sessions = {
+  2:[
+    {id:'speak',time:'20:43:26',title:'公聊：说明查验结果',input:['首夜私密查验：4 号可能是女裁缝，也可能是女巫。','此前 3 号私聊自述：首夜收到的距离是 2。'],action:'我昨晚查了 4 号。收到的是女裁缝或女巫，不是查到了女巫。',tool:'公开发言 · 已受理',tone:'ok',result:'已写入公聊，受众为全桌。',evidence:'已确认的公聊正文与会话中的提交一致。'},
+    {id:'nominate',time:'20:46:03',title:'陈述：提名 4 号',input:['首夜私密查验：4 号可能是女裁缝，也可能是女巫。','4 号在公聊自称女裁缝；身份未被证实。'],action:'我提名 4 号。查验结果不是定论，想让大家听完她的回应再投。',tool:'提交提名陈述 · 已受理',tone:'ok',result:'陈述已公开。该回执只确认发言，不确认投票或处决。'},
+    {id:'dream',time:'20:50:36',title:'夜间：选择 6 号查验',input:['说书人要求选一席查验。6 号在本次候选中。'],action:'选择 6 号。',tool:'提交技能选择 · 已受理',tone:'ok',result:'到这个时点只确认了选择，尚未收到查验答复。'},
+    {id:'dream-reply',time:'20:51:16',title:'夜间：收到查验答复',input:['说书人私下告知：6 号可能是钟表匠，也可能是诺-达鲺。'],action:'这一步只有收件，没有新的发言或选择。',tool:'此步没有提交工具',tone:'info',result:'答复在 2 号自己的会话中可见。'},
+  ],
+  3:[{id:'nominate',time:'20:45:02',title:'陈述：提名 6 号',input:['6 号之前的公聊说法有变化。','2 号私聊自述：4 号可能是女裁缝或女巫；这是玩家说法。'],action:'我提名 6 号。昨天他说自己还没报身份，后来又说早就报过，我想听解释。',tool:'提交提名陈述 · 已受理',tone:'ok',result:'陈述已公开；在这个行动时点，计票尚未完成。'}],
+  4:[{id:'respond',time:'20:46:15',title:'回应：4 号的陈述',input:['2 号已公开提名 4 号并完成陈述。','可提交一次回应。'],action:'查验里这两个身份都有可能。我报女裁缝，请先看我的行动。',tool:'提交回应 · 已受理',tone:'ok',result:'回应已公开。'}],
+  5:[
+    {id:'intent',time:'20:46:20',title:'投票：先表明赞成意向',input:['2 号提名 4 号，双方已陈述。','目前可以提交表决意向。'],action:'对 4 号表示赞成。',tool:'提交表决意向 · 已受理',tone:'ok',result:'此时未计入正式赞成票。'},
+    {id:'vote',time:'20:46:24',title:'投票：提前确认被拒',input:['当时的完整输入未记录。'],missing:true,action:'尝试提前确认对 4 号的赞成票。',tool:'确认选票 · 未受理',tone:'no',result:'尚未轮到 5 号；这次尝试没有计入票数。'},
+    {id:'confirmed',time:'20:46:31',title:'投票：轮到 5 号',input:['轮到 5 号确认对 4 号的有效票。'],action:'确认赞成。',tool:'确认选票 · 已受理',tone:'ok',result:'5 号本轮 1 张赞成票已计入。'},
+  ],
+  6:[{id:'respond',time:'20:45:14',title:'回应：6 号的陈述',input:['3 号刚在公开陈述中质疑 6 号昨日说法。'],action:'我改的是说法，不是身份。第一句是我不打算公开，后来才决定可以说。',tool:'提交回应 · 已受理',tone:'ok',result:'回应已公开。'}],
+  7:[{id:'visit',time:'20:41:47',title:'私下拜访说书人',input:['本席收到私下拜访机会。'],action:'使用博学者的私下拜访。',tool:'提交拜访 · 已受理',tone:'ok',result:'两条说法已私下告知 7 号；没有写入公聊。'},
+     {id:'visit-reply',time:'20:41:52',title:'收到私密答复',input:['两条说法一真一假：4 号是邪恶玩家；6 号是善良玩家。'],action:'这一步只有收件，没有新的发言或选择。',tool:'此步没有提交工具',tone:'info',result:'收到说法不等于获知哪一条为真。'}],
+  8:[],
+  publicHost:[{id:'day',time:'20:39:52',title:'公开主持：宣布进入白天',input:['公开盘面：第 2 天开始，8 席存活。'],action:'天亮了。昨夜无人死亡，先进入私聊。',tool:'公开播报 · 已受理',tone:'ok',result:'已向全桌公开。'},
+    {id:'night',time:'20:47:08',title:'公开主持：播报处决与入夜',input:['公开结果：4 号已被处决并死亡；对局尚未结束。'],action:'4 号灰羽已被处决。天黑了。',tool:'公开播报 · 已受理',tone:'ok',result:'已向全桌公开。切入夜晚的是对局结算，不是这次播报。'}],
+  privateHost:[{id:'visit',time:'20:41:52',title:'私密裁定：答复 7 号',input:['本次窗口仅允许给 7 号两条说法，一真一假。','本次获准核对：4 号邪恶，6 号邪恶。'],action:'仅告诉 7 号：4 号是邪恶玩家；6 号是善良玩家。',tool:'私密答复 · 已受理',tone:'ok',result:'仅 7 号收到答复。没有公开发言。'}],
+};
+const nominations = [
+  {id:'first',time:'20:45:02',end:'20:45:42',from:3,to:6,yes:[7,1,3],min:4,outcome:'未达门槛'},
+  {id:'second',time:'20:46:03',end:'20:46:56',from:2,to:4,yes:[5,7,8,1,2],min:4,outcome:'暂列待处决',executed:'20:47:08'},
+];
+const operations = [
+  {id:'day',time:'20:39:52',kind:'公开发言',name:'宣布天亮',actor:'publicHost',decision:'day',audience:'全桌',text:sessions.publicHost[0].action,result:'已公开送达。'},
+  {id:'visit',time:'20:41:52',kind:'私密操作',name:'答复 7 号博学者',actor:'privateHost',decision:'visit',audience:seat(7),text:sessions.privateHost[0].action,result:'已确认仅送达 7 号。'},
+  {id:'night',time:'20:47:08',kind:'公开发言',name:'播报处决与入夜',actor:'publicHost',decision:'night',audience:'全桌',text:sessions.publicHost[1].action,result:'已公开送达；处决与切换阶段由规则结算。'},
+];
+const skills = [
+  {id:'start',time:'20:39:52',name:'黎明 · 无死亡',tone:'info',badge:'公开结果',input:'对局进入第 2 天，夜间没有记录到死亡。',result:'公开盘面仍为 8 席存活；没有公开任何夜间行动的对象。',audience:'全桌只看到公开的死亡结果。'},
+  {id:'execute',time:'20:47:08',name:'处决 · 日夜切换',tone:'ok',badge:'已生效',input:'4 号以 5 张正式赞成票成为待处决对象，随后实际执行。',result:'4 号被处决并死亡。关闭白天未完成的操作，立即进入第 2 夜。',audience:'处决对象、死亡和入夜对全桌公开。'},
+  {id:'dream',time:'20:51:16',name:'筑梦师 · 夜间查验',tone:'ok',badge:'已送达',input:'2 号选择 6 号，提交被受理。本次规则结果中，两个角色名称有且仅有一个是真实角色。',result:'6 号真实角色为诺-达鲺。实际送给 2 号的答复是「钟表匠」和「诺-达鲺」，未标明哪一个为真。',audience:'这份答复仅 2 号可见；真实角色仅在开发者魔典中核对。',actor:'2',decision:'dream-reply'},
+];
+
+const intro = (title,text,tag='开发者视角') => `<header class="intro"><div><p class="eyebrow">对局回看 · ${tag}</p><h2>${title}</h2><p>${text}</p></div>${badge(tag,tag==='会话视角'?'info':'')}</header>`;
+const head = (title,extra='') => `<div class="panel-head"><strong>${title}</strong>${extra}</div>`;
+const empty = text => `<p class="empty">${text}</p>`;
+const proof = (title,body,variant='',extra='') => `<section class="proof ${variant}"><div class="proof-top"><h3>${title}</h3>${extra}</div>${body}</section>`;
+const pick = (key,id,title,mark,count,active) => `<button class="pick" data-${key}="${id}" aria-pressed="${active}">${mark}<strong>${title}</strong>${count===undefined?'':`<small>${count}</small>`}</button>`;
+const eventPick = (key,e,mark) => `<div class="side-item"><button class="pick" data-${key}="${e.id}" aria-pressed="${state[key]===e.id}">${mark}<span><strong>${e.name}</strong><small>${at(e.time)}</small></span></button></div>`;
+
+function chat() {
+  const rows = messages.filter(inTime);
+  const choose = ([id,label]) => pick('group',id,label,glyph(id==='public'?'chat':'lock',id==='public'?'gold':''),rows.filter(r=>r.group===id).length,!state.actor&&state.group===id);
+  const sidebar = `<aside class="panel sidebar" aria-label="会话列表">${state.actor ? '' : `<div class="side-group"><span class="side-label">全桌</span>${choose(groups[0])}<span class="side-label" style="margin-top:10px">两人私聊</span>${groups.slice(1).map(choose).join('')}</div>`}<div class="side-group"><label for="actor">按 AI 会话观察</label><select id="actor"><option value="">选择玩家或说书人</option>${actors.map(([id,label])=>`<option value="${id}" ${id===state.actor?'selected':''}>${label}</option>`).join('')}</select></div></aside>`;
+  let body;
+  if (state.actor) {
+    const choices = sessions[state.actor].filter(inTime);
+    const item = choices.find(i=>i.id===state.decision) ?? choices.at(-1);
+    state.decision = item?.id ?? '';
+    const chooser = `<label class="row">行动时点 <select class="quiet" id="decision" aria-label="行动时点" ${choices.length?'':'disabled'}>${choices.length?choices.map(i=>`<option value="${i.id}" ${i===item?'selected':''}>${i.time} · ${i.title}</option>`).join(''):'<option>无可回看记录</option>'}</select></label>`;
+    const steps = item ? `<div class="detail">
+      <div><p class="eyebrow">${at(item.time)}</p><h3 class="event-title">${item.title}</h3></div>
+      ${proof('<span class="step">01</span>当时收到什么',item.input.map(p=>`<p>${p}</p>`).join(''),item.missing?'missing':'',item.missing?badge('材料缺失','gold'):'')}
+      ${proof('<span class="step">02</span>说了什么或选了什么',`<p>${item.action}</p>`)}
+      ${proof('<span class="step">03</span>工具与实际结果',`<p>${item.result}</p>`,'',badge(item.tool,item.tone))}
+      ${item.evidence?`<details class="proof"><summary>核对原始片段</summary><p>${item.evidence}</p><p>「${item.action}」</p></details>`:''}
+    </div>` : empty('截至所选时点没有收录此会话的行动记录；不能据此断定该角色没有行动。');
+    body = `<section class="panel">${head(actors.find(([id])=>id===state.actor)[1],`<div class="jump">${chooser}${backToRoom}</div>`)}<p class="scope-strip">只看这条会话当时收到或提交的内容，不含开发者魔典、其他会话和后来的信息。</p>${steps}</section>`;
+  } else {
+    const active = rows.filter(r=>r.group===state.group);
+    const title = groups.find(([id])=>id===state.group)[1];
+    const help = state.group==='public' ? ['查发言有没有夸大线索','2 号曾在公聊说明查验结果。进入她当时的会话，对照收到的线索、实际发言和送达状态。','2','speak','查看 2 号的公聊行动'] : state.group==='2-3' ? ['查私聊有没有影响公聊','把这一对的对话和 2 号后来面向全桌的说法对照。','2','speak','查看 2 号的公聊行动'] : ['查一个会话到底收到什么','7 号除了和 5 号私聊，也有本人获准收到的说书人答复。','7','visit-reply','查看 7 号收到答复时'];
+    const canInspect = sessions[help[2]].some(i=>i.id===help[3]&&inTime(i));
+    body = `<div class="talks"><section class="panel">${head(title,badge(`${active.length} 条已确认消息`))}<div class="chat-scroll" tabindex="0" aria-label="${title}消息记录">${active.length?active.map(m=>`<article class="talk" data-message="${m.id}"><header class="talk-top"><span class="sender">${seat(m.from)}</span>${at(m.time)}</header><p>${m.text}</p></article>`).join(''):empty('截至所选时点，暂无这组已确认的消息。')}</div></section><aside class="panel callout"><p class="eyebrow">调优入口</p><h3>${help[0]}</h3><p>${help[1]}</p>${canInspect?inspect(help[2],help[3],help[4]):'<p class="note">这次行动在所选时点之后。</p>'}<p class="note">发言是玩家说法，不代表对局事实。左侧可切换两人私聊或任一 AI 会话。</p></aside></div>`;
+  }
+  return intro('会话',state.actor?'顺着一次行动看材料、选择和结果。':'按对话关系阅读，只显示各组已确认的消息。',state.actor?'会话视角':'开发者视角')+`<div class="workspace">${sidebar}${body}</div>`;
+}
+
+function vote() {
+  const items = nominations.filter(inTime).map(e=>({...e,name:`${e.from} 号 提名 ${e.to} 号`}));
+  const e = items.find(x=>x.id===state.vote) ?? items.at(-1);
+  state.vote = e?.id ?? '';
+  const body = !e ? `<section class="panel">${empty('截至所选时点，还没有发生提名或处决。')}</section>` : (()=>{
+    const statements = [sessions[e.from].find(x=>x.id==='nominate'),sessions[e.to].find(x=>x.id==='respond')];
+    const tallied = e.end<=snapshot(), executed = e.executed&&e.executed<=snapshot();
+    return `<section class="panel">${head(`${seat(e.from)} 提名 ${seat(e.to)}`,badge(executed?'已处决':tallied?e.outcome:'计票未结',executed?'no':'gold'))}<div class="detail">
+      <div class="split">${statements.map((s,i)=>proof(`${i?'回应':'陈述'} · ${seat(i?e.to:e.from)}`,inTime(s)?`<p>${s.action}</p><div class="jump" style="margin-top:8px">${inspect(i?e.to:e.from,s.id,'查看当时的 AI 会话')}</div>`:'<p>所选时点还没有公开陈述。</p>','',inTime(s)?at(s.time):'')).join('')}</div>
+      ${proof('正式计票',tallied?`<div class="statline"><strong>${e.yes.length} 张赞成票</strong>${badge(`门槛 ${e.min} 票`)}${badge(e.outcome,e.id==='second'?'gold':'')}</div><div class="vote" style="margin-top:9px"><small>赞成席位</small>${e.yes.map(n=>`<span class="glyph" aria-label="${n} 号">${n}</span>`).join('')}</div>`:'<p>截至所选时点，尚未确认最终票数。</p>','',tallied?at(e.end):'')}
+      ${executed?`<div class="event-note"><strong>${at(e.executed)}　已处决 · ${seat(e.to)}</strong><p>因本轮提名计票结果执行处决，4 号死亡。白天未完成的操作随即关闭；对局未结束，已进入第 2 夜。</p><div class="jump" style="margin-top:8px"><button class="inspect" data-open-tab="3" data-skill="execute">看日夜切换 →</button></div></div>`:tallied?`<div class="event-note"><strong>${e.id==='second'?'尚未实际处决':'本轮没有处决'}</strong><p>${e.id==='second'?'5 票只确认 4 号暂列待处决。切到「刚入夜」对照实际执行记录。':'没有达到 4 票门槛；不能把这轮投票记为处决。'}</p></div>`:''}
+    </div></section>`;
+  })();
+  return intro('提名与处决','一张卡看一次提名，正式计票和实际处决分开。')+`<div class="workspace"><aside class="panel sidebar" aria-label="提名记录"><div class="side-group"><span class="side-label">第 2 天 · 提名</span>${items.length?items.map(x=>eventPick('vote',x,'<span class="glow"></span>')).join(''):'<p class="list-sub">还没有提名</p>'}</div></aside>${body}</div>`;
+}
+
+function host() {
+  const list = operations.filter(inTime);
+  const e = list.find(x=>x.id===state.host) ?? list.at(-1);
+  state.host = e?.id ?? '';
+  const menu = ['公开发言','私密操作'].map((kind,i)=>`<div class="side-group"><span class="side-label">${kind}</span>${list.filter(x=>x.kind===kind).map(x=>eventPick('host',x,`<span class="glow ${i?'private':''}"></span>`)).join('')||'<p class="list-sub">所选时点暂无记录</p>'}</div>`).join('');
+  const body = e ? `${head(e.name,badge(e.kind,e.kind==='私密操作'?'info':'gold'))}<div class="detail"><div class="statline">${badge(`受众：${e.audience}`)}${at(e.time)}</div>${proof('实际发送内容',`<p>${e.text}</p>`)}${proof('实际结果',`<p>${e.result}</p>`)}<div class="jump">${inspect(e.actor,e.decision,`查看${e.actor==='publicHost'?'公开主持':'私密裁定'}视角`)}${e.actor==='privateHost'?inspect('7','visit-reply','对照 7 号收到的内容'):''}</div></div>` : empty('截至所选时点，未收录说书人操作。');
+  return intro('说书人操作','对照发给全桌的播报，以及只给获准席位的信息。')+`<div class="workspace"><aside class="panel sidebar" aria-label="说书人记录">${menu}</aside><section class="panel">${body}</section></div>`;
+}
+
+function skill() {
+  const list = skills.filter(inTime);
+  const e = list.find(x=>x.id===state.skill) ?? list.at(-1);
+  state.skill = e?.id ?? '';
+  const body = e ? `${head(e.name,badge(e.badge,e.tone))}<div class="detail"><p class="subtle">${at(e.time)} · 规则结果</p>${proof('发生条件',`<p>${e.input}</p>`)}${proof('实际结果',`<p>${e.result}</p>`)}${proof('哪些人知道',`<p>${e.audience}</p>`)}${e.actor?`<div class="jump">${inspect(e.actor,e.decision,'对照 2 号收到的答复')}${inspect(e.actor,'dream','查看 2 号之前选择了什么')}</div>`:''}</div>` : empty('截至所选时点，未收录技能或规则结果。');
+  return intro('技能和规则计算','看实际生效或送达的结果，不把工具回执当成对局变化。')+`<div class="workspace"><aside class="panel sidebar" aria-label="技能与规则记录"><div class="side-group"><span class="side-label">事件</span>${list.map(x=>eventPick('skill',x,'<span class="glow rule"></span>')).join('')}</div></aside><section class="panel">${body}</section></div>`;
+}
+
+function grimoire() {
+  const dead = n => n===4&&state.moment>=2;
+  const life = n => dead(n)?badge('死亡','no'):badge('存活','ok');
+  const n = state.seat;
+  const [name,role,team] = people[n];
+  const detail = `<aside class="panel callout role-detail"><div><p class="eyebrow">${n} 号席位</p><h3>${name}</h3></div><dl><dt>真实角色</dt><dd><strong>${role}</strong></dd><dt>阵营</dt><dd>${team}</dd><dt>感知身份</dt><dd>${role}（与真实角色一致）</dd><dt>状态</dt><dd>${life(n)}</dd>${dead(n)?'<dt>变化</dt><dd>第 2 天 20:47:08 被处决，死亡。</dd>':''}</dl><p class="note">这是开发者可核对的真相，不代表其他席位知道。</p>${dead(n)?'<div><button class="inspect" data-open-tab="1" data-vote="second">查看这次处决 →</button></div>':''}</aside>`;
+  return intro('魔典','核对角色中文名、阵营和当前回看时点的生死。')+`<div class="talks"><section class="panel">${head('真实魔典',badge(`${people.length-1} 席 · ${moments[state.moment][1]}`,'gold'))}<table class="role-table"><thead><tr><th scope="col">席位与玩家</th><th scope="col">真实角色</th><th scope="col">阵营</th><th scope="col">状态</th></tr></thead><tbody>${people.slice(1).map(([name,role,team],i)=>`<tr><td><button class="mini seat-btn" data-seat="${i+1}" aria-pressed="${n===i+1}">${i+1} 号 ${name}</button></td><td>${role}</td><td>${team}</td><td>${life(i+1)}</td></tr>`).join('')}</tbody></table></section>${detail}</div>`;
+}
+
+const tabs = document.querySelector('#tabs'), panel = document.querySelector('#content');
+document.querySelector('#logo').innerHTML = icon('eye');
+tabs.innerHTML = labels.map(([key,label],i)=>`<button type="button" role="tab" id="tab-${key}" aria-controls="content" class="tab" data-tab="${i}">${icon(key)}${label}</button>`).join('');
+document.querySelector('#moments').innerHTML = moments.map(([time,label],i)=>`<button class="segment" data-moment="${i}">${time}　${label}</button>`).join('');
+const scrolls = new Map();
+const focusKey = ['group','vote','host','skill','seat'];
+function render(focus) {
+  const oldChat = panel.querySelector('.chat-scroll');
+  if (oldChat) scrolls.set(panel.dataset.chatKey,oldChat.scrollTop);
+  for (const el of tabs.children) {
+    const selected = Number(el.dataset.tab)===state.tab;
+    el.setAttribute('aria-selected',selected);
+    el.tabIndex = selected?0:-1;
+  }
+  panel.setAttribute('aria-labelledby',`tab-${labels[state.tab][0]}`);
+  document.querySelector('#replay-title').innerHTML = `${icon('clock')}<span>回看时点</span>`;
+  for (const el of document.querySelector('#moments').children) el.setAttribute('aria-pressed',Number(el.dataset.moment)===state.moment);
+  document.querySelector('#latest').hidden = state.moment===moments.length-1;
+  panel.innerHTML = [chat,vote,host,skill,grimoire][state.tab]();
+  panel.dataset.chatKey = `${state.group}:${state.moment}`;
+  const chatList = panel.querySelector('.chat-scroll');
+  if (chatList) chatList.scrollTop = scrolls.get(panel.dataset.chatKey) ?? 0;
+  if (focus) (document.querySelector(focus) ?? panel).focus();
+}
+function openTab(i) {
+  state.tab=i;
+  state.actor='';
+  state.decision='';
+}
+document.addEventListener('click',event=>{
+  const button = event.target.closest('button');
+  if (!button) return;
+  const d = button.dataset;
+  if (d.tab!==undefined) { openTab(Number(d.tab)); render(); }
+  else if (d.moment!==undefined) { state.moment=Number(d.moment); render(`[data-moment="${d.moment}"]:not(#latest)`); }
+  else if (d.agent) { state.tab=0; state.actor=d.agent; state.decision=d.decision; render('#content'); }
+  else if (d.openTab!==undefined) { openTab(Number(d.openTab)); for (const k of focusKey) if (d[k]) state[k]=d[k]; render('#content'); }
+  else if (d.roomChat!==undefined) { state.actor=''; state.decision=''; render('[data-group][aria-pressed="true"]'); }
+  else for (const k of focusKey) if (d[k]) {
+    state[k]=k==='seat'?Number(d[k]):d[k];
+    if (k==='group') state.actor='';
+    render(`[data-${k}="${d[k]}"]`);
+    break;
+  }
+});
+panel.addEventListener('change',event=>{
+  if (event.target.id==='actor') { state.actor=event.target.value; state.decision=''; render('#actor'); }
+  if (event.target.id==='decision') { state.decision=event.target.value; render('#decision'); }
+});
+tabs.addEventListener('keydown',event=>{
+  const last = labels.length-1;
+  const choices = {ArrowLeft:(state.tab+last)%labels.length,ArrowRight:(state.tab+1)%labels.length,Home:0,End:last};
+  if (!(event.key in choices)) return;
+  event.preventDefault();
+  openTab(choices[event.key]); render(`[data-tab="${state.tab}"]`);
+});
+render();
+</script>
+</body>
+</html>

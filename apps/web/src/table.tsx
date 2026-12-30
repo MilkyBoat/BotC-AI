@@ -81,8 +81,8 @@ export function Conversation({ view, submit, disabled }: PanelProps) {
     event.preventDefault()
     const text = draft.trim()
     if (!text || disabled) return
-    const ok = await submit(peer === null ? { type: 'chat.public', text } : { type: 'chat.private', seat: peer, text })
-    if (ok) setDrafts(previous => previous[channel] === draft ? { ...previous, [channel]: '' } : previous)
+    const result = await submit(peer === null ? { type: 'chat.public', text } : { type: 'chat.private', seat: peer, text })
+    if (result.ok) setDrafts(previous => previous[channel] === draft ? { ...previous, [channel]: '' } : previous)
   }
 
   return <section className="panel conversation" aria-labelledby="conversation-title">

@@ -148,3 +148,5 @@ export function tableEventLine(event: TableEvent, view: TableView): string | nul
   }
   return null
 }
+
+export type { PublicNomination, PublicEventLine, StoryLine, OpeningNotice } from './present.ts'

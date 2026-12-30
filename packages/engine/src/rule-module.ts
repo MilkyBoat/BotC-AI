@@ -58,7 +58,11 @@ export interface RuleModule<State> {
   intervene?(state: State, window: RuleWindow, sourceSeat: number, reason: string, now: number): RuleTransition<State> | null
   grimoire?(state: State): Json
   /** 仅投影引擎已结算的公开日程摘录，不让房间重复判定。 */
-  daySummary?(state: State): { publicAlive: number[]; nominators: number[]; pendingExecution: number | null }
+  /** 引擎结算的当天公开摘要；dayOpen=false 表示当天已实际处决或引擎已关闭白天，不再有白天操作。 */
+  daySummary?(state: State): {
+    publicAlive: number[]; nominators: number[]; pendingExecution: number | null
+    dayOpen?: boolean; executedPlayer?: number | null
+  }
   /** 房间在自由讨论结束、真正开放提名时重算当天引擎计时，返回新的提名截止。 */
   reanchorDay?(state: State, now: number): number | null
   /** 房间进入开日私聊、公聊或提名时调用；引擎只在该阶段开启对应白天主动技能。 */

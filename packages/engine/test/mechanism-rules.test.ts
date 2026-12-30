@@ -590,6 +590,8 @@ test('日终已处决后清空待处决；即使免死未死亡也不再保留�
   assert.equal(game.match.daySummary()?.pendingExecution, null, '已处决即便免死未死亡也不再待处决')
   assert.deepEqual(game.match.daySummary()?.publicAlive, [1, 2, 3], '免死者仍在公开存活中')
   assert.deepEqual(game.effect('player-died'), undefined, '未实际死亡')
+  assert.equal(game.match.daySummary()?.dayOpen, false, '实际处决即关闭当天，即使免死未死亡')
+  assert.equal(game.match.daySummary()?.executedPlayer, 2, '当天实际处决的席位来自引擎')
 })
 
 test('两段陈述结束后才开放并发意向，共享5秒思考后顺时针复用已提交意向并触发一次afterVote', () => {

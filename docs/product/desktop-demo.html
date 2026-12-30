@@ -292,10 +292,6 @@ body[data-variant="B"] .panel[data-panel="absent"],body[data-variant="B"] .panel
 .np-custom button{flex:0 0 auto;height:34px;padding:0 12px;border:1px solid rgba(196,158,98,.5);border-radius:4px;background:radial-gradient(circle at 40% 30%,#5c3a2a,#2e1c15 80%);color:#f2dfb9;font-size:12.5px;letter-spacing:.08em;cursor:pointer}
 .np-custom button:hover{background:radial-gradient(circle at 40% 30%,#734a35,#3a2319 80%);color:#fff0cd}
 
-/* note pins under nameplate */
-.note-pin{position:absolute;left:50%;top:calc(100% + 26px);transform:translateX(-50%);display:inline-flex;align-items:center;gap:4px;height:19px;padding:0 7px;border-radius:10px;background:rgba(28,18,14,.94);border:1px solid rgba(201,163,102,.55);color:#f0dcb4;font-size:11px;line-height:1;letter-spacing:.03em;white-space:nowrap;box-shadow:0 2px 5px rgba(0,0,0,.6);pointer-events:none;z-index:2}
-.note-pin .sym{color:#e9c98e;font-size:11px}
-.note-pin .more{color:#b99a6d}
 
 /* narrow side panel (Codex split view) */
 @media (max-width:760px){
@@ -332,8 +328,6 @@ body[data-variant="B"] .panel[data-panel="absent"],body[data-variant="B"] .panel
 .ev-day.night span{color:#b3c1cf}
 .sess .s-dot.unread{position:static;min-width:0;width:7px;height:7px;padding:0;border:0}
 .chat-side .sess{gap:8px}
-.seat-notes{position:absolute;left:50%;top:calc(100% + 25px);transform:translateX(-50%);display:flex;justify-content:center;gap:3px;width:max-content;max-width:145px;pointer-events:none}
-.seat-notes .note-pin{position:static;transform:none;min-width:0;display:block;overflow:hidden;text-overflow:ellipsis;line-height:17px}
 .np-notes{display:flex;flex-wrap:nowrap;align-items:center;overflow:visible}
 .np-chip{min-width:0;flex:0 1 auto}
 .np-chip .note-text{min-width:0;overflow:hidden;text-overflow:ellipsis}
@@ -346,7 +340,6 @@ body[data-variant="B"] .panel[data-panel="absent"],body[data-variant="B"] .panel
 @media(max-width:520px){:root{--rx:calc(50vw - 56px);--token-base:55px}.ev-row{font-size:11px}.ev-row .ev-seat{font-size:10px;min-width:22px}.recap-full{padding-left:12px;padding-right:12px}.chat-side .sess{padding:0 5px}.chat-side .sess svg{width:15px;flex-basis:15px}}
 /* Give the top token and its + breathing room below the closed roll. */
 @media(min-width:761px){:root{--ry:min(clamp(176px,36.6vh,326px),calc(50vh - var(--token-base) / 2 - 46px))}}
-.chat-measure{position:fixed!important;left:0;top:0;height:auto;visibility:hidden;pointer-events:none;flex:none;overflow:visible}
 
 
 /* V4：左上人数，独立时间线，同级会话 */
@@ -517,6 +510,37 @@ body:has(.recap.open) #gearBtn{top:8px;right:18px}
 #ringTrash svg{width:50%;height:50%}
 #ringTrash.drop-active{border-color:#f2b294;color:#ffe6d4;background:#632d28}
 .ring-status{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+/* 本机离线评审：保留纸牌、暗木与暖金。 */
+.setup-review{display:flex;flex-wrap:wrap;gap:6px 12px;color:var(--muted);font-size:12px}
+.setup-review a{color:#f0d29a;text-underline-offset:3px}
+#chatScrim{position:fixed;inset:0;z-index:35;background:transparent;cursor:default}
+.chat-msgs{position:relative;justify-content:flex-start;overflow-x:hidden;overflow-y:auto;overflow-anchor:none;padding-right:8px}
+.chat-msgs>.bubble:first-child{margin-top:auto}
+.chat-side,.chat-msgs,.st-candidates,.np-role-grid,.np-token-grid{overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#a27d51 #211710}
+.chat-side{overflow-y:auto}
+.chat-foot{justify-content:flex-end;min-height:26px;flex-basis:26px}
+.chat-jump,.demo-step{padding:4px 9px;border:1px solid var(--panel-line);border-radius:4px;background:#302219;color:#f1daad;cursor:pointer;font-size:12px}
+.chat-jump:hover,.demo-step:hover{border-color:#eac585;color:#fff0cd}
+.chat-head .demo-step{margin-left:auto}
+.chat-msgs .txt{white-space:pre-wrap}
+.np-cats{flex-wrap:wrap;flex-shrink:0}
+.np-role-grid,.np-token-grid{min-height:0;overflow-x:hidden;overflow-y:auto}
+.np-role-item .lbl,.np-token-item .lbl{white-space:normal;overflow-wrap:anywhere}
+.death-shroud{position:absolute;z-index:2;inset:6% 24% 9%;background:linear-gradient(105deg,#242120,#392a2a 45%,#1a1719 80%);clip-path:polygon(0 0,100% 0,100% 100%,50% 83%,0 100%);box-shadow:inset 0 0 0 2px #8b6a55;pointer-events:none}
+.death-shroud::after{content:"";position:absolute;top:20%;left:50%;height:46%;border-left:1px solid #b1987e;opacity:.68}
+.death-label{position:absolute;z-index:3;left:50%;top:49%;transform:translate(-50%,-50%);padding:2px 4px;border:1px solid #c19479;border-radius:3px;color:#ffe4d0;background:#3b2423;font:600 max(9px,calc(var(--ring-token)*.13))/1.3 var(--font);white-space:nowrap;pointer-events:none}
+.ev-card{flex:0 0 auto;padding:8px 12px;margin:3px 0 6px;width:min(100%,640px);border:1px solid rgba(196,158,98,.36);border-radius:6px;background:rgba(58,42,30,.51);font-size:13px;line-height:1.45}
+.evc-head,.evc-person,.evc-yes,.evc-line{display:flex;align-items:baseline;gap:7px;min-width:0}
+.evc-head{flex-wrap:wrap;font-size:14px;margin-bottom:4px;color:#f6dfb1}
+.evc-person .ev-seat{color:#eac787;font-weight:700;white-space:nowrap}
+.evc-word,.evc-k,.evc-tally,.ev-death-name{color:#ceb58d}
+.evc-k,.evc-tally{flex:none;white-space:nowrap}
+.evc-text{overflow-wrap:anywhere}
+.evc-line.pending,.evc-verdict.pending,.evc-empty{color:#bcaa91}
+.evc-vote{margin-top:4px;padding-top:4px;border-top:1px solid rgba(196,158,98,.2)}
+.evc-voters{display:flex;gap:4px;white-space:nowrap;min-width:0;overflow-x:auto;scrollbar-width:thin}
+.ev-voter{color:#f8e2b4;font-variant-numeric:tabular-nums}
+.evc-verdict.pass{color:#f0c07a}.evc-verdict.fail{color:#c8b8a0}
 </style>
 </head>
 <body>
@@ -631,6 +655,7 @@ body:has(.recap.open) #gearBtn{top:8px;right:18px}
         </div>
       </div>
       <button type="submit" class="start-btn">开始</button>
+      <div class="setup-review" aria-label="评审预览入口"><span>评审预览</span><a href="?review=night">夜间待办与回看</a><a href="?review=vote">提名与投票指针</a><a href="?review=firstnight">首夜身份告知</a></div>
     </form>
   </div>
 
@@ -679,6 +704,7 @@ body:has(.recap.open) #gearBtn{top:8px;right:18px}
     </div>
   </section>
 
+  <div id="chatScrim" hidden aria-hidden="true"></div>
   <section id="chat" class="chat-shell" hidden aria-label="对话">
     <button type="button" class="chat-mini" id="chatMini" aria-expanded="false" aria-controls="chatFull">
       <span class="cm-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5h16v11H10l-4.5 3v-3H4z"/><path d="M8 9.5h8M8 12.8h5"/></svg></span>
@@ -689,9 +715,9 @@ body:has(.recap.open) #gearBtn{top:8px;right:18px}
     <div class="chat-full" id="chatFull" inert>
       <div class="chat-side" id="chatSide" role="tablist" aria-label="会话"></div>
       <div class="chat-main">
-        <div class="chat-head"><span class="chat-title" id="chatTitle"></span><button type="button" class="close-btn" id="chatClose" aria-label="收起对话">×</button></div>
-        <div class="chat-msgs" id="chatMsgs"></div>
-        <div class="chat-foot"><button type="button" class="page-btn" id="chatPrev" aria-label="上一页">‹</button><span id="chatPage"></span><button type="button" class="page-btn" id="chatNext" aria-label="下一页">›</button></div>
+        <div class="chat-head"><span class="chat-title" id="chatTitle"></span><button type="button" class="demo-step" id="chatDemoMessage" hidden>模拟收到新消息</button><button type="button" class="close-btn" id="chatClose" aria-label="收起对话">×</button></div>
+        <div class="chat-msgs" id="chatMsgs" tabindex="0" role="region" aria-label="会话历史，上下滚动"></div>
+        <div class="chat-foot"><span class="chat-jump-hint" id="chatJumpHint">滚动回看全部历史</span><button type="button" class="chat-jump" id="chatJump" hidden>回到最新 ↓</button></div>
         <form class="chat-composer" id="chatForm">
           <button type="button" class="voice-btn" disabled aria-label="语音输入（暂未开放）" title="语音输入（暂未开放）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3.5" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0013 0M12 18v3M8.5 21h7"/></svg></button>
           <input id="chatInput" type="text" maxlength="120" autocomplete="off" placeholder="发消息…" aria-label="消息">
@@ -789,12 +815,13 @@ body:has(.recap.open) #gearBtn{top:8px;right:18px}
     const list = state.notes[seat] && Array.isArray(state.notes[seat].tokens) ? state.notes[seat].tokens : [];
     return list;
   }
+  const offlineImage = src => location.protocol==='file:' ? NOTE_ROLE_FALLBACK : (src || NOTE_ROLE_FALLBACK);
   function noteRoleImgTag(name, alt){
-    const src = noteRoleImage(name) || NOTE_ROLE_FALLBACK;
+    const src = offlineImage(noteRoleImage(name));
     return '<img src="'+esc(src)+'" alt="'+esc(alt||name)+'" data-official-role="'+esc(name)+'" loading="lazy" onerror="this.onerror=null;this.src=window.BotCPreview.noteIconFallback">';
   }
   function noteReminderImgTag(m){
-    const src = noteReminderImage(m) || NOTE_ROLE_FALLBACK;
+    const src = offlineImage(noteReminderImage(m));
     return '<img src="'+esc(src)+'" alt="'+esc(m.owner+' · '+m.name)+'" data-official-reminder="'+esc(m.name)+'" loading="lazy" onerror="this.onerror=null;this.src=window.BotCPreview.noteIconFallback">';
   }
   function noteEnsure(seat){
@@ -811,12 +838,13 @@ body:has(.recap.open) #gearBtn{top:8px;right:18px}
 
   const state = {
     screen:'setup', script:'暗流涌动', count:8,
-    corners:{absent:false, legend:false},
+    corners:{absent:false, legend:false}, absentRoles:null,
     recapOpen:false, events:[],
-    chatOpen:false, chatActive:'public', chatPages:{},
+    chatOpen:false, chatActive:'public',
     unread:{public:2,'seat:4':1},
     notes:{}, noteSeat:null, notePicker:'none', noteQuery:'', notePage:0, noteTokenPage:0, noteTeam:'all',
     drafts:{},
+    dead:{}, chatScroll:{}, chatPinned:{}, chatShownCount:{}, chatNew:{},
     sessions:{
       'public':{kind:'public', title:'公聊', messages:[
         {who:'3 号', text:'昨晚平安，白天先听听大家怎么说。'},
@@ -839,6 +867,21 @@ body:has(.recap.open) #gearBtn{top:8px;right:18px}
   };
 
   const seedSessions = structuredClone(state.sessions);
+  // 评审演示：补齐可滚动的已确认历史，全部为合成内容。
+  seedSessions.public.messages.push(
+    {who:'2 号', text:'我昨晚没有收到任何行动提示。'},
+    {who:'7 号', text:'那我先说说对 4 号的看法。'},
+    {who:'4 号', text:'可以，我稍后补充我的信息。'},
+    {who:'8 号', text:'目前我更想听 5 号解释昨天的投票。'},
+    {who:'5 号', text:'我已经解释过了，再补充一点细节。'},
+    {who:'3 号', text:'先别急着提名，午间再听一轮。'}
+  );
+  seedSessions['seat:4'].messages.unshift(
+    {who:'4 号', text:'今天白天我会把我知道的线索说清楚。'},
+    {who:'我', text:'好，你按自己的节奏来。', mine:true},
+    {who:'4 号', text:'先记住我昨晚给出的那条信息。'},
+    ...Array.from({length:8},(_,i)=>({who:'4 号',text:'第 '+(i+1)+' 条离线私聊示例：这条只保留在 4 号会话。'}))
+  );
   const $ = (sel, root=document) => root.querySelector(sel);
   const $$ = (sel, root=document) => Array.from(root.querySelectorAll(sel));
   const ringEl = $('#ring'), hudEl = $('#hud'), setupWrap = $('#setupWrap');
@@ -869,9 +912,9 @@ body:has(.recap.open) #gearBtn{top:8px;right:18px}
   function ringTokenSrc(tk){
     if(tk.kind==='quick'){
       const qi=NOTE_QUICK.find(q=>q.id===tk.quick);
-      return qi ? 'https://oss.gstonegames.com/data_file/clocktower/web/icons/'+qi.icon+'.png' : '';
+      return qi ? offlineImage('https://oss.gstonegames.com/data_file/clocktower/web/icons/'+qi.icon+'.png') : '';
     }
-    if(tk.kind==='token') return tk.image || '';
+    if(tk.kind==='token') return offlineImage(tk.image);
     return '';
   }
   function seedRingDemo(){
@@ -905,8 +948,7 @@ body:has(.recap.open) #gearBtn{top:8px;right:18px}
     const T0=Math.max(20,ringProbeToken());
     const roles=[], tokenLists=[];
     for(let i=0;i<N;i++){
-      const guessed=noteGuessedRole(i);
-      roles.push(guessed || ROLE_NAMES[i] || ('角色'+(i+1)));
+      roles.push(seatLabel(i));
       tokenLists.push(noteRoleTokens(i).slice());
     }
     function textW(str,font){
@@ -1037,7 +1079,7 @@ body:has(.recap.open) #gearBtn{top:8px;right:18px}
     }
     function bestForT(T,ratio){
       const m=metricsFor(T,ratio);
-      const Rmin=m.Rmin;
+      const Rmin=Math.max(m.Rmin, wideVotePreview ? Math.min(230,S-T/2-60) : 0);
       const Rmax=Math.max(Rmin,S-T/2-2);
       const step=Math.max(1.5,T*0.012);
       let fallback=null;
@@ -1075,6 +1117,11 @@ body:has(.recap.open) #gearBtn{top:8px;right:18px}
     if(!best) best=bestForT(T0,0.19) || bestForT(T0,0.375);
     return best;
   }
+  const previewQuery = new URLSearchParams(location.search);
+  const reviewMode = previewQuery.get('review');
+  // 投票评审留出指针露出范围，从开桌起保持半径不变。
+  const wideVotePreview = reviewMode==='vote' || ['day-vote','vote'].includes(previewQuery.get('phase') || location.hash.slice(1));
+  function seatLabel(i){return reviewMode ? (i+1)+' 号 · '+demoSeatName(i+1) : (noteGuessedRole(i) || ROLE_NAMES[i] || ('角色'+(i+1)));}
   function renderRing(){
     const lay=ringLayout();
     lastRingLayout=lay;
@@ -1086,17 +1133,20 @@ body:has(.recap.open) #gearBtn{top:8px;right:18px}
     ringEl.style.setProperty('--ring-pad-y',lay.padY+'px');
     ringEl.style.setProperty('--ring-cx',lay.cx+'px');
     ringEl.style.setProperty('--ring-cy',lay.cy+'px');
-    let html='<div class="ring-center" title="他人身份为标记示意，不是真实阵容"><div class="script-mark">'+esc(state.script)+'</div><div class="script-state">第 2 夜</div></div>';
+    let html='<div class="ring-center" title="他人身份为标记示意，不是真实阵容"><div class="script-mark">'+esc(state.script)+'</div><div class="script-state"></div></div>';
     for(let i=0;i<N;i++){
       const rec=lay.seats[i];
       const guessed=noteGuessedRole(i);
-      const shownRole=guessed || ROLE_NAMES[i] || ('角色'+(i+1));
+      const label=seatLabel(i);
+      const shownRole=guessed || (reviewMode && i!==0 ? '' : (ROLE_NAMES[i] || ''));
       const tokens=noteRoleTokens(i);
-      const cls=(i===0?'self ':'guess ')+(state.noteSeat===i?'notes-open ':'')+(guessed?'has-guess ':'');
+      const dead=!!(state.dead && state.dead[i+1]);
+      const cls=(i===0?'self ':'guess ')+(state.noteSeat===i?'notes-open ':'')+(guessed?'has-guess ':'')+(dead?'dead ':'');
       html+='<div class="seat '+cls+'" data-seat="'+i+'" data-role="'+esc(shownRole)+'" style="left:'+rec.sx.toFixed(2)+'px;top:'+rec.sy.toFixed(2)+'px">'
-        + '<button type="button" class="token-btn" aria-label="'+esc(shownRole)+(i===0?'，本席':'，标记身份')+'，打开标记面板" title="点击添加标记" aria-haspopup="dialog" aria-expanded="'+(state.noteSeat===i)+'" data-token="'+i+'">'
-        + (guessed ? '<svg viewBox="0 0 120 120" aria-hidden="true"><use href="#disc"/></svg>'+noteRoleImgTag(guessed, shownRole) : emblemSvg(shownRole)) + (i===0?'<span class="self-seal" aria-hidden="true"></span>':'') + '</button>'
-        + '<div class="nameplate" title="'+esc(guessed?'标记身份':'角色')+'">'+esc(shownRole)+'</div>'
+        + '<button type="button" class="token-btn" aria-label="'+esc(label)+(i===0?'，本席':'，标记身份')+(dead?'，已死亡':'')+'，打开标记面板" title="点击添加标记" aria-haspopup="dialog" aria-expanded="'+(state.noteSeat===i)+'" data-token="'+i+'">'
+        + (guessed ? '<svg viewBox="0 0 120 120" aria-hidden="true"><use href="#disc"/></svg>'+noteRoleImgTag(guessed, shownRole) : emblemSvg(shownRole)) + (i===0?'<span class="self-seal" aria-hidden="true"></span>':'') + (dead?'<span class="death-shroud" aria-hidden="true"></span>':'') + '</button>'
+        + '<div class="nameplate" title="'+esc(guessed?'标记身份':'角色')+'">'+esc(label)+'</div>'
+        + (dead?'<span class="death-label" aria-label="已死亡">已死亡</span>':'')
         + '</div>';
       for(let j=0;j<rec.tokens.length;j++){
         const p=rec.tokens[j]; const tk=tokens[j]; if(!tk) continue;
@@ -1113,6 +1163,7 @@ body:has(.recap.open) #gearBtn{top:8px;right:18px}
       }
     }
     ringEl.innerHTML=html;
+    if(window.BotCStory && typeof window.BotCStory.onRingRender==='function') window.BotCStory.onRingRender();
   }
   let ringDrag=null, trashHover=null, trashReleasedAt=null;
   const ringTrash = $('#ringTrash');
@@ -1248,26 +1299,84 @@ body:has(.recap.open) #gearBtn{top:8px;right:18px}
   }
   function sampleEvents(n){
     const day=(i,night=false)=>({type:night?'night':'day',text:'第 '+i+' 天 '+(night?'夜间':'白天')});
-    const nom=(by,to)=>({type:'nom',by,to});
-    const vote=(by,to,yes,pass)=>({type:'vote',by,to,pass,votes:Array.from({length:n},(_,i)=>i<yes?1:0)});
-    const death=seat=>({type:'death',seat,night:true});
-    return [day(1),nom(2,5),vote(2,5,Math.ceil(n/2)-1,false),nom(4,3),vote(4,3,Math.floor(n/2)+1,true),day(1,true),death(n),
-      day(2),nom(2,1),vote(2,1,1,false),day(2,true),death(n-1)];
+    const history=[day(1),
+      {type:'nomination', id:'sample-1', by:2, to:Math.min(5,n), statement:'他昨天的表态和投票对不上，我提名他。', response:'我当时还没听完就表态了，后面会解释。', stage:'settled', yes:[1,3], pass:false},
+      day(1,true)
+    ];
+    if(reviewMode==='vote') return [...history,{type:'death',seat:5,night:true},day(2)];
+    return [...history,{type:'death',seat:n,night:true},day(2),day(2,true)];
   }
 
   /* ---------- 顶部事件回顾 ---------- */
+  function demoSeatName(seat){
+    const r=demoRoom(); const rec=r.seats[seat-1];
+    return rec ? rec.name : (seat+' 号');
+  }
+  function personHtml(seat){
+    return '<span class="evc-person"><span class="ev-seat">'+esc(seat)+' 号</span><span class="evc-name">'+esc(demoSeatName(seat))+'</span></span>';
+  }
   function evRow(ev){
     if(ev.type==='day' || ev.type==='night') return '<div class="ev-day '+ev.type+'"><span>'+esc(ev.text)+'</span><i aria-hidden="true"></i></div>';
-    if(ev.type==='nom') return '<div class="ev-row"><span class="ev-seat">'+ev.by+' 号</span><span class="ev-word">提名</span><span class="ev-seat">'+ev.to+' 号</span></div>';
-    if(ev.type==='vote'){
-      const yes = ev.votes.reduce((a,b)=>a+b,0);
-      const voters = ev.votes.map((v,i)=>'<span class="ev-seat">'+(i+1)+' 号</span>').filter((_,i)=>ev.votes[i]===1).join('');
-      return '<div class="ev-row"><span class="ev-seat">'+ev.by+' 号</span><span class="ev-word">提名</span><span class="ev-seat">'+ev.to+' 号</span><span class="ev-dot">·</span><span class="ev-word">赞成</span>'+voters
-        + '<span class="ev-dot">·</span><span class="ev-word">'+yes+' 票</span>'
-        + (ev.pass?'<span class="ev-pass">过半 <b>处决</b></span>':'<span class="ev-fail">未过半</span>')+'</div>';
+    if(ev.type==='withdraw' || ev.type==='giveup-nomination') return '';
+    if(ev.type==='nomination'){
+      const yes=Array.isArray(ev.yes)?ev.yes:[];
+      const settled=ev.stage==='settled';
+      const tallying=ev.stage==='tally';
+      let lines='';
+      lines += ev.statement
+        ? '<div class="evc-line"><span class="evc-k">陈述</span><span class="evc-text">'+esc(ev.statement)+'</span></div>'
+        : '<div class="evc-line pending"><span class="evc-k">陈述</span><span class="evc-text">等待公开陈述</span></div>';
+      if(ev.response) lines += '<div class="evc-line"><span class="evc-k">回应</span><span class="evc-text">'+esc(ev.response)+'</span></div>';
+      else if(ev.statement) lines += '<div class="evc-line pending"><span class="evc-k">回应</span><span class="evc-text">等待公开回应</span></div>';
+      let vote='';
+      if(settled || tallying){
+        const voters = yes.length ? yes.map(s=>'<span class="ev-voter">'+esc(s)+' 号</span>').join('') : '<span class="evc-empty">'+(tallying?'暂无公开赞成票':'无人赞成')+'</span>';
+        const verdict = settled ? (ev.pass?'<span class="evc-verdict pass">'+(ev.executed?'已处决 · 随即入夜':'通过提名 · 尚未执行处决')+'</span>':'<span class="evc-verdict fail">未通过</span>') : '<span class="evc-verdict pending">计票中 · 仅显示已确认票</span>';
+        vote='<div class="evc-vote"><div class="evc-yes"><span class="evc-k">赞成</span><span class="evc-voters">'+voters+'</span><span class="evc-tally">'+yes.length+' 票</span></div><div class="evc-foot">'+verdict+'</div></div>';
+      } else {
+        vote='<div class="evc-vote"><div class="evc-foot"><span class="evc-verdict pending">陈述与回应完成后开始计票</span></div></div>';
+      }
+      return '<article class="ev-card" data-nom-id="'+esc(ev.id||'')+'"><div class="evc-head">'+personHtml(ev.by)+'<span class="evc-word">提名</span>'+personHtml(ev.to)+'</div><div class="evc-lines">'+lines+'</div>'+vote+'</article>';
     }
-    if(ev.type==='death') return '<div class="ev-row"><span class="ev-seat">'+ev.seat+' 号</span><span class="ev-word">'+(ev.night?'夜间':'')+'</span><span class="ev-death">死亡</span></div>';
+    if(ev.type==='death') return '<div class="ev-row ev-death-row"><span class="ev-seat">'+esc(ev.seat)+' 号</span><span class="ev-word">'+(ev.night?'夜间':'公开宣布')+'</span><span class="ev-death">死亡</span><span class="ev-death-name">'+esc(demoSeatName(ev.seat))+'</span></div>';
+    if(ev.type==='revive') return '<div class="ev-row ev-death-row"><span class="ev-seat">'+esc(ev.seat)+' 号</span><span class="ev-word">公开复活</span><span class="ev-pass">恢复存活</span><span class="ev-death-name">'+esc(demoSeatName(ev.seat))+'</span></div>';
     return '';
+  }
+  function renderRecapTimeline(){
+    const list=document.getElementById('recapList'); if(!list) return;
+    const stick = list.scrollHeight-list.scrollTop-list.clientHeight < 14;
+    const prev = list.scrollTop;
+    list.innerHTML = (state.events||[]).map(evRow).join('');
+    if(stick) list.scrollTop=list.scrollHeight; else list.scrollTop=prev;
+    syncRecapScrollbar();
+  }
+  function syncDeathsFromEvents(){
+    const dead={};
+    (state.events||[]).forEach(ev=>{ if(ev.type==='death') dead[ev.seat]=true; else if(ev.type==='revive') delete dead[ev.seat]; });
+    state.dead=dead;
+  }
+  function addPublicEvent(ev){
+    state.events.push(ev);
+    if(!evRow(ev)) return; // 人类事件栏过滤，不删除原事件。
+    if(ev.type==='death') state.dead[ev.seat]=true;
+    if(ev.type==='revive') delete state.dead[ev.seat];
+    if(ev.type==='death' || ev.type==='revive') renderRing();
+    renderRecapTimeline();
+    renderRecapMini();
+  }
+  function updateNomination(id, patch){
+    const ev=(state.events||[]).find(x=>x.type==='nomination' && x.id===id);
+    if(!ev) return null;
+    Object.assign(ev, patch||{});
+    const card=$('[data-nom-id="'+id+'"]',recapList);
+    if(card){
+      const parsed=document.createElement('template');
+      parsed.innerHTML=evRow(ev);
+      card.innerHTML=parsed.content.firstElementChild.innerHTML;
+    }
+    syncRecapScrollbar();
+    renderRecapMini();
+    return ev;
   }
   function renderRecap(){
     recapEl.classList.toggle('open', state.recapOpen);
@@ -1312,12 +1421,15 @@ body:has(.recap.open) #gearBtn{top:8px;right:18px}
     recapMaybeClose();
   });
   function renderRecapMini(){
-    const last = [...state.events].reverse().find(e=>e.type!=='day'&&e.type!=='night');
+    const last = [...state.events].reverse().find(e=>e.type==='nomination'||e.type==='death'||e.type==='revive');
     let txt = '';
     if(last){
       if(last.type==='death') txt = last.seat+' 号死亡';
-      else if(last.type==='nom') txt = last.by+' 号 提名 '+last.to+' 号';
-      else txt = last.by+' 号 提名 '+last.to+' 号 · 过半处决';
+      else if(last.type==='revive') txt = last.seat+' 号复活';
+      else if(last.type==='nomination'){
+        const tail = last.stage==='settled' ? (last.executed?' · 已处决':last.pass?' · 通过提名':' · 未通过') : last.stage==='tally' ? ' · 计票中' : last.stage==='response' ? ' · 回应中' : ' · 陈述中';
+        txt = last.by+' 号 提名 '+last.to+' 号'+tail;
+      }
     }
     $('#rmLatest').textContent = txt;
   }
@@ -1327,7 +1439,7 @@ body:has(.recap.open) #gearBtn{top:8px;right:18px}
     const s = state.sessions[sid];
     const icon = s.kind==='public'
       ? '<path d="M4 5.5h16v11H10l-4.5 3v-3H4z"/><path d="M8 9.5h8M8 12.8h5"/>'
-      : '<circle cx="12" cy="8.4" r="3.2"/><path d="M5.5 19c0-3.2 2.6-5.3 6.5-5.3s6.5 2.1 6.5 5.3"/>';
+      : sid==='st' ? '<path d="M5 18h14m-12 0c0-6 2-10 5-10s5 4 5 10m-5-10V5"/>' : '<circle cx="12" cy="8.4" r="3.2"/><path d="M5.5 19c0-3.2 2.6-5.3 6.5-5.3s6.5 2.1 6.5 5.3"/>';
     return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+icon+'</svg><span class="s-lbl">'+esc(s.title)+'</span>';
   }
   function renderChatMini(){
@@ -1341,48 +1453,74 @@ body:has(.recap.open) #gearBtn{top:8px;right:18px}
     badge.textContent = String(n);
   }
   const bubbleHtml = m=>'<div class="bubble'+(m.mine?' mine':'')+'"><span class="who">'+esc(m.who)+'</span><span class="txt">'+esc(m.text)+'</span></div>';
-  function splitChat(messages){
-    // 按展开后的实际文本高度分页，不用滚动或裁掉长消息。
-    const narrow = innerWidth<=760;
-    const side = narrow ? Math.min(112,Math.max(76,innerWidth*.22)) : Math.min(158,Math.max(104,innerWidth*.125));
-    const measure = document.createElement('div');
-    measure.className = 'chat-msgs chat-measure';
-    measure.style.width = (innerWidth-side-(narrow?24:36))+'px';
-    measure.innerHTML = messages.map(bubbleHtml).join('');
-    document.body.append(measure);
-    const capacity = innerHeight*.6-(narrow?123:129);
-    const pages = [[]];
-    let used = 0;
-    [...measure.children].forEach((node,i)=>{
-      const h = node.getBoundingClientRect().height;
-      if(used && used+7+h > capacity){ pages.push([]); used=0; }
-      pages.at(-1).push(messages[i]); used += h+(used?7:0);
-    });
-    measure.remove();
-    return pages;
+  const chatMsgsEl = $('#chatMsgs'), chatScrim=$('#chatScrim');
+  let chatRenderedSid = null;
+  function chatAtBottom(){
+    const max=chatMsgsEl.scrollHeight-chatMsgsEl.clientHeight;
+    return max<=0 || max-chatMsgsEl.scrollTop < 24;
   }
-  let currentChatPages = [[]];
+  function captureChatScroll(){
+    if(!chatRenderedSid || !chatEl.classList.contains('open')) return;
+    state.chatScroll[chatRenderedSid]=chatMsgsEl.scrollTop;
+    state.chatPinned[chatRenderedSid]=chatAtBottom();
+  }
+  function syncChatJump(sid){
+    const jump=$('#chatJump'), hint=$('#chatJumpHint');
+    const atBottom=chatAtBottom();
+    const max=chatMsgsEl.scrollHeight-chatMsgsEl.clientHeight;
+    const total=state.sessions[sid]?state.sessions[sid].messages.length:0;
+    if(jump) jump.hidden = atBottom || max<=0;
+    if(hint){
+      const fresh=state.chatNew[sid]||0;
+      if(!atBottom && fresh) hint.textContent='有 '+fresh+' 条新消息 · 未自动跳到底部';
+      else if(!atBottom) hint.textContent='正在回看更早的消息';
+      else hint.textContent='共 '+total+' 条已确认消息';
+    }
+  }
   function renderChat(){
+    const wasOpen=state.chatOpen;
+    if(wasOpen && chatRenderedSid===state.chatActive) captureChatScroll();
     chatEl.classList.toggle('open', state.chatOpen);
+    chatScrim.hidden=!state.chatOpen;
     $('#chatMini').setAttribute('aria-expanded', String(state.chatOpen));
     $('#chatMini').inert = state.chatOpen;
     $('#chatFull').inert = !state.chatOpen;
     const side = $('#chatSide');
     const ids = activeSessions();
-    side.innerHTML = ids.map(id=>'<button type="button" class="sess" role="tab" data-sess="'+esc(id)+'" aria-selected="'+(state.chatActive===id)+'" aria-label="'+esc(id==='public'?'公聊':'与 '+state.sessions[id].title+' 私聊')+'">'+sessionLabel(id)+(state.unread[id]?'<span class="cm-badge" aria-label="'+state.unread[id]+' 条未读">'+state.unread[id]+'</span>':'')+'</button>').join('');
+    side.innerHTML = ids.map(id=>'<button type="button" class="sess'+(id==='st'?' sess-st':'')+'" role="tab" data-sess="'+esc(id)+'" aria-selected="'+(state.chatActive===id)+'" aria-label="'+esc(id==='public'?'公聊':id==='st'?'说书人':'与 '+state.sessions[id].title+' 私聊')+'">'+sessionLabel(id)+(state.unread[id]?'<span class="cm-badge" aria-label="'+state.unread[id]+' 条未读">'+state.unread[id]+'</span>':'')+'</button>').join('');
     const sid = state.chatActive;
     const s = state.sessions[sid];
-    $('#chatTitle').innerHTML = s.kind==='public' ? '公聊' : '<span>'+esc(s.title)+'</span><span class="ct-sub">私聊</span>';
-    currentChatPages = splitChat(s.messages);
-    const total = currentChatPages.length;
-    const page = Math.max(0, Math.min(state.chatPages[sid]??total-1, total-1));
-    state.chatPages[sid] = page;
-    const slice = currentChatPages[page];
-    $('#chatMsgs').innerHTML = slice.length ? slice.map(bubbleHtml).join('') : '<div class="chat-empty">暂无消息</div>';
-    $('#chatPage').textContent = (page+1)+' / '+total;
-    $('#chatPrev').disabled = page<=0;
-    $('#chatNext').disabled = page>=total-1;
-    $('#chatInput').value = state.drafts[sid] || '';
+    if(!s) return;
+    $('#chatTitle').innerHTML = '<span>'+esc(s.title)+'</span>'+(s.kind==='private'?'<span class="ct-sub">私聊</span>':s.kind==='story'?'<span class="ct-sub">待办与回看</span>':'');
+    $('#chatDemoMessage').hidden=!reviewMode || sid==='st';
+    const prevCount = state.chatShownCount[sid];
+    const newCount = s.messages.length;
+    const hadNew = prevCount!==undefined && newCount>prevCount;
+    const pinned = state.chatPinned[sid]!==false;
+    const oldTop = state.chatScroll[sid]||0;
+    if(!state.chatOpen) return;
+    $('#chatForm').hidden=sid==='st';
+    const candidateTop = chatRenderedSid===sid ? $('.st-candidates',chatMsgsEl)?.scrollTop : undefined;
+    const active = document.activeElement;
+    const storyDraft = active?.id==='stChatInput' ? [active.selectionStart,active.selectionEnd] : null;
+    const renderMessage = sid==='st' && window.BotCPreview.storyMessage ? window.BotCPreview.storyMessage : bubbleHtml;
+    chatMsgsEl.innerHTML = s.messages.length ? s.messages.map(renderMessage).join('') : '<div class="chat-empty">暂无消息</div>';
+    if(candidateTop!==undefined && $('.st-candidates',chatMsgsEl)) $('.st-candidates',chatMsgsEl).scrollTop=candidateTop;
+    if(storyDraft && $('#stChatInput')){ $('#stChatInput').focus({preventScroll:true}); $('#stChatInput').setSelectionRange(...storyDraft); }
+    chatRenderedSid = sid;
+    if(pinned){
+      chatMsgsEl.scrollTop = chatMsgsEl.scrollHeight;
+      state.chatPinned[sid]=true;
+      state.chatNew[sid]=0;
+    } else {
+      chatMsgsEl.scrollTop = oldTop;
+      if(hadNew) state.chatNew[sid]=(state.chatNew[sid]||0)+(newCount-prevCount);
+    }
+    state.chatShownCount[sid]=newCount;
+    state.chatScroll[sid]=chatMsgsEl.scrollTop;
+    const input=$('#chatInput');
+    if(input.value!==(state.drafts[sid]||'')) input.value=state.drafts[sid]||'';
+    syncChatJump(sid);
   }
   function openChat(){
     if(state.screen!=='game') return;
@@ -1390,20 +1528,30 @@ body:has(.recap.open) #gearBtn{top:8px;right:18px}
     state.chatOpen = true;
     state.unread[state.chatActive] = 0;
     renderChat(); renderChatMini(); updateHud();
-    setTimeout(()=>{ if(state.chatOpen) $('#chatInput').focus(); }, 200);
+    requestAnimationFrame(()=>{ if(state.chatOpen) (state.chatActive==='st'?chatMsgsEl:$('#chatInput')).focus({preventScroll:true}); });
   }
   function closeChat(restoreFocus){
     if(!state.chatOpen) return;
+    captureChatScroll();
     state.chatOpen = false;
     renderChat(); renderChatMini(); updateHud();
-    if(restoreFocus) $('#chatMini').focus();
+    if(restoreFocus) $('#chatMini').focus({preventScroll:true});
   }
 
   /* ---------- 角落托盘 ---------- */
+  function absentTrayItems(){
+    if(state.absentRoles===null) return ABSENT.map(nm=>'<div class="cp-item"><div class="cp-disc">'+emblemSvg(nm)+'</div><div class="cp-name">'+esc(nm)+'</div></div>').join('');
+    if(!state.absentRoles.length) return [0,1,2].map(()=>'<div class="cp-item cp-empty"><div class="cp-disc"></div><div class="cp-name">—</div></div>').join('');
+    return state.absentRoles.map(nm=>'<div class="cp-item"><div class="cp-disc">'+emblemSvg(nm)+'</div><div class="cp-name">'+esc(nm)+'</div></div>').join('');
+  }
   function renderCorner(name){
     const id = 'corner-'+name;
     const existing = document.getElementById(id);
-    if(existing){ existing.hidden = !state.corners[name]; return; }
+    if(existing){
+      existing.hidden = !state.corners[name];
+      if(name==='absent') $('.cp-tray', existing).innerHTML = absentTrayItems();
+      return;
+    }
     if(!state.corners[name]) return;
     const legend = name==='legend';
     const title = legend ? '传奇角色' : '不在场身份';
@@ -1415,8 +1563,9 @@ body:has(.recap.open) #gearBtn{top:8px;right:18px}
     el.setAttribute('aria-label', title);
     el.innerHTML = '<div class="cp-head"><span class="cp-title">'+title+'</span></div>'
       + '<div class="cp-body"'+(legend?' tabindex="0" role="region" aria-label="传奇角色，左右滚动"':'')+'><div class="cp-tray">'
-      + (legend ? LEGEND : ABSENT).map(nm=>'<div class="cp-item"><div class="cp-disc">'+emblemSvg(nm)+'</div><div class="cp-name">'+esc(nm)+'</div></div>').join('')
+      + (legend ? LEGEND : []).map(nm=>'<div class="cp-item"><div class="cp-disc">'+emblemSvg(nm)+'</div><div class="cp-name">'+esc(nm)+'</div></div>').join('')
       + '</div></div>';
+    if(!legend) $('.cp-tray', el).innerHTML = absentTrayItems();
     overlayRoot.appendChild(el);
     if(legend){
       const rail = $('.cp-body', el);
@@ -1439,38 +1588,27 @@ body:has(.recap.open) #gearBtn{top:8px;right:18px}
   }
 
   /* ---------- 标记面板（V5） ---------- */
-  function npPageSize(kind, total, per){
-    // 普通剧本 <=40 角色 / <=30 技能：一屏全部展示，不出现页码；极端值才分页。
-    if(kind==='role') return total <= 40 ? Math.max(1,total) : per;
-    return total <= 30 ? Math.max(1,total) : per;
-  }
-  function npPager(page,total,key){
-    if(total<=1) return '';
-    return '<div class="np-pager"><button type="button" class="page-btn" aria-label="上一页" data-note-pager="'+key+'" data-step="-1"'+(page===0?' disabled':'')+'>‹</button><span>'+(page+1)+' / '+total+'</span><button type="button" class="page-btn" aria-label="下一页" data-note-pager="'+key+'" data-step="1"'+(page===total-1?' disabled':'')+'>›</button></div>';
-  }
   function npRoles(){
     const q = state.noteQuery.trim();
     const team = state.noteTeam || 'all';
     const list = noteScriptRoles().filter(r=>(team==='all' || r.team===team) && (!q || r.name.indexOf(q)>=0 || (TEAM_LABEL[r.team]||'').indexOf(q)>=0));
-    const per = 20;
-    const size = npPageSize('role', list.length, per);
-    const total = Math.max(1, Math.ceil(list.length/size));
-    state.notePage = Math.max(0, Math.min(state.notePage||0, total-1));
-    return {list, per:size, total, page:state.notePage};
+    // 评审修订：角色候选全部换行展示，长名单只在候选区纵滚，不分页。
+    return list;
   }
   function npTokenList(){
     const all = noteAllReminders();
     const q = state.noteQuery.trim();
     const filtered = all.filter(m=>!q || m.name.indexOf(q)>=0 || m.owner.indexOf(q)>=0);
-    const per = 30;
-    const size = npPageSize('token', filtered.length, per);
-    const total = Math.max(1, Math.ceil(filtered.length/size));
-    state.noteTokenPage = Math.max(0, Math.min(state.noteTokenPage||0, total-1));
-    return {all, filtered, per:size, total, page:state.noteTokenPage};
+    return filtered;
   }
   function renderNotes(){
     const existing = $('.note-pop', overlayRoot);
-    if(existing) existing.remove();
+    if(existing){
+      const rg=$('.np-role-grid', existing), tg=$('.np-token-grid', existing);
+      if(rg) state.noteRoleScroll=rg.scrollTop;
+      if(tg) state.noteTokenScroll=tg.scrollTop;
+      existing.remove();
+    }
     $$('.seat.notes-open', ringEl).forEach(s=>s.classList.remove('notes-open'));
     if(state.noteSeat===null) return;
     const seat = state.noteSeat;
@@ -1487,28 +1625,26 @@ body:has(.recap.open) #gearBtn{top:8px;right:18px}
       + '</div>';
     if(pickerOpen){
       const r = npRoles();
-      const slice = r.list.slice(r.page*r.per, r.page*r.per+r.per);
-      const grid = slice.length ? slice.map(role=>'<button type="button" class="np-role-item" data-note-role="'+esc(role.name)+'" aria-pressed="'+(guessed===role.name)+'" title="'+esc(role.name)+' · '+(TEAM_LABEL[role.team]||'')+'"><span class="np-role-disc">'+noteRoleImgTag(role.name,role.name)+(guessed===role.name?'<span class="chk" aria-hidden="true">✓</span>':'')+'</span><span class="lbl">'+esc(role.name)+'</span></button>').join('') : '<div class="np-none">无匹配</div>';
+      const grid = r.length ? r.map(role=>'<button type="button" class="np-role-item" data-note-role="'+esc(role.name)+'" aria-pressed="'+(guessed===role.name)+'" title="'+esc(role.name)+' · '+(TEAM_LABEL[role.team]||'')+'"><span class="np-role-disc">'+noteRoleImgTag(role.name,role.name)+(guessed===role.name?'<span class="chk" aria-hidden="true">✓</span>':'')+'</span><span class="lbl">'+esc(role.name)+'</span></button>').join('') : '<div class="np-none">无匹配</div>';
       inner += '<div class="np-role-picker">'
         + '<div class="np-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="5.5"/><path d="M15 15l4.5 4.5"/></svg><input id="noteSearch" type="text" maxlength="24" autocomplete="off" placeholder="搜索角色" aria-label="搜索角色" value="'+esc(state.noteQuery)+'"></div>'
-        + '<div class="np-cats">'+['all'].concat(NOTE_ROLE_ORDER).map((t,i)=>'<button type="button" class="np-cat" data-note-team="'+t+'" aria-pressed="'+(state.noteTeam===t)+'">'+(t==='all'?'全部':TEAM_LABEL[t])+'</button>').join('')+'</div>'
-        + '<div class="np-role-grid">'+grid+'</div>'+npPager(r.page,r.total,'notePage')
+        + '<div class="np-cats" role="group" aria-label="角色类型">'+['all'].concat(NOTE_ROLE_ORDER).map((t,i)=>'<button type="button" class="np-cat" data-note-team="'+t+'" aria-pressed="'+(state.noteTeam===t)+'">'+(t==='all'?'全部':TEAM_LABEL[t])+'</button>').join('')+'</div>'
+        + '<div class="np-role-grid" tabindex="0" role="region" aria-label="角色候选，可上下滚动">'+grid+'</div>'
         + '</div>';
     } else {
       // 快捷状态：善良/邪恶互斥，清空只清 token，不动角色身份。
       inner += '<div class="np-quick" role="group" aria-label="快速标记">'+NOTE_QUICK.map(qi=>{
         if(qi.clear) return '<button type="button" class="q-clear" data-note-quick="clear" title="清空所有标记，不影响角色身份"><span class="x" aria-hidden="true">×</span>清空</button>';
         const on = tokens.some(t=>t.quick===qi.id);
-        return '<button type="button" data-note-quick="'+qi.id+'" aria-pressed="'+on+'" title="标记'+qi.label+'"><img src="'+esc('https://oss.gstonegames.com/data_file/clocktower/web/icons/'+qi.icon+'.png')+'" alt="" data-official-quick="'+qi.icon+'" loading="lazy" onerror="this.onerror=null;this.src=window.BotCPreview.noteIconFallback">'+qi.label+'</button>';
+        return '<button type="button" data-note-quick="'+qi.id+'" aria-pressed="'+on+'" title="标记'+qi.label+'"><img src="'+esc(offlineImage('https://oss.gstonegames.com/data_file/clocktower/web/icons/'+qi.icon+'.png'))+'" alt="" data-official-quick="'+qi.icon+'" loading="lazy" onerror="this.onerror=null;this.src=window.BotCPreview.noteIconFallback">'+qi.label+'</button>';
       }).join('')+'</div>';
       if(tokens.length){
         inner += '<div class="np-current">'+tokens.map(tk=>'<span class="np-current-chip">'+(tk.icon?'':'<span class="sym" aria-hidden="true">'+esc(tk.sym||'•')+'</span>')+esc(tk.label)+'<button type="button" data-note-del="'+esc(tk.id)+'" aria-label="删除 '+esc(tk.label)+'">×</button></span>').join('')+'</div>';
       }
       inner += '<div class="np-section"><span>技能标记</span></div>';
       const tl = npTokenList();
-      const slice = tl.filtered.slice(tl.page*tl.per, tl.page*tl.per+tl.per);
-      const tokenGrid = slice.length ? slice.map(m=>'<button type="button" class="np-token-item" data-note-token="'+esc(m.key)+'" aria-pressed="'+(tokens.some(t=>t.key===m.key)?'true':'false')+'" title="'+esc(m.owner+' · '+m.name)+'">'+noteReminderImgTag(m)+'<span class="lbl">'+esc(m.name)+'</span>'+(tokens.some(t=>t.key===m.key)?'<span class="chk" aria-hidden="true">✓</span>':'')+'</button>').join('') : '<div class="np-none">无匹配</div>';
-      inner += '<div class="np-token-grid">'+tokenGrid+'</div>'+npPager(tl.page,tl.total,'noteTokenPage');
+      const tokenGrid = tl.length ? tl.map(m=>'<button type="button" class="np-token-item" data-note-token="'+esc(m.key)+'" aria-pressed="'+(tokens.some(t=>t.key===m.key)?'true':'false')+'" title="'+esc(m.owner+' · '+m.name)+'">'+noteReminderImgTag(m)+'<span class="lbl">'+esc(m.name)+'</span>'+(tokens.some(t=>t.key===m.key)?'<span class="chk" aria-hidden="true">✓</span>':'')+'</button>').join('') : '<div class="np-none">无匹配</div>';
+      inner += '<div class="np-token-grid" tabindex="0" role="region" aria-label="技能标记，可上下滚动">'+tokenGrid+'</div>';
       inner += '<div class="np-section"><span>自定义笔记</span></div>';
       inner += '<form class="np-custom" id="noteForm"><input id="noteCustom" type="text" maxlength="18" autocomplete="off" placeholder="输入短标记" aria-label="自定义笔记"><button type="submit">添加</button></form>';
     }
@@ -1540,6 +1676,8 @@ body:has(.recap.open) #gearBtn{top:8px;right:18px}
     }
     el.style.left = left+'px'; el.style.top = top+'px';
     if(seatEl) seatEl.classList.add('notes-open');
+    const rg=$('.np-role-grid', el); if(rg) rg.scrollTop=state.noteRoleScroll||0;
+    const tg=$('.np-token-grid', el); if(tg) tg.scrollTop=state.noteTokenScroll||0;
   }
   function openNotes(seat, focusSel){
     if(state.screen!=='game') return;
@@ -1605,7 +1743,7 @@ body:has(.recap.open) #gearBtn{top:8px;right:18px}
     state.screen = 'setup';
     endRingDrag(null,true); trashHover=trashReleasedAt=null; syncRingTrash();
     $('#ringStatus').textContent='';
-    state.corners = {absent:false, legend:false}; state.noteSeat = null; state.recapOpen = false; state.chatOpen = false;
+    state.corners = {absent:false, legend:false}; state.absentRoles = null; state.noteSeat = null; state.recapOpen = false; state.chatOpen = false;
     resetRecapInteraction();
     overlayRoot.innerHTML = '';
     ringEl.innerHTML = '';
@@ -1618,14 +1756,16 @@ body:has(.recap.open) #gearBtn{top:8px;right:18px}
   }
   function startGame(){
     state.screen = 'game';
-    state.corners = {absent:false, legend:false}; state.noteSeat = null; state.recapOpen = false; state.chatOpen = false;
+    state.corners = {absent:false, legend:false}; state.absentRoles = null; state.noteSeat = null; state.recapOpen = false; state.chatOpen = false;
     resetRecapInteraction();
     state.unread = {public:2,'seat:4':1};
     state.notes = {}; seedRingDemo(); state.notePicker='none'; state.noteQuery=''; state.notePage=0; state.noteTokenPage=0;
     state.sessions = structuredClone(seedSessions);
     state.drafts = {};
-    state.chatActive = 'public'; state.chatPages = {public:0}; state.latestSession = 'public';
+    state.chatActive = 'public'; state.latestSession = 'public'; chatRenderedSid=null;
+    state.chatScroll = {}; state.chatPinned = {}; state.chatShownCount = {}; state.chatNew = {};
     state.events = sampleEvents(state.count);
+    syncDeathsFromEvents();
     renderCorner('absent'); renderCorner('legend');
     $('#recapList').innerHTML = state.events.map(evRow).join('');
     $('#recapList').scrollTop = 0;
@@ -1638,7 +1778,7 @@ body:has(.recap.open) #gearBtn{top:8px;right:18px}
 
   /* ---------- 互斥 / HUD ---------- */
   function closeAll(except){
-    if(except!=='chat' && state.chatOpen){ state.chatOpen = false; renderChat(); renderChatMini(); }
+    if(except!=='chat' && state.chatOpen) closeChat(false);
     if(except!=='recap' && state.recapOpen) setRecapOpen(false);
     if(except!=='note' && state.noteSeat!==null){ state.noteSeat = null; state.notePicker='none'; renderRing(); renderNotes(); }
     if(except!=='menu' && window.BotCMenu && window.BotCMenu.isOpen && window.BotCMenu.isOpen()) window.BotCMenu.close(false);
@@ -1753,12 +1893,27 @@ body:has(.recap.open) #gearBtn{top:8px;right:18px}
   $('#chatSide').addEventListener('click', e=>{
     const b = e.target.closest('[data-sess]'); if(!b) return;
     const sid = b.dataset.sess;
-    state.chatActive = sid; state.unread[sid] = 0;
+    if(state.chatActive!==sid){
+      captureChatScroll();
+      state.chatActive = sid; state.unread[sid] = 0;
+    }
     renderChat(); renderChatMini();
-    $('#chatInput').focus();
+    (sid==='st'?chatMsgsEl:$('#chatInput')).focus({preventScroll:true});
   });
-  $('#chatPrev').addEventListener('click', ()=>{ state.chatPages[state.chatActive] = Math.max(0, (state.chatPages[state.chatActive]||0)-1); renderChat(); });
-  $('#chatNext').addEventListener('click', ()=>{ state.chatPages[state.chatActive] = Math.min(currentChatPages.length-1, (state.chatPages[state.chatActive]||0)+1); renderChat(); });
+  chatMsgsEl.addEventListener('scroll', ()=>{
+    const sid=state.chatActive; if(!state.chatOpen || chatRenderedSid!==sid) return;
+    state.chatScroll[sid]=chatMsgsEl.scrollTop;
+    state.chatPinned[sid]=chatAtBottom();
+    if(state.chatPinned[sid]) state.chatNew[sid]=0;
+    syncChatJump(sid);
+  },{passive:true});
+  $('#chatJump').addEventListener('click', ()=>{
+    const sid=state.chatActive;
+    state.chatPinned[sid]=true; state.chatNew[sid]=0;
+    chatMsgsEl.scrollTop=chatMsgsEl.scrollHeight;
+    state.chatScroll[sid]=chatMsgsEl.scrollTop;
+    syncChatJump(sid);
+  });
   $('#chatInput').addEventListener('input', e=>{ state.drafts[state.chatActive] = e.target.value; });
   $('#chatInput').addEventListener('keydown', e=>{ if(e.key==='Escape'){ e.stopPropagation(); closeChat(true); } });
   $('#chatForm').addEventListener('submit', e=>{
@@ -1769,11 +1924,22 @@ body:has(.recap.open) #gearBtn{top:8px;right:18px}
     state.sessions[sid].messages.push({who:'我', text, mine:true});
     state.latestSession = sid;
     state.drafts[sid] = '';
-    delete state.chatPages[sid];
+    chatMsgsEl.scrollTop=chatMsgsEl.scrollHeight;
     renderChat(); renderChatMini();
     $('#chatInput').focus();
   });
-
+  chatScrim.addEventListener('click',()=>closeChat(true));
+  $('#chatDemoMessage').addEventListener('click',()=>{
+    const sid=state.chatActive, session=state.sessions[sid];
+    session.messages.push({who:sid==='public'?'3 号':session.title,text:'新到的离线示例：先把这一条留在会话里。'});
+    state.latestSession=sid;
+    renderChat(); renderChatMini();
+  });
+  new ResizeObserver(()=>{
+    if(!state.chatOpen) return;
+    if(state.chatPinned[state.chatActive]!==false) chatMsgsEl.scrollTop=chatMsgsEl.scrollHeight;
+    syncChatJump(state.chatActive);
+  }).observe(chatMsgsEl);
 
   // 圆牌由点击（含原生键盘 Enter/空格）打开，悬停仅提示。
   ringEl.addEventListener('click', e=>{
@@ -1784,16 +1950,10 @@ body:has(.recap.open) #gearBtn{top:8px;right:18px}
 
   overlayRoot.addEventListener('click', e=>{
     if(e.target.closest('[data-close="note"]')){ closeNotes(true); return; }
-    const np = e.target.closest('[data-note-pager]');
-    if(np){
-      const k = np.dataset.notePager;
-      state[k] = Math.max(0, (state[k]||0) + Number(np.dataset.step));
-      renderNotes(); return;
-    }
     const picker = e.target.closest('[data-note-picker="role"]');
     if(picker){ state.notePicker = state.notePicker==='role' ? 'none' : 'role'; state.noteQuery=''; state.notePage=0; renderNotes(); const f=$('#noteSearch', overlayRoot); if(f) f.focus(); return; }
     const team = e.target.closest('[data-note-team]');
-    if(team){ state.noteTeam = team.dataset.noteTeam; state.noteQuery=''; state.notePage=0; renderNotes(); const f=$('[data-note-team="'+state.noteTeam+'"]', overlayRoot); if(f) f.focus(); return; }
+    if(team){ state.noteTeam = team.dataset.noteTeam; state.noteQuery=''; state.notePage=0; state.noteRoleScroll=0; state.noteTokenScroll=0; renderNotes(); const f=$('[data-note-team="'+state.noteTeam+'"]', overlayRoot); if(f) f.focus(); return; }
     const roleBtn = e.target.closest('[data-note-role]');
     if(roleBtn){ setGuessRole(state.noteSeat, roleBtn.dataset.noteRole); return; }
     const clearRole = e.target.closest('[data-note-role-clear]');
@@ -1810,7 +1970,7 @@ body:has(.recap.open) #gearBtn{top:8px;right:18px}
     }
   });
   overlayRoot.addEventListener('input', e=>{
-    if(e.target.id==='noteSearch'){ state.noteQuery = e.target.value; state.notePage=0; state.noteTokenPage=0; const pos = e.target.selectionStart; renderNotes(); const ni = $('#noteSearch'); if(ni){ ni.focus(); ni.setSelectionRange(pos,pos); } }
+    if(e.target.id==='noteSearch'){ state.noteQuery = e.target.value; state.notePage=0; state.noteTokenPage=0; state.noteRoleScroll=0; state.noteTokenScroll=0; const pos = e.target.selectionStart; renderNotes(); const ni = $('#noteSearch'); if(ni){ ni.focus(); ni.setSelectionRange(pos,pos); } }
   });
   overlayRoot.addEventListener('submit', e=>{
     if(e.target.id!=='noteForm') return;
@@ -1845,10 +2005,14 @@ body:has(.recap.open) #gearBtn{top:8px;right:18px}
   window.BotCPreview.noteAllReminders = noteAllReminders;
   window.BotCPreview.renderChat = renderChat;
   window.BotCPreview.renderChatMini = renderChatMini;
-  window.BotCPreview.evRow = evRow;
-  window.BotCPreview.renderRecapMini = renderRecapMini;
   window.BotCPreview.showSetup = showSetup;
   window.BotCPreview.startGame = startGame;
+  window.BotCPreview.renderRing = renderRing;
+  window.BotCPreview.addPublicEvent = addPublicEvent;
+  window.BotCPreview.updateNomination = updateNomination;
+  window.BotCPreview.seatName = demoSeatName;
+  window.BotCPreview.refreshCorners = ()=>{ renderCorner('absent'); renderCorner('legend'); updateHud(); };
+  window.BotCPreview.resetPublic = ()=>{ state.events=[]; state.dead={}; renderRecapTimeline(); renderRecapMini(); };
   showSetup();
 })();
 
@@ -2249,7 +2413,7 @@ body:has(.v4m-scrim.open) .hud{z-index:41}
 })();
 </script>
 <!-- BOTC-V5-PLAY:START -->
-<!-- BOTC-V5-FINAL-STORY v2: collapse-tab, no collision avoidance -->
+<!-- 玩家端待办与投票评审 -->
 <style id="botcV5PlayCss">
 /* ===== V5 final: 说书人中央待办 / 白天动作 / 提名投票 ===== */
 #playRoot{position:fixed;inset:0;z-index:12;pointer-events:none;font-family:var(--font);color:var(--text)}
@@ -2258,15 +2422,11 @@ body:has(#playRoot.play-voting) .ring-center,
 body:has(#playRoot.play-todo) .ring-center{visibility:hidden}
 #playCenter{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;gap:6px;pointer-events:none;transition:top .26s cubic-bezier(.2,.75,.25,1)}
 #playCenter>*{pointer-events:auto}
-.pc-phase{font-size:clamp(11px,1.45vh,14px);color:#c9b591;letter-spacing:.08em;text-shadow:0 1px 4px #000;line-height:1.2;margin-bottom:1px;white-space:nowrap}
-.pc-phase[hidden]{display:none!important}
 .pc-row{display:flex;gap:8px;align-items:center}
 .pc-btn{pointer-events:auto;height:32px;padding:0 16px;border-radius:16px;border:1px solid rgba(196,158,98,.55);background:linear-gradient(180deg,rgba(46,32,22,.92),rgba(20,14,10,.95));color:#ead6b0;font-size:13px;letter-spacing:.12em;cursor:pointer;box-shadow:0 4px 12px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,228,180,.06);white-space:nowrap;font-family:inherit;transition:background .15s,color .15s,border-color .15s}
 .pc-btn:hover,.pc-btn:focus-visible{background:linear-gradient(180deg,rgba(72,50,34,.95),rgba(34,23,16,.96));color:#fff0cd;border-color:rgba(232,190,126,.8);outline:none}
 .pc-btn.primary{border-color:rgba(220,179,112,.72);background:linear-gradient(180deg,#6d3329,#4a211c);color:#f7e7c7}
 .pc-btn.primary:hover{background:linear-gradient(180deg,#814034,#59271f)}
-.pc-receipt{height:26px;padding:0 12px;display:flex;align-items:center;border-radius:13px;background:rgba(20,14,10,.82);border:1px solid rgba(196,158,98,.34);color:#d9c4a0;font-size:12px;letter-spacing:.08em;animation:pcIn .18s ease-out both}
-@keyframes pcIn{from{opacity:0;transform:translateY(-3px)}to{opacity:1;transform:none}}
 .pc-pick{display:flex;align-items:center;gap:6px;padding:6px 8px;border-radius:19px;background:rgba(20,14,10,.86);border:1px solid rgba(196,158,98,.45);box-shadow:0 6px 16px rgba(0,0,0,.55)}
 .pc-lab{font-size:12px;color:#c9ad7e;letter-spacing:.08em;padding:0 4px 0 6px;white-space:nowrap}
 .pc-seat{width:30px;height:30px;padding:0;border-radius:50%;border:1px solid rgba(201,162,102,.55);background:radial-gradient(circle at 38% 32%,rgba(74,52,34,.95),rgba(30,21,15,.95));color:#f0dfbd;font-size:12px;cursor:pointer;font-family:inherit;font-variant-numeric:tabular-nums}
@@ -2310,12 +2470,6 @@ body:has(#playRoot.play-todo) .ring-center{visibility:hidden}
 .stt-done{display:inline-flex;align-items:center;gap:5px;font-size:12px;letter-spacing:.1em;color:#a9c9a4}
 .stt-done.off{color:#9d8867}
 .stt-reply{font-size:12px;line-height:1.45;color:#f0e2c8;padding:5px 8px;border:1px solid rgba(201,162,102,.32);border-radius:5px;background:rgba(52,36,25,.72)}
-.stt-compose{display:flex;align-items:center;gap:6px;min-width:0;border-top:1px solid rgba(196,158,98,.2);padding-top:7px}
-.stt-compose input{flex:1 1 auto;min-width:0;height:32px;padding:0 9px;border:1px solid rgba(190,153,97,.36);border-radius:5px;background:rgba(10,8,7,.72);color:#f0e1c5;font-size:12px;font-family:inherit}
-.stt-compose input::placeholder{color:#8d7c67}
-.stt-compose button{flex:0 0 32px;width:32px;height:32px;padding:0;border:1px solid rgba(196,158,98,.55);border-radius:5px;background:radial-gradient(circle at 40% 30%,#69402f,#382017 78%);color:#f5e1bc;cursor:pointer;display:flex;align-items:center;justify-content:center}
-.stt-compose button:hover{background:radial-gradient(circle at 40% 30%,#80503a,#43261b 78%)}
-.stt-compose button svg{width:15px;height:15px;display:block}
 #playRoot.play-voting .st-todo{display:none!important}
 /* 提名投票：中间只留提名信息、倒计时、支持 / 反对 */
 .vote-panel{display:flex;flex-direction:column;align-items:center;gap:8px;padding:12px 22px 14px;min-width:248px;background:linear-gradient(180deg,rgba(32,23,17,.86),rgba(14,10,8,.9));border:1px solid rgba(196,158,98,.5);border-radius:8px;box-shadow:0 14px 36px rgba(0,0,0,.62),inset 0 0 0 1px rgba(255,232,190,.04);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px)}
@@ -2326,8 +2480,6 @@ body:has(#playRoot.play-todo) .ring-center{visibility:hidden}
 .vp-clock{display:flex;width:16px;height:16px;opacity:.85}
 .vp-clock svg{display:block;width:16px;height:16px}
 .vp-num{font:700 26px/1 Georgia,"Times New Roman",serif;letter-spacing:.04em;font-variant-numeric:tabular-nums;text-shadow:0 1px 6px rgba(0,0,0,.6)}
-.vp-bar{width:170px;height:3px;border-radius:2px;background:rgba(255,255,255,.08);overflow:hidden}
-.vp-bar i{display:block;height:100%;background:linear-gradient(90deg,#e9c584,#c78f4c);border-radius:2px}
 .vp-actions{display:flex;gap:10px;margin-top:2px}
 .vp-btn{height:36px;min-width:92px;padding:0 16px;border-radius:4px;border:1px solid rgba(196,158,98,.5);background:linear-gradient(180deg,rgba(46,32,22,.94),rgba(20,14,10,.96));color:#ead6b0;font-size:14px;letter-spacing:.14em;cursor:pointer;font-family:inherit;display:inline-flex;align-items:center;justify-content:center;gap:5px;transition:background .15s,color .15s,border-color .15s}
 .vp-btn:hover:not(:disabled){background:linear-gradient(180deg,rgba(72,50,34,.95),rgba(34,23,16,.96));color:#fff0cd;border-color:rgba(232,190,126,.8)}
@@ -2369,558 +2521,395 @@ body:has(#playRoot.play-todo) .ring-center{visibility:hidden}
 .stc-ok:disabled{opacity:.4;cursor:default}
 .stc-done{display:inline-flex;align-items:center;gap:5px;font-size:12px;letter-spacing:.1em;color:#a9c9a4}
 .stc-done.off{color:#9d8867}
-#app.v4m-reduce-motion .st-todo,#app.v4m-reduce-motion .stt-tab,#app.v4m-reduce-motion .pc-receipt{animation:none!important}
+#app.v4m-reduce-motion .st-todo,#app.v4m-reduce-motion .stt-tab{animation:none!important}
 #app.v4m-reduce-motion #playCenter{transition:none!important}
-@media (prefers-reduced-motion:reduce){.st-todo,.stt-tab,.pc-receipt{animation:none!important}}
+@media (prefers-reduced-motion:reduce){.st-todo,.stt-tab{animation:none!important}}
 @media (max-width:760px){.st-todo{width:min(300px,calc(100vw - 24px));padding:8px 10px;gap:6px}.stt-ability{font-size:11px;line-height:1.45}.stt-opts{gap:4px}.vote-panel{min-width:200px;padding:10px 14px 12px}.vp-num{font-size:22px}.vp-btn{min-width:78px;padding:0 12px}}
+/* 待办与计票沿用同一桌面，不因状态变化重排座位。 */
+.st-todo{width:min(360px,calc(100vw - 24px));overflow:hidden;animation:none}
+.stt-title{flex:1;white-space:normal;overflow:visible}
+.st-candidates{display:flex;flex-wrap:wrap;align-content:flex-start;justify-content:flex-start;gap:6px;max-height:112px;overflow-x:hidden;overflow-y:auto;padding:4px 5px 5px 4px}
+.stt-opt,.stc-opt{flex:0 0 36px}
+.st-role-option{border:1px solid var(--panel-line);border-radius:15px;background:#302219;padding:4px 9px;font-size:12px;color:#f0dbc0;cursor:pointer;max-width:100%;overflow-wrap:anywhere}
+.st-role-option[aria-pressed="true"]{background:#64452d;border-color:#e8c381;color:#fff2d5}
+.stt-foot{flex:none;flex-wrap:wrap;justify-content:space-between}
+.stt-foot .st-clock{display:flex;gap:3px;align-items:center;color:#efd096;font-size:12px;font-variant-numeric:tabular-nums}
+.st-clock svg{width:15px;height:15px}
+.stt-skip{width:auto;padding:0 8px;font-size:12px}
+.st-controls{display:flex;gap:6px;align-items:center;margin-left:auto}
+.stt-ability,.stt-reply{overflow-wrap:anywhere}
+.st-text{padding:7px 9px;min-width:0;color:var(--text);background:#130d0a;border:1px solid var(--panel-line);border-radius:5px;font:inherit;font-size:13px}
+.stn-lines{display:flex;flex-direction:column;gap:5px;font-size:13px;line-height:1.5;color:#f2e3c9}
+.stn-lines p{margin:0;overflow-wrap:anywhere}
+.corner-panel[data-panel="absent"] .cp-item.cp-empty .cp-disc{border:1px dashed rgba(201,162,102,.35);border-radius:50%;background:transparent}
+#chatMsgs .bubble.st-card{width:min(350px,100%);max-width:100%}
+#chatMsgs .bubble.st-confirmed .who{color:#e8cba0}
+#playCenter.centered{left:var(--table-x,50%);top:var(--table-y,50%)}
+.vote-panel{width:min(330px,calc(100vw - 28px));min-width:0;padding:12px 13px;gap:7px;background:linear-gradient(180deg,#271c16f7,#130e0cf7);text-align:center}
+.vp-line{gap:6px;justify-content:center;flex-wrap:wrap;white-space:normal;font-size:14px}
+.vp-seat{height:auto;min-height:24px;min-width:0;padding:2px 7px;font-size:13px}
+.vp-votes{display:flex;align-items:baseline;gap:6px;width:100%;min-width:0;font-size:12px;color:#ddc39b}
+.vp-votes>span:first-child,.vp-votes>b{flex:none;white-space:nowrap}
+.vp-vote-list{min-width:0;flex:1;text-align:left;white-space:nowrap;overflow-x:auto;scrollbar-width:thin;color:#f7dfb1}
+.vp-words{width:100%;display:grid;gap:4px;text-align:left;margin:0;font-size:12px;line-height:1.45}
+.vp-words div{display:flex;align-items:baseline;gap:6px;padding:3px 5px;border-left:1px solid #8f714e;background:#ac7f4315}
+.vp-words dt{flex:none;color:#ddbd84}.vp-words dd{margin:0;overflow-wrap:anywhere}
+.vp-stage{font-size:12px;color:#ddc39b;letter-spacing:.04em}
+.vp-result{height:auto;min-height:26px;font-size:14px}
+.vp-actions{justify-content:center;flex-wrap:wrap;gap:5px}
+.vp-btn{height:28px;min-width:0;padding:0 9px;font-size:11px;letter-spacing:0}
+.vp-timer{font-size:12px;color:#e8cc9c}
+.vp-timer svg{width:15px;height:15px}
+.pc-pick{flex-wrap:wrap;width:min(340px,calc(100vw - 30px));justify-content:center}
+.pc-btn:disabled{opacity:.75;cursor:default}
+#voteDial{position:absolute;left:var(--table-x);top:var(--table-y);width:0;height:0;pointer-events:none}
+#voteNeedle{position:absolute;width:0;height:0;transform:rotate(var(--angle,0deg));transition:transform .46s cubic-bezier(.24,.64,.27,1)}
+#voteNeedle[data-snap]{transition:none}
+#voteNeedle svg{position:absolute;left:-10px;top:calc(-1 * var(--needle-length));width:20px;height:var(--needle-length);overflow:visible;filter:drop-shadow(0 0 6px #d39a54b0)}
+#app.v4m-reduce-motion #voteNeedle{transition:none}
+.ring .seat.tally-seat .token-btn{outline:2px solid #f7cd86;outline-offset:3px;box-shadow:0 0 14px #e4aa56aa}
+.demo-controls{position:absolute;top:75px;right:18px;max-width:calc(100vw - 28px);padding:8px 9px;border:1px dashed #b29060;border-radius:5px;background:#1c1511f7;color:#ddc39b;z-index:33;text-align:right;font-size:11px}
+.demo-controls>span{display:block;margin-bottom:5px}
+.demo-controls button{display:block;margin-left:auto}
+@media(max-width:760px){.st-todo{width:min(315px,calc(100vw - 24px))}.vote-panel{width:min(292px,calc(100vw - 28px))}.demo-controls{right:10px}.chat-head .demo-step{font-size:11px}}
 </style>
-<div id="playRoot" hidden data-story-build="final-collapse-v2">
+<div id="playRoot" hidden>
+  <div id="voteDial" hidden aria-hidden="true"><div id="voteNeedle"><svg viewBox="0 0 20 100" preserveAspectRatio="none"><path d="M10 0 18 9H12L10 100 8 9H2Z" fill="#d5a260" stroke="#fae0a4" stroke-width=".65" vector-effect="non-scaling-stroke"/></svg></div></div>
   <div id="playCenter"></div>
-  <button type="button" id="stTab" class="stt-tab" hidden aria-label="展开说书人待办" aria-expanded="false" title="展开说书人">
-    <span class="stt-tab-k">说书人</span><span class="stt-tab-dot" aria-hidden="true"></span>
-  </button>
+  <button type="button" id="stTab" class="stt-tab" hidden aria-label="展开说书人待办"><span class="stt-tab-k">说书人</span><span class="stt-tab-dot" aria-hidden="true"></span></button>
 </div>
+<aside id="demoControls" class="demo-controls" hidden aria-label="仅用于离线评审的场景控制"><span id="demoLabel"></span><button type="button" class="demo-step" id="demoAdvance" hidden></button></aside>
 <script>
 (() => {
   'use strict';
-  const P = window.BotCPreview;
-  if (!P || !P.state) return;
-  const state = P.state;
-  const $ = (s, r=document) => r.querySelector(s);
-  const $$ = (s, r=document) => Array.from(r.querySelectorAll(s));
-  const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  const ST = 'st';
-  const STORY_ROLE = '占卜师';
-  const STORY_TITLE = '占卜师 · 选择两名玩家';
-  const STORY_ABILITY = '每个夜晚，你要选择两名玩家：你会得知他们之中是否有恶魔。会有一名善良玩家始终被你的能力当作恶魔。';
-  const PROMPT_NEED = 2;
-  const VOTE_MS = 14000;
-  const YES_BY_TARGET = {2:[5],3:[2,4,5],4:[2,6],5:[2,4,6],6:[4],7:[2,3,5],8:[3,4],9:[2,5]};
-  const ICON_CLOCK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="8.2"/><path d="M12 7.4V12l3.2 2"/></svg>';
-  const BELL_INNER = '<path d="M5.5 17.5h13M7.2 17.5c0-5.2 1.2-9.3 4.8-9.3s4.8 4.1 4.8 9.3M12 8.2V5.8"/><circle cx="12" cy="4.6" r="1.1"/>';
-  const BELL_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+BELL_INNER+'</svg>';
-  const SEND_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12l15-7-4.5 14-3.2-5.6z"/><path d="M11.3 13.4L19 5"/></svg>';
-  const MODES = {night:'night', day:'day-private', 'day-private':'day-private', 'day-nominate':'day-nominate', nominate:'day-nominate', 'day-vote':'day-vote', vote:'day-vote'};
-  const ENTRY = (() => {
-    const q = new URLSearchParams(location.search);
-    const raw = (q.get('phase') || location.hash.replace(/^#/, '') || '').toLowerCase();
-    return MODES[raw] || null;
-  })();
+  const P = window.BotCPreview, state = P.state;
+  const $ = (s,r=document) => r.querySelector(s);
+  const esc = s => String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const query = new URLSearchParams(location.search);
+  const review = query.get('review');
+  const phases = {night:'night',day:'day-private','day-private':'day-private',nominate:'day-nominate','day-nominate':'day-nominate',vote:'day-vote','day-vote':'day-vote'};
+  const entry = review==='firstnight' ? 'firstnight' : review==='night' ? 'night' : review==='vote' ? 'day-vote' : phases[query.get('phase') || location.hash.slice(1)];
+  const root=$('#playRoot'), center=$('#playCenter'), stTab=$('#stTab'), dial=$('#voteDial'), needle=$('#voteNeedle'), controls=$('#demoControls');
+  const chat=$('#chat'), chatMsgs=$('#chatMsgs'), ring=$('#ring'), setup=$('#setupWrap');
+  const clock='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/></svg>';
+  const bell='<path d="M5.5 17.5h13M7.2 17.5c0-5.2 1.2-9.3 4.8-9.3s4.8 4.1 4.8 9.3M12 8.2V5.8"/><circle cx="12" cy="4.6" r="1.1"/>';
+  const svgBell='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">'+bell+'</svg>';
+  const play={active:false, phase:'night', day:2, night:2, todo:null, vote:null, collapsed:false, picker:false, stepIndex:0, seq:0, timer:0, privateDone:false, nominationDone:false, revived:false};
+  document.querySelector('#app').append(root, controls);
 
-  const root = $('#playRoot'), center = $('#playCenter'), stTab = $('#stTab');
-  document.getElementById('app').append(root);
-  const chatMsgs = $('#chatMsgs'), chatSide = $('#chatSide'), chatTitle = $('#chatTitle'), chatEl = $('#chat'), ringEl = $('#ring'), setupWrap = $('#setupWrap'), hudEl = $('#hud');
-  if (!root || !center || !stTab || !chatMsgs || !chatSide || !chatTitle || !chatEl || !ringEl || !setupWrap || !hudEl) return;
-
-  const play = { active:false, phase:'night', dayNo:2, nightNo:2, prompt:null, picking:false, vote:null, voteTimer:0, replyTimer:0, dawnTimer:0, receipt:'', receiptTimer:0, draft:'', reply:'', todoCollapsed:false };
-
-  function clearTimers(){
-    clearInterval(play.voteTimer); play.voteTimer = 0;
-    clearTimeout(play.replyTimer); play.replyTimer = 0;
-    clearTimeout(play.dawnTimer); play.dawnTimer = 0;
-    clearTimeout(play.receiptTimer); play.receiptTimer = 0;
+  const seatText = seat => seat+' 号 · '+P.seatName(seat);
+  const demoVotes = [
+    {by:8,to:6, statement:'他先说支持 2 号，后来又改口。我想听听原因。', response:'我听到新的线索才改主意，前后两次投票都能解释。', yes:[7,2], pass:false},
+    {by:4,to:3, statement:'我想请 3 号解释为什么两次给出的线索不一样。', response:'前一次是我的猜测，后来才拿到另一条公开线索。', yes:[4,6,7,8,2], pass:true}
+  ];
+  const longNames = ['洗衣妇','图书管理员','调查员','厨师','共情者','占卜师','送葬者','僧侣','守鸦人','贞洁者','猎手','士兵','镇长','管家','酒鬼','陌客','圣徒','投毒者','间谍','红唇女郎','男爵','小恶魔'];
+  const storySteps = [
+    {title:'第 1 项 · 选择一个角色', desc:'从剧本候选中选一个角色。操作与剩余时间留在候选区下方。', kind:'role', options:longNames, need:1, clock:'1:48', reply:'已收到你的角色选择。'},
+    {title:'第 2 项 · 私下陈述', desc:'用一句话写下你想补充的线索。草稿不会进入聊天记录。', kind:'text', clock:'1:16', reply:'已记录你的私下陈述。'},
+    {title:'第 3 项 · 选择一席或跳过', desc:'可选一席，也可直接跳过本项。', kind:'seat', need:1, skip:true, clock:'0:56', reply:'这一项结束，三项操作都可以回看。'}
+  ];
+  const liveSeats=()=>Array.from({length:state.count},(_,i)=>i+1).filter(s=>!state.dead[s]);
+  // 首夜身份告知离线样例：7 人及以上标准发放；内容只做演示，不按真实阵容推算。
+  const FIRST_NIGHT_DEMON_BLUFFS=['洗衣妇','僧侣','送葬者'];
+  const FIRST_NIGHT = {
+    minion:{label:'爪牙',title:'首夜 · 邪恶阵营告知',desc:'说书人只在首夜私下告诉本席；其余席位看不到这条。',lines:['你是爪牙。','恶魔坐在 '+5+' 号 · '+P.seatName(5)+'。']},
+    demon:{label:'恶魔',title:'首夜 · 邪恶阵营告知',desc:'说书人只在首夜私下告诉本席；其余席位看不到这条。',lines:['你是恶魔。','爪牙坐在 '+3+' 号 · '+P.seatName(3)+'。','今晚可用来诈称的三张不在场善良身份：'+FIRST_NIGHT_DEMON_BLUFFS.join('、')+'。']},
+  };
+  function startFirstNight(role){
+    const spec=FIRST_NIGHT[role]||FIRST_NIGHT.minion;
+    play.active=true; play.phase='night'; play.night=1; play.day=1; play.vote=null; play.picker=false; play.collapsed=false; play.todo=null;
+    state.absentRoles=role==='demon'?FIRST_NIGHT_DEMON_BLUFFS.slice():[];
+    state.corners.absent=role==='demon';
+    P.state.corners.absent=state.corners.absent;
+    P.state.absentRoles=state.absentRoles;
+    state.sessions.st={kind:'story', seat:0, title:'说书人', messages:[]};
+    const notice={...spec,kind:'notice',role,status:'notice',chosen:[],draft:'',replyText:''};
+    play.todo=notice;
+    state.sessions.st.messages.push({who:'说书人', text:notice.title, todo:notice});
+    state.unread.st=0;
+    if(P.resetPublic) P.resetPublic();
+    P.renderRing();
+    sync();
   }
-  function aliveSeats(){
-    const dead = new Set();
-    (state.events || []).forEach(e => { if (e.type === 'death') dead.add(e.seat); });
-    const out = [];
-    for (let s = 1; s <= state.count; s++) if (!dead.has(s)) out.push(s);
-    return out;
+
+  function appendStory(text, mine=false, action=false){
+    state.sessions.st.messages.push({who:mine?'我':'说书人', text, mine, action});
+    // 本席私密待办与回复不露在收起的通用对话预览中。
+    if(!mine && (!state.chatOpen || state.chatActive!=='st')) state.unread.st=(state.unread.st||0)+1;
   }
-  function syncChat(){
-    const active = document.activeElement;
-    const chatFocus = active && active.id === 'chatInput';
-    const selStart = chatFocus ? active.selectionStart : null;
-    const selEnd = chatFocus ? active.selectionEnd : null;
-    if (typeof P.renderChat === 'function') P.renderChat();
-    if (typeof P.renderChatMini === 'function') P.renderChatMini();
-    if (chatFocus){
-      const input = $('#chatInput');
-      if (input){ input.focus({preventScroll:true}); if (selStart != null) input.setSelectionRange(selStart, selEnd); }
+  function newTodo(spec){
+    const todo={...spec, chosen:[], draft:'', status:'pending', replyText:''};
+    play.todo=todo; play.collapsed=false;
+    state.sessions.st.messages.push({who:'说书人', text:todo.title, todo});
+    if(!state.chatOpen || state.chatActive!=='st') state.unread.st=(state.unread.st||0)+1;
+    sync();
+  }
+  function normalTodo(){
+    return {title:'占卜师 · 选择两名玩家', desc:'选择两名玩家，你会得知他们之中是否有恶魔。', kind:'seat', options:liveSeats().filter(s=>s!==1), need:2, clock:'1:40', reply:'查验结果：有恶魔。'};
+  }
+  function nextStory(){
+    if(play.stepIndex+1>=storySteps.length){
+      beginDay(); return;
+    }
+    const spec=storySteps[++play.stepIndex];
+    newTodo(spec.kind==='seat'?{...spec, options:liveSeats()}:spec);
+  }
+  function init(mode){
+    Object.assign(play,{active:true,phase:'night',day:2,night:2,todo:null,vote:null,collapsed:false,picker:false,stepIndex:0,seq:0,timer:0,privateDone:false,nominationDone:false,revived:false,executedSeat:null});
+    root.hidden=false;
+    state.sessions.st={kind:'story', seat:0, title:'说书人', messages:[]};
+    if(review==='firstnight'){ startFirstNight(play.firstRole||'minion'); return; }
+    if(review==='night'){
+      appendStory('这是本席说书人会话的第一条消息。');
+      for(let i=1;i<=10;i++) appendStory(i%2 ? '第 '+i+' 条离线示例：请留意你本席获准查看的信息。' : '第 '+i+' 条离线示例：收到，先保留这条记录。', i%2===0);
+      newTodo(storySteps[0]);
+    } else if(mode==='night') newTodo(normalTodo());
+    else {
+      play.phase=mode;
+      appendStory('上一项：选出两名玩家。');
+      appendStory('占卜师 · 选择两名玩家：2 号、5 号',true,true);
+      appendStory('查验结果：有恶魔。');
+      if(mode==='day-vote') startVote(review==='vote'?demoVotes[0]:{...demoVotes[0],by:1,to:3});
+      else sync();
     }
   }
-  function phaseText(){
-    if (play.phase === 'night') return '第 ' + play.nightNo + ' 夜';
-    const sub = play.phase === 'day-private' ? '私聊' : play.phase === 'day-nominate' ? '提名' : '投票';
-    return '第 ' + play.dayNo + ' 天 · ' + sub;
+  function beginDay(){
+    play.phase='day-private'; play.todo=null; play.collapsed=false;
+    P.addPublicEvent({type:'day',text:'第 '+play.day+' 天 白天'});
+    sync();
   }
-
-  /* ---------- 开桌 / 开桌后初始化 ---------- */
-  let entryUsed = false;
-  function initPlay(mode){
-    clearTimers();
-    play.active = true; play.phase = 'night'; play.dayNo = 2; play.nightNo = 2;
-    play.picking = false; play.vote = null; play.receipt = ''; play.draft = ''; play.reply = ''; play.todoCollapsed = false;
-    const prompt = { role:STORY_ROLE, title:STORY_TITLE, ability:STORY_ABILITY, need:PROMPT_NEED, chosen:[], status:'pending' };
-    play.prompt = prompt;
-    state.sessions[ST] = { kind:'private', seat:0, title:'说书人', messages:[{ who:'说书人', text:STORY_TITLE, st:prompt }] };
-    state.unread[ST] = 1;
-    state.chatPages[ST] = 0;
-    root.hidden = false;
-    if (mode === 'day-private' || mode === 'day-nominate' || mode === 'day-vote'){
-      confirmSilent();
-      play.phase = mode;
-      if (mode === 'day-vote') startVote(3);
+  function todoReady(t){return t.kind==='text' ? !!t.draft.trim() : t.chosen.length===t.need;}
+  function submitTodo(t,skip,origin){
+    if(t!==play.todo || t.status!=='pending' || !(skip ? t.skip : todoReady(t))) return;
+    const answer=skip?'跳过':t.kind==='text'?t.draft.trim():t.chosen.map(x=>t.kind==='seat'?x+' 号':x).join('、');
+    t.status='confirmed';
+    appendStory(t.title+'：'+answer,true,true);
+    t.replyText=t.reply;
+    appendStory(t.reply);
+    play.collapsed=false;
+    sync();
+    const status=$(origin==='center'?'#playCenter .st-status':'#chatMsgs .st-card:last-of-type .st-status');
+    status?.focus({preventScroll:true});
+    if(review!=='night') play.timer=setTimeout(beginDay,1700);
+  }
+  function todoBody(t, origin){
+    const pending=t===play.todo && t.status==='pending';
+    const id=origin==='center'?'stCenterInput':'stChatInput';
+    if(t.kind==='notice'){
+      return '<p class="stt-ability">'+esc(t.desc)+'</p><div class="stn-lines">'+t.lines.map(x=>'<p>'+esc(x)+'</p>').join('')+'</div><div class="stt-foot"><span class="stt-count">只给本席 · 不用提交</span></div>';
     }
-    renderCenter(); syncStateText(); syncUrgent(); syncChat();
-  }
-  function confirmSilent(){
-    const p = play.prompt; if (!p) return;
-    p.chosen = [2, 5]; p.status = 'expired';
-    const msgs = state.sessions[ST].messages;
-    msgs.push({ who:'我', text:'2 号、5 号', mine:true });
-    msgs.push({ who:'说书人', text:'查验结果：有恶魔。' });
-    state.unread[ST] = 0;
-  }
-  function teardown(){
-    clearTimers();
-    play.active = false; play.phase = 'night'; play.prompt = null; play.vote = null; play.picking = false; play.receipt = ''; play.draft = ''; play.reply = '';
-    center.innerHTML = ''; center.style.top = ''; root.hidden = true; if (stTab) stTab.hidden = true;
-    root.classList.remove('play-voting','play-todo');
-    chatEl.classList.remove('st-urgent');
-    syncStateText();
-  }
-  function checkGame(){
-    const inGame = setupWrap.classList.contains('hidden') && !hudEl.classList.contains('hidden');
-    if (inGame && !play.active){
-      const mode = (!entryUsed && ENTRY) ? ENTRY : 'night';
-      entryUsed = true;
-      initPlay(mode);
-    } else if (!inGame && play.active){ teardown(); }
-  }
-  if (ENTRY) requestAnimationFrame(() => { if (!play.active && typeof P.startGame === 'function') P.startGame(); });
-
-  /* ---------- 说书人待办：中央卡片 + 会话卡（同一状态） ---------- */
-  function syncUrgent(){
-    const p = play.prompt;
-    const pending = play.active && !!p && p.status === 'pending';
-    if (play.active) chatEl.classList.toggle('st-urgent', pending);
-    if (play.active) renderCenter(); else centerPos();
-  }
-  function openSt(){
-    if (!play.active) return;
-    if (state.chatOpen){
-      const tab = chatSide.querySelector('[data-sess="' + ST + '"]');
-      if (tab && state.chatActive !== ST) tab.click(); else syncUrgent();
-    } else {
-      state.chatActive = ST; state.unread[ST] = 0;
-      P.openChat();
-      syncUrgent();
+    let body='';
+    if(pending && t.kind==='text') body='<input id="'+id+'" class="st-text" data-st-input maxlength="120" aria-label="私下陈述" placeholder="输入私下陈述" value="'+esc(t.draft)+'">';
+    else if(pending){
+      const ns=origin==='center'?'stt':'stc';
+      body='<div class="st-candidates" tabindex="0" role="region" aria-label="候选，上下滚动">'+t.options.map((x,i)=>{
+        const on=t.chosen.includes(x);
+        return '<button type="button" class="'+(t.kind==='seat'?ns+'-opt'+(on?' on':''):'st-role-option')+'" data-st-opt="'+i+'" aria-pressed="'+on+'" aria-label="'+esc(t.kind==='seat'?x+' 号':x)+'">'+(t.kind==='seat'?'<svg viewBox="0 0 120 120" aria-hidden="true"><use href="#disc"/></svg><span class="'+ns+'-num">'+x+'</span>':esc(x))+'</button>';
+      }).join('')+'</div>';
     }
+    const foot=pending?'<span class="st-clock" aria-label="示例剩余时间 '+t.clock+'">'+clock+' '+t.clock+'</span><span class="st-controls">'+(t.kind==='text'?'':'<span class="stt-count" data-st-count>已选 '+t.chosen.length+'/'+t.need+'</span>')+(t.skip?'<button type="button" class="stt-x stt-skip" data-st-skip>跳过</button>':'')+'<button type="button" class="stt-ok" data-st-confirm'+(todoReady(t)?'':' disabled')+'>确认</button></span>':'<span class="stt-done st-status" tabindex="-1" role="status">已确认 ✓</span>';
+    return (pending?'<p class="stt-ability">'+esc(t.desc)+'</p>':'')+body+'<div class="stt-foot">'+foot+'</div>';
   }
-
-  function confirmPrompt(origin){
-    const p = play.prompt; if (!p || p.status !== 'pending' || p.chosen.length < p.need) return;
-    p.status = 'confirmed';
-    const msgs = state.sessions[ST].messages;
-    const text = p.chosen.slice().sort((a, b) => a - b).map(s => s + ' 号').join('、');
-    msgs.push({ who:'我', text, mine:true });
-    state.unread[ST] = 0;
-    syncUrgent(); syncChat();
-    if (origin === 'center') renderCenter('.st-todo'); else renderCenter();
-    clearTimeout(play.replyTimer);
-    play.replyTimer = setTimeout(() => {
-      play.reply = '查验结果：有恶魔。';
-      msgs.push({ who:'说书人', text:play.reply });
-      play.todoCollapsed = false;
-      syncChat(); renderCenter();
-      clearTimeout(play.dawnTimer);
-      play.dawnTimer = setTimeout(goDay, 1400);
-    }, 1200);
-  }
-  function goDay(){
-    if (!play.active || play.phase !== 'night') return;
-    expirePrompt();
-    play.phase = 'day-private';
-    renderCenter(); syncUrgent(); syncChat();
-  }
-  function expirePrompt(){
-    const p = play.prompt; if (!p || p.status !== 'pending') return;
-    p.status = 'expired';
-    syncUrgent(); syncChat();
-  }
-  function pickOpt(s, origin){
-    const p = play.prompt; if (!p || p.status !== 'pending') return;
-    const i = p.chosen.indexOf(s);
-    if (i >= 0) p.chosen.splice(i, 1);
-    else { if (p.chosen.length >= p.need) p.chosen.shift(); p.chosen.push(s); }
-    syncChat();
-    if (origin === 'chat'){
-      renderCenter();
-      requestAnimationFrame(() => { const b = chatMsgs.querySelector('[data-st-opt="' + s + '"]'); if (b) b.focus({preventScroll:true}); });
-    } else {
-      renderCenter('[data-st-opt="' + s + '"]');
-    }
-  }
-  chatMsgs.addEventListener('click', e => {
-    const opt = e.target.closest('[data-st-opt]');
-    if (opt && !opt.disabled){ pickOpt(Number(opt.dataset.stOpt), 'chat'); return; }
-    const ok = e.target.closest('[data-st-confirm]');
-    if (ok && !ok.disabled) confirmPrompt('chat');
-  });
-  function decorateMsgs(){
-    if (state.chatActive !== ST) return;
-    const st = state.sessions[ST]; if (!st) return;
-    Array.from(chatMsgs.children).forEach(el => {
-      if (!el.classList || !el.classList.contains('bubble') || el.classList.contains('st-card')) return;
-      const who = el.querySelector('.who'); const txt = el.querySelector('.txt');
-      if (!who || !txt || who.textContent !== '说书人') return;
-      const m = st.messages.find(x => x.st && x.who === '说书人' && x.text === txt.textContent);
-      if (!m){ el.classList.add('st-msg'); return; }
-      renderPromptCard(el, m);
-    });
-  }
-  function renderPromptCard(el, m){
-    const p = m.st;
-    el.classList.add('st-card');
-    el.tabIndex = -1;
-    const cands = aliveSeats().filter(s => s !== 1);
-    const locked = p.status !== 'pending';
-    const cards = cands.map(s => {
-      const on = p.chosen.indexOf(s) >= 0;
-      return '<button type="button" class="stc-opt' + (on ? ' on' : '') + '" data-st-opt="' + s + '" aria-pressed="' + on + '" aria-label="' + s + ' 号"' + (locked ? ' disabled' : '') + '>'
-        + '<svg viewBox="0 0 120 120" aria-hidden="true"><use href="#disc"/></svg>'
-        + '<span class="stc-num">' + s + '</span>'
-        + (on ? '<span class="stc-chk" aria-hidden="true">✓</span>' : '')
-        + '</button>';
-    }).join('');
-    let foot;
-    if (p.status === 'pending') foot = '<button type="button" class="stc-ok" data-st-confirm' + (p.chosen.length >= p.need ? '' : ' disabled') + '>确认</button>';
-    else if (p.status === 'confirmed') foot = '<span class="stc-done">已收到 ✓</span>';
-    else foot = '<span class="stc-done off">已失效</span>';
-    el.innerHTML = '<div class="stc-head"><span class="who">说书人</span></div>'
-      + '<div class="stc-title">' + esc(m.text) + '</div>'
-      + '<p class="stc-ability">' + esc(p.ability || STORY_ABILITY) + '</p>'
-      + '<div class="stc-opts">' + cards + '</div>'
-      + '<div class="stc-foot">' + foot + '</div>';
-  }
-
-  /* ---------- 中央待办卡 ---------- */
+  P.storyMessage = m => {
+    if(!m.todo) return '<div class="bubble '+(m.mine?'mine':'st-msg')+(m.action?' st-confirmed':'')+'"><span class="who">'+(m.action?'我 · 已确认':esc(m.who))+'</span><span class="txt">'+esc(m.text)+'</span></div>';
+    return '<section class="bubble st-card"><div class="stc-head"><span class="who">说书人</span></div><div class="stc-title">'+esc(m.todo.title)+'</div>'+todoBody(m.todo,'chat')+'</section>';
+  };
   function todoHtml(){
-    const p = play.prompt;
-    const cands = aliveSeats().filter(s => s !== 1);
-    const locked = p.status !== 'pending';
-    const cards = cands.map(s => {
-      const on = p.chosen.indexOf(s) >= 0;
-      return '<button type="button" class="stt-opt' + (on ? ' on' : '') + '" data-st-opt="' + s + '" aria-pressed="' + on + '" aria-label="' + s + ' 号"' + (locked ? ' disabled' : '') + '>'
-        + '<svg viewBox="0 0 120 120" aria-hidden="true"><use href="#disc"/></svg>'
-        + '<span class="stt-num">' + s + '</span>'
-        + (on ? '<span class="stt-chk" aria-hidden="true">✓</span>' : '')
-        + '</button>';
-    }).join('');
-    let foot;
-    if (p.status === 'pending') foot = '<span class="stt-count">已选 ' + p.chosen.length + '/' + p.need + '</span><button type="button" class="stt-ok" data-st-confirm' + (p.chosen.length >= p.need ? '' : ' disabled') + '>确认</button>';
-    else if (p.status === 'confirmed') foot = '<span class="stt-done">已收到 ✓</span>';
-    else foot = '<span class="stt-done off">已失效</span>';
-    const reply = p.status === 'confirmed' && play.reply ? '<div class="stt-reply">' + esc(play.reply) + '</div>' : '';
-    return '<section class="st-todo" tabindex="-1" role="region" aria-label="说书人待办">'
-      + '<div class="stt-head"><span class="stt-k">' + BELL_SVG + '说书人</span><span class="stt-title">' + esc(p.title || STORY_TITLE) + '</span><button type="button" class="stt-x" data-st-collapse aria-label="收起说书人" title="收起说书人">‹</button></div>'
-      + '<p class="stt-ability">' + esc(p.ability || STORY_ABILITY) + '</p>'
-      + '<div class="stt-opts" role="group" aria-label="选择两名玩家">' + cards + '</div>'
-      + '<div class="stt-foot">' + foot + '</div>'
-      + reply
-      + '<form class="stt-compose" data-st-compose><input id="stCenterInput" data-st-input type="text" maxlength="120" autocomplete="off" placeholder="给说书人发消息" aria-label="给说书人发消息" value="' + esc(play.draft) + '"><button type="submit" aria-label="发送">' + SEND_SVG + '</button></form>'
-      + '</section>';
+    const t=play.todo;
+    return '<section class="st-todo" tabindex="-1" aria-label="说书人待办"><div class="stt-head"><span class="stt-k">'+svgBell+'说书人</span><strong class="stt-title">'+esc(t.title)+'</strong><button type="button" class="stt-x" data-st-collapse aria-label="收起说书人待办">‹</button></div>'+todoBody(t,'center')+(t.replyText?'<div class="stt-reply">'+esc(t.replyText)+'</div>':'')+'</section>';
   }
-  function panelOpen(){
-    if (state.chatOpen || state.recapOpen || state.noteSeat !== null) return true;
-    if (window.BotCMenu && window.BotCMenu.isOpen && window.BotCMenu.isOpen()) return true;
-    return false;
+  function clickTodo(e,origin){
+    const t=play.todo;
+    if(!t || t.status!=='pending') return;
+    const opt=e.target.closest('[data-st-opt]');
+    if(opt){
+      const item=t.options[Number(opt.dataset.stOpt)], prev=t.chosen.indexOf(item);
+      if(prev>=0) t.chosen.splice(prev,1);
+      else {if(t.chosen.length===t.need) t.chosen.shift(); t.chosen.push(item);}
+      const scope=origin==='center'?center:chatMsgs;
+      // 就地更新本卡，避免重绘抢走候选区的滚动与焦点。
+      for(const b of scope.querySelectorAll('[data-st-opt]')){
+        const on=t.chosen.includes(t.options[Number(b.dataset.stOpt)]);
+        b.setAttribute('aria-pressed',String(on)); b.classList.toggle('on',on);
+      }
+      $('[data-st-count]',scope).textContent='已选 '+t.chosen.length+'/'+t.need;
+      $('[data-st-confirm]',scope).disabled=!todoReady(t);
+    } else if(e.target.closest('[data-st-confirm],[data-st-skip]')) submitTodo(t,!!e.target.closest('[data-st-skip]'),origin);
   }
-  function todoActive(){
-    return play.active && play.phase === 'night' && !!play.prompt;
-  }
-  function syncTodoVisibility(){
-    const hide = panelOpen();
-    const card = $('.st-todo', center);
-    if (card){ card.hidden = hide; card.inert = hide; }
-    if (stTab){
-      const show = todoActive() && play.todoCollapsed && !hide;
-      stTab.hidden = !show;
-      stTab.inert = !show;
-      stTab.setAttribute('aria-expanded', 'false');
-      const dot = $('.stt-tab-dot', stTab);
-      if (dot) dot.hidden = !(play.prompt && play.prompt.status === 'pending');
+  function inputTodo(e,scope){
+    if(!e.target.matches('[data-st-input]')) return;
+    play.todo.draft=e.target.value;
+    // 中央卡片与说书人会话共用同一草稿：改任意一处，另一处输入框与确认状态立即跟上。
+    for(const root of [center,chatMsgs]){
+      for(const input of root.querySelectorAll('[data-st-input]')) if(input!==e.target && input.value!==e.target.value) input.value=e.target.value;
+      const ok=$('[data-st-confirm]',root); if(ok) ok.disabled=!todoReady(play.todo);
     }
-    const phase = $('.pc-phase', center);
-    if (phase) phase.hidden = hide;
   }
-  function collapseTodo(){
-    if (!todoActive() || play.todoCollapsed) return;
-    const input = $('#stCenterInput');
-    if (input) play.draft = input.value;
-    play.todoCollapsed = true;
-    renderCenter();
-    if (stTab && !stTab.hidden) stTab.focus({preventScroll:true});
-  }
-  function expandTodo(){
-    if (!todoActive() || !play.todoCollapsed) return;
-    play.todoCollapsed = false;
-    renderCenter();
-    const card = $('.st-todo', center);
-    if (card) card.focus({preventScroll:true});
-  }
-  if (stTab) stTab.addEventListener('click', expandTodo);
-  function sendStFromCenter(){
-    const input = $('#stCenterInput');
-    const text = (input ? input.value : play.draft).trim();
-    if (!text) return;
-    const st = state.sessions[ST]; if (!st) return;
-    st.messages.push({ who:'我', text, mine:true });
-    state.latestSession = ST;
-    state.drafts[ST] = '';
-    play.draft = '';
-    delete state.chatPages[ST];
-    state.unread[ST] = 0;
-    syncChat(); renderCenter('#stCenterInput');
-  }
-  center.addEventListener('input', e => {
-    if (e.target.id !== 'stCenterInput') return;
-    play.draft = e.target.value;
-    state.drafts[ST] = e.target.value;
-  });
-  center.addEventListener('submit', e => {
-    if (!e.target.matches('[data-st-compose]')) return;
-    e.preventDefault(); sendStFromCenter();
-  });
+  center.addEventListener('input',e=>inputTodo(e,center));
+  chatMsgs.addEventListener('input',e=>inputTodo(e,chatMsgs));
+  for(const root of [center,chatMsgs]) root.addEventListener('focusin',e=>{ if(e.target.matches('[data-st-input]') && e.target.value!==play.todo.draft) e.target.value=play.todo.draft; });
+  chatMsgs.addEventListener('click',e=>clickTodo(e,'chat'));
 
-  /* ---------- 中心：阶段文字 / 白天动作 / 提名投票 ---------- */
-  function centerPos(){
-    const h0 = center.offsetHeight || 0;
-    const card = $('.st-todo', center);
-    if (card){
-      /* 中央待办默认居中展开；允许覆盖圆牌，不做避障或自动选位。 */
-      center.style.left = '50%';
-      center.style.top = '50%';
-      return;
-    }
-    center.style.left = '50%';
-    if (state.chatOpen){ center.style.top = Math.round(innerHeight * 0.4 - 10 - h0 / 2) + 'px'; return; }
-    let top = innerHeight * 0.5 + 44 + h0 / 2;
-    const mark = ringEl.querySelector('.script-mark');
-    if (mark){ const r = mark.getBoundingClientRect(); if (r.height) top = r.bottom + 10 + h0 / 2; }
-    center.style.top = Math.round(top) + 'px';
+  function startVote(spec){
+    clearTimeout(play.timer);
+    play.phase='day-vote'; play.picker=false;
+    const event={type:'nomination',id:'preview-'+(++play.seq),by:spec.by,to:spec.to,stage:'statement',yes:[]};
+    const order=Array.from({length:state.count},(_,i)=>((event.to+i)%state.count)+1);
+    play.vote={event,spec,order,index:0,intent:null,confirmed:false};
+    P.addPublicEvent(event); sync(); autoStep();
   }
-  function renderCenter(focusSel){
-    if (!play.active){ center.innerHTML = ''; center.style.top = ''; root.classList.remove('play-voting','play-todo'); return; }
-    const active = document.activeElement;
-    let restore = null;
-    if (active && center.contains(active)){
-      if (active.id) restore = { id:active.id, start:active.selectionStart, end:active.selectionEnd };
-      else if (active.dataset && active.dataset.stOpt) restore = { opt:active.dataset.stOpt };
-    }
-    const voting = play.phase === 'day-vote' && !!play.vote;
-    const todo = !voting && play.phase === 'night' && !!play.prompt;
-    const collapsed = todo && play.todoCollapsed;
-    root.classList.toggle('play-voting', voting);
-    root.classList.toggle('play-todo', todo && !collapsed);
-    let html = '';
-    if (voting){
-      html = voteHtml();
-    } else if (todo && !collapsed){
-      html = todoHtml();
-    } else if (todo && collapsed){
-      html = '';
-    } else if (play.phase === 'day-private'){
-      html = '<div class="pc-row"><button type="button" class="pc-btn" id="playGiveupPrivate" data-play="giveup-private">放弃私聊</button></div>';
-    } else if (play.phase === 'day-nominate'){
-      if (play.picking) html = pickerHtml();
-      else html = '<div class="pc-row"><button type="button" class="pc-btn primary" id="playNominate" data-play="nominate">发起提名</button><button type="button" class="pc-btn" id="playGiveupNominate" data-play="giveup-nominate">放弃提名</button></div>';
-    }
-    if (play.receipt) html += '<div class="pc-receipt" role="status">' + esc(play.receipt) + '</div>';
-    const phase = (voting || todo || (state.chatOpen && !html)) ? '' : '<div class="pc-phase">' + esc(phaseText()) + '</div>';
-    center.innerHTML = phase + html;
-    if (focusSel){
-      const f = $(focusSel, center); if (f) f.focus({preventScroll:true});
-    } else if (restore && restore.id){
-      const f = document.getElementById(restore.id);
-      if (f){ f.focus({preventScroll:true}); if (restore.start != null && f.setSelectionRange) f.setSelectionRange(restore.start, restore.end); }
-    } else if (restore && restore.opt){
-      const f = center.querySelector('[data-st-opt="' + restore.opt + '"]'); if (f) f.focus({preventScroll:true});
-    }
-    centerPos();
-    syncTodoVisibility();
+  function autoStep(){
+    if(review==='vote') return;
+    clearTimeout(play.timer);
+    const delay=play.vote.event.stage==='tally'?1750:2100;
+    play.timer=setTimeout(advanceVote,delay);
   }
-  function pickerHtml(){
-    const cands = aliveSeats().filter(s => s !== 1);
-    return '<div class="pc-pick" role="group" aria-label="提名对象"><span class="pc-lab">提名</span>'
-      + cands.map(s => '<button type="button" class="pc-seat" data-pick="' + s + '" title="' + s + ' 号">' + s + '</button>').join('')
-      + '<button type="button" class="pc-x" data-play="pick-cancel" aria-label="取消">×</button></div>';
+  function advanceVote(){
+    const v=play.vote, ev=v.event, spec=v.spec;
+    if(ev.stage==='statement') P.updateNomination(ev.id,{statement:spec.statement,stage:'response'});
+    else if(ev.stage==='response') P.updateNomination(ev.id,{response:spec.response,stage:'tally'});
+    else if(ev.stage==='tally'){
+      const seat=v.order[v.index++];
+      const supported=seat===1 ? v.confirmed && v.intent==='yes' : spec.yes.includes(seat);
+      const yes=supported && !state.dead[seat] ? [...ev.yes,seat] : ev.yes;
+      P.updateNomination(ev.id,v.index===v.order.length?{yes,stage:'settled',pass:spec.pass}:{yes});
+    } else if(ev.stage==='settled'){
+      if(review==='vote' && ev.pass){
+        P.updateNomination(ev.id,{executed:true});
+        P.addPublicEvent({type:'death',seat:ev.to});
+        play.night=play.day; play.phase='night'; play.todo=null;
+        P.addPublicEvent({type:'night',text:'第 '+play.night+' 夜 · 处决后直接入夜'});
+        play.executedSeat=ev.to; play.vote=null;
+        sync(); return;
+      }
+      if(review==='vote'){
+        P.addPublicEvent({type:'giveup-nomination',seat:2});
+        startVote(demoVotes[1]); return;
+      }
+      play.vote=null; play.phase='day-nominate'; sync(); return;
+    }
+    sync(); autoStep();
   }
   function voteHtml(){
-    const v = play.vote; if (!v) return '';
-    const left = Math.max(0, v.endsAt - Date.now());
-    const mm = '0:' + String(Math.ceil(left / 1000)).padStart(2, '0');
-    const pct = Math.max(0, Math.min(100, left / v.duration * 100));
-    let actions;
-    if (v.result){
-      actions = '<div class="vp-result ' + (v.result.pass ? 'pass' : 'fail') + '">' + v.result.yes + ' 票 · ' + (v.result.pass ? '过半处决' : '未过半') + '</div>';
-    } else {
-      const my = v.myVote;
-      actions = '<div class="vp-actions">'
-        + '<button type="button" class="vp-btn yes' + (my === 'yes' ? ' on' : '') + '" data-vote="yes"' + (my ? ' disabled' : '') + '>支持' + (my === 'yes' ? '<span class="vp-tick" aria-hidden="true">✓</span>' : '') + '</button>'
-        + '<button type="button" class="vp-btn no' + (my === 'no' ? ' on' : '') + '" data-vote="no"' + (my ? ' disabled' : '') + '>反对' + (my === 'no' ? '<span class="vp-tick" aria-hidden="true">✓</span>' : '') + '</button>'
-        + '</div>';
-    }
-    return '<div class="vote-panel" role="group" aria-label="提名投票">'
-      + '<div class="vp-line"><span class="vp-seat">' + v.by + ' 号</span><span class="vp-word">提名</span><span class="vp-seat">' + v.to + ' 号</span></div>'
-      + '<div class="vp-timer"><span class="vp-clock" aria-hidden="true">' + ICON_CLOCK + '</span><span class="vp-num">' + mm + '</span></div>'
-      + '<div class="vp-bar" aria-hidden="true"><i style="width:' + pct.toFixed(1) + '%"></i></div>'
-      + actions + '</div>';
+    const v=play.vote, e=v.event, stage=e.stage, seat=stage==='tally'?v.order[v.index]:null;
+    const line='<div class="vp-line"><span class="vp-seat">'+esc(seatText(e.by))+'</span><span class="vp-word">提名</span><span class="vp-seat">'+esc(seatText(e.to))+'</span></div>';
+    const yes=stage==='tally'||stage==='settled'?'<div class="vp-votes"><span>公开赞成</span><span class="vp-vote-list" tabindex="0">'+(e.yes.length?e.yes.map(x=>x+' 号').join('、'):'—')+'</span><b>'+e.yes.length+' 票</b></div>':'';
+    const words='<dl class="vp-words">'+(e.statement?'<div><dt>陈述</dt><dd>'+esc(e.statement)+'</dd></div>':'')+(e.response?'<div><dt>回应</dt><dd>'+esc(e.response)+'</dd></div>':'')+'</dl>';
+    const status=stage==='settled'?'<div class="vp-result '+(e.pass?'pass':'fail')+'">'+(e.pass?'通过提名 · 尚未执行处决':'本次提名未通过')+'</div>':stage==='tally'?'<div class="vp-stage">正在计票：'+esc(seatText(seat))+'</div><div class="vp-timer">'+clock+' 剩余 0:'+String(v.order.length-v.index).padStart(2,'0')+'</div>':'<div class="vp-stage">'+(stage==='statement'?'等待提名方公开陈述':'等待被提名方公开回应')+'</div>';
+    const actions=seat ? '<div class="vp-actions"><button type="button" class="vp-btn yes'+(v.intent==='yes'?' on':'')+'" data-intent="yes" aria-pressed="'+(v.intent==='yes')+'"'+(v.confirmed?' disabled':'')+'>赞成意向</button><button type="button" class="vp-btn'+(v.intent==='no'?' on':'')+'" data-intent="no" aria-pressed="'+(v.intent==='no')+'"'+(v.confirmed?' disabled':'')+'>不赞成意向</button><button type="button" class="vp-btn" data-vote-confirm'+(seat===1 && v.intent && !v.confirmed?'':' disabled')+'>'+(v.confirmed?'本席已确认 ✓':'确认本席投票')+'</button></div>':'';
+    return '<section class="vote-panel" aria-label="公开提名" aria-live="polite">'+line+yes+words+status+actions+'</section>';
   }
-  function onAction(a){
-    if (!play.active) return;
-    if (a === 'giveup-private'){
-      if (play.phase !== 'day-private') return;
-      play.phase = 'day-nominate';
-      flashReceipt('已放弃私聊');
-      return;
-    }
-    if (a === 'giveup-nominate'){
-      if (play.phase !== 'day-nominate' || play.picking) return;
-      play.phase = 'night'; play.nightNo = play.dayNo + 1;
-      flashReceipt('已放弃提名');
-      return;
-    }
-    if (a === 'nominate'){ if (play.phase === 'day-nominate'){ play.picking = true; renderCenter(); } return; }
-    if (a === 'pick-cancel'){ play.picking = false; renderCenter(); return; }
+  function markDial(){
+    const layout=window.BotCRing.layout(), v=play.vote;
+    if(!layout) return;
+    root.style.setProperty('--table-x',layout.cx+'px'); root.style.setProperty('--table-y',layout.cy+'px');
+    root.style.setProperty('--needle-length',Math.max(26,layout.R-layout.T/2-6)+'px');
+    const ready=v && v.event.stage==='tally';
+    const seat=ready?v.order[v.index]:0;
+    for(const el of ring.querySelectorAll('.tally-seat')) el.classList.remove('tally-seat');
+    dial.hidden=!ready;
+    if(!ready) return;
+    const next=(v.order[0]-1+v.index)*360/state.count;
+    if(dial.dataset.vote!==v.event.id){
+      needle.dataset.snap=''; needle.style.setProperty('--angle',next+'deg');
+      needle.getBoundingClientRect(); delete needle.dataset.snap;
+      dial.dataset.vote=v.event.id;
+    } else needle.style.setProperty('--angle',next+'deg');
+    $('.seat[data-seat="'+(seat-1)+'"]',ring)?.classList.add('tally-seat');
   }
-  function flashReceipt(text){
-    play.receipt = text;
-    renderCenter();
-    clearTimeout(play.receiptTimer);
-    play.receiptTimer = setTimeout(() => { play.receipt = ''; if (play.active) renderCenter(); }, 2200);
+  function isOtherPanel(){return state.recapOpen || state.chatOpen || state.noteSeat!==null || window.BotCMenu.isOpen();}
+  function renderVisibility(){
+    const hide=isOtherPanel(), todo=$('.st-todo',center);
+    if(todo){todo.hidden=hide;todo.inert=hide;}
+    stTab.hidden=hide || !(play.active && play.todo && play.collapsed);
+    if(!stTab.hidden) $('.stt-tab-dot',stTab).hidden=play.todo.status!=='pending';
   }
-  center.addEventListener('click', e => {
-    const col = e.target.closest('[data-st-collapse]');
-    if (col){ collapseTodo(); return; }
-    const opt = e.target.closest('[data-st-opt]');
-    if (opt && !opt.disabled){ pickOpt(Number(opt.dataset.stOpt), 'center'); return; }
-    const ok = e.target.closest('[data-st-confirm]');
-    if (ok && !ok.disabled){ confirmPrompt('center'); return; }
-    const b = e.target.closest('[data-play]');
-    if (b){ onAction(b.dataset.play); return; }
-    const pk = e.target.closest('[data-pick]');
-    if (pk){ play.picking = false; startVote(Number(pk.dataset.pick)); return; }
-    const vb = e.target.closest('[data-vote]');
-    if (vb && !vb.disabled){ const v = play.vote; if (v && !v.result && !v.myVote){ v.myVote = vb.dataset.vote; renderCenter('[data-vote="' + v.myVote + '"]'); } }
+  function renderControls(){
+    const label=review==='firstnight'?'首夜告知 · 离线评审（7 人及以上标准发放）':review==='night'?'夜间待办 · 离线评审':'提名与计票 · 离线评审';
+    controls.hidden=!(review==='firstnight'||review==='night'||review==='vote');
+    let next='';
+    if(review==='firstnight') next=play.firstRole==='demon'?'切换到爪牙视角':'切换到恶魔视角';
+    if(review==='night' && play.todo?.status==='confirmed') next=play.stepIndex+1<storySteps.length?'模拟下发下一项':'模拟进入白天';
+    if(review==='vote'){
+      const v=play.vote;
+      next=v?({statement:'公开提名方陈述',response:'公开被提名方回应',tally:'计入 '+v.order[v.index]+' 号并推进',settled:v.event.pass?'公开处决并入夜':'进入下一次提名'}[v.event.stage]):play.executedSeat && !play.revived?'模拟次日公开复活':'';
+    }
+    $('#demoLabel').textContent=label;
+    const b=$('#demoAdvance'); b.hidden=!next; b.textContent=next;
+  }
+  function renderCenter(focus){
+    const previousScroll=$('.st-candidates',center)?.scrollTop || 0;
+    const priorTodo=center.dataset.todo;
+    const todo=play.phase==='night' && play.todo && !play.collapsed;
+    const vote=play.phase==='day-vote' && play.vote;
+    root.classList.toggle('play-todo',!!todo); root.classList.toggle('play-voting',!!vote);
+    center.classList.toggle('centered',!!(vote||todo));
+    center.style.left=''; center.style.top=vote||todo?'':'calc(var(--table-y,50%) + 54px)';
+    renderPhase();
+    let html=vote?voteHtml():todo?todoHtml():'';
+    if(play.phase==='day-private') html+='<button type="button" class="pc-btn" data-play="private"'+(play.privateDone?' disabled':'')+'>'+(play.privateDone?'已放弃主动私聊 ✓':'放弃私聊')+'</button>';
+    if(play.phase==='day-nominate' && !play.picker) html+='<div class="pc-row"><button type="button" class="pc-btn primary" data-play="nominate"'+(play.nominationDone?' disabled':'')+'>发起提名</button><button type="button" class="pc-btn" data-play="withdraw"'+(play.nominationDone?' disabled':'')+'>'+(play.nominationDone?'已放弃主动提名 ✓':'放弃提名')+'</button></div>';
+    if(play.picker) html+='<div class="pc-pick" aria-label="选择提名对象">'+liveSeats().filter(s=>s!==1).map(s=>'<button type="button" class="pc-seat" data-pick="'+s+'" aria-label="'+esc(seatText(s))+'">'+s+'</button>').join('')+'<button type="button" class="pc-x" data-play="cancel" aria-label="取消提名选择">×</button></div>';
+    center.innerHTML=html;
+    center.dataset.todo=todo?play.todo.title:'';
+    const c=$('.st-candidates',center); if(c && priorTodo===center.dataset.todo) c.scrollTop=previousScroll;
+    renderVisibility(); if(focus) $(focus,center)?.focus({preventScroll:true});
+  }
+  function sync(){
+    if(!play.active) return;
+    chat.classList.toggle('st-urgent',play.todo?.status==='pending');
+    renderCenter(); markDial(); renderControls(); P.renderChat(); P.renderChatMini();
+  }
+  center.addEventListener('click',e=>{
+    if(e.target.closest('[data-st-collapse]')){play.collapsed=true;renderCenter();stTab.focus();return;}
+    const intent=e.target.closest('[data-intent]');
+    if(intent){play.vote.intent=intent.dataset.intent;renderCenter('[data-intent="'+intent.dataset.intent+'"]');return;}
+    if(e.target.closest('[data-vote-confirm]:not(:disabled)')){play.vote.confirmed=true;advanceVote();return;}
+    const pick=e.target.closest('[data-pick]');
+    if(pick){startVote({...demoVotes[0],by:1,to:Number(pick.dataset.pick)});return;}
+    const action=e.target.closest('[data-play]')?.dataset.play;
+    if(action==='private'){
+      play.privateDone=true; renderCenter();
+      play.timer=setTimeout(()=>{play.phase='day-nominate';sync();},1000);
+    } else if(action==='nominate'||action==='cancel'){
+      play.picker=action==='nominate'; renderCenter(play.picker?'[data-pick]':'[data-play="nominate"]');
+    } else if(action==='withdraw'){
+      play.nominationDone=true; P.addPublicEvent({type:'giveup-nomination',seat:1}); renderCenter();
+    } else clickTodo(e,'center');
   });
-  function startVote(to){
-    expirePrompt();
-    play.picking = false; play.phase = 'day-vote';
-    const alive = aliveSeats();
-    const yes = (YES_BY_TARGET[to] || []).filter(s => s !== 1 && alive.indexOf(s) >= 0);
-    const v = { by: 1, to, duration: VOTE_MS, endsAt: Date.now() + VOTE_MS, myVote: null, othersYes: yes, result: null };
-    play.vote = v;
-    clearInterval(play.voteTimer);
-    play.voteTimer = setInterval(tickVote, 100);
-    renderCenter(); syncStateText(); syncUrgent();
-  }
-  function tickVote(){
-    const v = play.vote; if (!v || v.result) return;
-    const left = Math.max(0, v.endsAt - Date.now());
-    const num = $('.vp-num', center), bar = $('.vp-bar i', center);
-    if (num) num.textContent = '0:' + String(Math.ceil(left / 1000)).padStart(2, '0');
-    if (bar) bar.style.width = (left / v.duration * 100).toFixed(1) + '%';
-    if (left <= 0) finishVote();
-  }
-  function finishVote(){
-    clearInterval(play.voteTimer); play.voteTimer = 0;
-    const v = play.vote; if (!v || v.result) return;
-    const alive = aliveSeats();
-    const yesSet = new Set(v.othersYes);
-    if (v.myVote === 'yes') yesSet.add(1);
-    const votes = Array.from({ length: state.count }, (_, i) => yesSet.has(i + 1) ? 1 : 0);
-    const yes = votes.reduce((a, b) => a + b, 0);
-    const majority = Math.floor(alive.length / 2) + 1;
-    const pass = yes >= majority;
-    v.result = { yes, pass, votes };
-    renderCenter();
-    addPublicEvent({ type:'nom', by:v.by, to:v.to });
-    addPublicEvent({ type:'vote', by:v.by, to:v.to, yes, pass, votes });
-    setTimeout(() => {
-      if (play.active && play.vote === v){ play.vote = null; play.phase = 'day-nominate'; renderCenter(); syncStateText(); }
-    }, 2400);
-  }
-
-  /* ---------- 公开时间线追加（仅已确认结果） ---------- */
-  function evRowHtml(ev){
-    if (ev.type === 'nom') return '<div class="ev-row"><span class="ev-seat">' + ev.by + ' 号</span><span class="ev-word">提名</span><span class="ev-seat">' + ev.to + ' 号</span></div>';
-    if (ev.type === 'vote'){
-      const yes = ev.votes.reduce((a, b) => a + b, 0);
-      const voters = ev.votes.map((v, i) => v ? '<span class="ev-seat">' + (i + 1) + ' 号</span>' : '').join('');
-      return '<div class="ev-row"><span class="ev-seat">' + ev.by + ' 号</span><span class="ev-word">提名</span><span class="ev-seat">' + ev.to + ' 号</span><span class="ev-dot">·</span><span class="ev-word">赞成</span>' + voters
-        + '<span class="ev-dot">·</span><span class="ev-word">' + yes + ' 票</span>'
-        + (ev.pass ? '<span class="ev-pass">过半 <b>处决</b></span>' : '<span class="ev-fail">未过半</span>') + '</div>';
+  stTab.addEventListener('click',()=>{play.collapsed=false;renderCenter('.st-todo');});
+  $('#demoAdvance').addEventListener('click',()=>{
+    if(review==='firstnight'){ play.firstRole=play.firstRole==='demon'?'minion':'demon'; startFirstNight(play.firstRole); return; }
+    if(review==='night') nextStory();
+    else if(play.vote) advanceVote();
+    else {
+      play.revived=true; play.day++; play.phase='day-nominate';
+      P.addPublicEvent({type:'day',text:'第 '+play.day+' 天 白天'});
+      P.addPublicEvent({type:'revive',seat:play.executedSeat});
+      sync();
     }
-    return '';
-  }
-  function latestText(){
-    const last = [...state.events].reverse().find(e => e.type !== 'day' && e.type !== 'night');
-    if (!last) return '';
-    if (last.type === 'death') return last.seat + ' 号死亡';
-    if (last.type === 'nom') return last.by + ' 号 提名 ' + last.to + ' 号';
-    if (last.type === 'vote') return last.by + ' 号 提名 ' + last.to + ' 号 · ' + (last.pass ? '过半处决' : '未过半');
-    return '';
-  }
-  function addPublicEvent(ev){
-    state.events.push(ev);
-    const list = $('#recapList');
-    if (list){
-      const tmp = document.createElement('div');
-      tmp.innerHTML = evRowHtml(ev);
-      if (tmp.firstChild) list.appendChild(tmp.firstChild);
-      list.scrollTop = list.scrollHeight;
-      list.dispatchEvent(new Event('scroll'));
-    }
-    const latest = $('#rmLatest');
-    if (latest) latest.textContent = latestText();
-  }
-
-  /* ---------- 盘面中央阶段文字：play 激活时隐藏主脚本自带的一行 ---------- */
-  function syncStateText(){
-    const el = ringEl.querySelector('.script-state'); if (!el) return;
-    const hide = play.active ? 'hidden' : '';
-    if (el.style.visibility !== hide) el.style.visibility = hide;
-  }
-  function decorateTitle(){
-    if (state.chatActive !== ST) return;
-    const sub = chatTitle.querySelector('.ct-sub'); if (sub) sub.remove();
-  }
-  function decorateSide(){
-    const b = chatSide.querySelector('[data-sess="' + ST + '"]'); if (!b) return;
-    b.classList.add('sess-st');
-    if (b.getAttribute('aria-label') !== '说书人') b.setAttribute('aria-label', '说书人');
-    const svg = b.querySelector('svg');
-    if (svg && !svg.dataset.st){ svg.dataset.st = '1'; svg.innerHTML = BELL_INNER; }
-  }
-
-  window.addEventListener('resize', () => { if (play.active) centerPos(); });
-  new MutationObserver(checkGame).observe(setupWrap, { attributes:true, attributeFilter:['class'] });
-  new MutationObserver(decorateMsgs).observe(chatMsgs, { childList:true });
-  new MutationObserver(() => { decorateTitle(); syncUrgent(); }).observe(chatTitle, { childList:true, subtree:true, characterData:true });
-  new MutationObserver(decorateSide).observe(chatSide, { childList:true, subtree:true });
-  new MutationObserver(syncUrgent).observe(chatEl, { attributes:true, attributeFilter:['class'] });
-  new MutationObserver(syncStateText).observe(ringEl, { childList:true });
-  const overlayRoot = $('#overlayRoot'); if (overlayRoot) new MutationObserver(syncTodoVisibility).observe(overlayRoot, { childList:true });
-  const recapEl = $('#recap'); if (recapEl) new MutationObserver(syncTodoVisibility).observe(recapEl, { attributes:true, attributeFilter:['class'] });
-  const scrim = $('#v4mScrim'); if (scrim) new MutationObserver(syncTodoVisibility).observe(scrim, { attributes:true, attributeFilter:['class'] });
-
-  let escOtherOverlay = false;
-  document.addEventListener('keydown', e => {
-    if (e.key === 'Escape') escOtherOverlay = panelOpen();
-  }, true);
-  document.addEventListener('keydown', e => {
-    if (e.key !== 'Escape') return;
-    if (escOtherOverlay || e.defaultPrevented) return;
-    if (!todoActive() || play.todoCollapsed) return;
-    const t = e.target;
-    if (t && t.closest && t.closest('.note-pop,#chat,.recap,.v4m-menu,.v4m-scrim')) return;
-    e.preventDefault();
-    collapseTodo();
   });
-  window.BotCStory = { play, openSt, syncUrgent, renderCenter, collapseTodo, expandTodo };
-  checkGame();
+  document.addEventListener('keydown',e=>{
+    if(e.key==='Escape' && !e.defaultPrevented && !isOtherPanel() && play.todo && !play.collapsed){
+      play.collapsed=true; renderCenter(); stTab.focus();
+    }
+  });
+  for(const sel of ['#chat','#recap','#v4mScrim']) new MutationObserver(renderVisibility).observe($(sel),{attributes:true,attributeFilter:['class']});
+  new MutationObserver(renderVisibility).observe($('#overlayRoot'),{childList:true});
+  function renderPhase(){
+    const label=$('.script-state',ring);
+    if(!label) return;
+    if(play.phase==='night') label.textContent='第 '+play.night+' 夜';
+    else label.textContent='第 '+play.day+' 天 · '+(play.phase==='day-private'?'私聊':play.phase==='day-vote'?'投票':'提名');
+  }
+  function onRingRender(){if(play.active){renderPhase();markDial(); if(review==='firstnight' && P.refreshCorners) P.refreshCorners();}}
+  window.BotCStory={onRingRender};
+  function checkGame(){
+    if(state.screen==='game' && !play.active){init(entry || 'night');}
+    if(state.screen==='setup' && play.active){clearTimeout(play.timer);play.active=false;root.hidden=true;controls.hidden=true;center.innerHTML='';}
+  }
+  new MutationObserver(checkGame).observe(setup,{attributes:true,attributeFilter:['class']});
+  if(entry) requestAnimationFrame(()=>{if(state.screen==='setup')P.startGame();});
 })();
 </script>
 <!-- BOTC-V5-PLAY:END -->

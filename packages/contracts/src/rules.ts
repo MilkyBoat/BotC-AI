@@ -183,6 +183,14 @@ export type RuleEvent = RuleEffectEvent | {
   guesses?: readonly RuleGuess[]
 }
 
+/** 规则事件的只读审计条目：引擎内稳定游标、原受众与原始事件；只有规则事件自身带的时间。 */
+export interface RuleEventAudit {
+  cursor: Cursor
+  audience: RuleAudience
+  data: RuleEvent
+  at?: number
+}
+
 export interface RuleView {
   viewer: RuleViewer
   epoch: number

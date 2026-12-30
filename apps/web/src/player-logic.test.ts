@@ -1,0 +1,185 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { activeNomination, currentTallySeat, executedThisDay, newStoryDeliveries, openingBluffs, openingNotices, publicDeathSeats, publicTimeline, storyLines } from './present.ts'
+import type { TableView } from '../../../packages/contracts/src/table.ts'
+import type { Json, RuleWindow } from '../../../packages/contracts/src/rules.ts'
+
+function base(over: Partial<TableView> = {}): TableView {
+  return {
+    roomId: 'ABC123', title: '暗流涌动', seatLimit: 7, phase: 'playing', viewer: 2, host: 1, epoch: 0,
+    members: [
+      { seat: 1, name: '甲', controller: 'human', ready: true },
+      { seat: 2, name: '乙', controller: 'human', ready: true },
+      { seat: 3, name: '丙', controller: 'human', ready: true },
+    ],
+    access: { role: 'player', seat: 2, name: '乙', isHost: false, canConfigure: false, canStart: false, canReady: false, canChatPublic: true, canChatPrivate: true, canAct: true },
+    rule: { viewer: 2, epoch: 0, cursor: 0, windows: [], events: [] },
+    materials: { book: { format: 'table-book/1', scriptName: '暗流涌动', rulesVersion: '1', publicRules: [], winConditions: [], roleCards: [{ id: 'role-imp', name: '小恶魔', team: 'demon', ability: '' }] } },
+    events: [],
+    ...over,
+  }
+}
+function ev(cursor: number, kind: string, data: Json = {}) {
+  return { cursor, data: { type: 'rule.effect' as const, kind, data } }
+}
+
+test('提名事件聚合成单卡：陈述、回应、公开确认赞成票与权威结果只记一次，放弃提名不进事件栏', () => {
+  const view = base({
+    rule: { viewer: 2, epoch: 0, cursor: 9, windows: [], events: [
+      ev(1, 'phase', { phase: 'day', day: 1 }),
+      ev(2, 'nomination', { actor: 2, target: 3 }),
+      ev(3, 'nomination-reason', { actor: 2, target: 3, text: '他前后矛盾。' }),
+      ev(4, 'nomination-response', { actor: 3, target: 2, text: '我解释过了。' }),
+      ev(5, 'ballot-opened', { player: 3, ballotId: 'b1', voters: [3, 1, 2] }),
+      ev(6, 'ballot-intent', { seat: 1, target: 3, choice: '赞成', ballotId: 'b1' }),
+      ev(7, 'ballot-confirm', { seat: 3, target: 3, choice: '赞成', status: 'chosen', ballotId: 'b1' }),
+      ev(8, 'ballot-confirm', { seat: 1, target: 3, choice: '反对', status: 'chosen', ballotId: 'b1' }),
+      ev(9, 'ballot-confirm', { seat: 2, target: 3, choice: '赞成', status: 'chosen', ballotId: 'b1' }),
+      ev(10, 'ballot-result', { player: 3, votes: 2, threshold: 2, qualifies: true, status: 'highest', ballotId: 'b1' }),
+    ] },
+    events: [{ kind: 'nomination.skip', day: 1, seat: 1, at: 10 }, { kind: 'nomination.timeout', day: 1, seat: 2, at: 20 }, { kind: 'nomination.unsubmitted', day: 1, seat: 3, phase: 'reason', at: 30 }],
+  })
+  const timeline = publicTimeline(view)
+  assert.equal(timeline.filter(line => line.kind === 'nom').length, 1)
+  const nom = timeline.find(line => line.kind === 'nom')!.nomination!
+  assert.equal(nom.statement, '他前后矛盾。')
+  assert.equal(nom.response, '我解释过了。')
+  assert.deepEqual(nom.yesSeats, [3, 2])
+  assert.deepEqual(nom.confirmedSeats, [3, 1, 2])
+  assert.equal(nom.result?.votes, 2)
+  assert.equal(nom.result?.status, 'highest')
+  assert.equal(nom.pendingSeat, undefined)
+  assert.equal(nom.executed, undefined, '达到门槛不是实际处决')
+  assert(!timeline.some(line => /放弃今天的提名|提名操作超时/.test(line.text)), '放弃提名不进入人类事件栏')
+  assert.deepEqual(activeNomination(view)?.yesSeats, [3, 2], '已结束的提名保留结果，但不再当作当前提名展示')
+  assert.equal(activeNomination(view)?.result?.votes, 2)
+})
+
+test('实际处决公布后立即结束白天并停止展示未完成的提名操作', () => {
+  const pre = base({
+    day: { day: 1, stage: 'nomination', publicStartsAt: 1, discussionEndsAt: 2, nominationsEndsAt: 3000, remainingNominators: [1], pendingExecution: null },
+    rule: { viewer: 2, epoch: 0, cursor: 3, windows: [], events: [
+      ev(1, 'phase', { phase: 'day', day: 1 }), ev(2, 'nomination', { actor: 2, target: 3 }), ev(3, 'ballot-opened', { player: 3, ballotId: 'b1', voters: [1, 2] }),
+    ] },
+  })
+  assert.equal(executedThisDay(pre), false)
+  const post = { ...pre, rule: { ...pre.rule!, events: [...pre.rule!.events, ev(4, 'player-executed', { player: 3 })] } }
+  assert.equal(executedThisDay(post), true, '实际处决确认后立即关闭白天操作')
+  const windows: RuleWindow[] = [{ id: 'w1', actor: 2, expiresAt: 3000, intent: 'nomination-turn', candidates: [{ id: '1', label: '1 号位' }] }]
+  assert.equal(currentTallySeat(post, windows), null, '实际处决公布后撤下旧提名的计票指针，不再等待其他席位')
+  const night = { ...post, rule: { ...post.rule!, events: [...post.rule!.events, ev(5, 'phase', { phase: 'night', day: 2 })] } }
+  assert.equal(executedThisDay(night), false, '进入黑夜后恢复展示夜间待办')
+})
+
+test('死亡标记只跟公开确认事件，公开复活后撤掉，不改写主持文案', () => {
+  const none = base({ events: [{ kind: 'host.speech', at: 1, text: '3 号昨晚倒在了血泊里。' }] })
+  assert.deepEqual([...publicDeathSeats(none)], [], '主持文案不触发死亡标记')
+  const dead = base({ rule: { viewer: 2, epoch: 0, cursor: 2, windows: [], events: [ev(1, 'player-died', { player: 3 }), ev(2, 'player-executed', { player: 1 })] } })
+  assert.deepEqual([...publicDeathSeats(dead)].sort(), [3])
+  const revived = base({ rule: { viewer: 2, epoch: 0, cursor: 3, windows: [], events: [...dead.rule!.events, ev(3, 'player-revived', { player: 3 })] } })
+  assert.deepEqual([...publicDeathSeats(revived)], [])
+})
+
+test('首夜告知只使用授权开局材料：敌方阵营/不在场角色显示中文名，可同步到恶魔托盘', () => {
+  const view = base({
+    roleNames: { 'role-imp': '小恶魔', 'role-poison': '投毒者', 'role-cook': '厨师', 'role-empath': '共情者', 'role-undertaker': '送葬者' },
+    materials: {
+      book: { format: 'table-book/1', scriptName: '暗流涌动', rulesVersion: '1', publicRules: [], winConditions: [], roleCards: [] },
+      openingKnowledge: [
+        { ref: 'ABC123:2:rule:2', kind: 'evil-team', data: { demons: [1], minions: [2] }, note: '开局' },
+        { ref: 'ABC123:2:rule:3', kind: 'evil-bluffs', data: ['role-cook', 'role-empath', 'role-undertaker'], note: '开局' },
+      ],
+    },
+  })
+  const notice = openingNotices(view)
+  assert.deepEqual(notice.map(item => item.title), ['邪恶阵营告知', '可诈称角色'])
+  assert.match(notice[0]!.text, /恶魔：1 号 甲/)
+  assert.match(notice[0]!.text, /爪牙：2 号 乙/)
+  assert.deepEqual(openingBluffs(view), ['role-cook', 'role-empath', 'role-undertaker'])
+  assert.deepEqual(storyLines(view).map(line => line.kind), ['notice', 'notice'], '没有待办时不出现提交按钮或虚构回复')
+  const other = base({ rule: { viewer: 3, epoch: 0, cursor: 0, windows: [], events: [] } })
+  assert.deepEqual(storyLines(other), [], '未获授权席位不会看到其他席的邪恶告知')
+  assert.deepEqual(openingBluffs(other), [], '普通席位不显示恶魔诈称托盘')
+})
+
+test('本人实际提交成功的待办写入说书人会话，按规则游标去重且只显示对应内容', () => {
+  const view = base({
+    rule: { viewer: 2, epoch: 0, cursor: 5, windows: [], events: [
+      { cursor: 1, data: { type: 'rule.effect', kind: 'adjudicated-message', data: { text: '你的角色是占卜师。' } } },
+      { cursor: 2, data: { type: 'rule.choice', window: { id: 'w1', actor: 2, expiresAt: 99, input: 'choose', candidates: [{ id: '3', label: '3 号位' }] }, candidateId: '3', at: 1 } },
+      { cursor: 3, data: { type: 'rule.choice', window: { id: 'w2', actor: 2, expiresAt: 99, input: 'speak', candidates: [{ id: '跳过', label: '跳过' }] }, candidateId: null, at: 2, text: '我选择相信 2 号位。' } },
+      { cursor: 4, data: { type: 'rule.choice', window: { id: 'w3', actor: 2, expiresAt: 99, intent: 'nomination-reason', input: 'speak', candidates: [{ id: '跳过陈述', label: '跳过陈述' }] }, candidateId: '跳过陈述', at: 3 } },
+      { cursor: 5, data: { type: 'rule.choice', window: { id: 'w4', actor: 2, expiresAt: 99, intent: 'ballot-intent', candidates: [{ id: '赞成', label: '赞成' }] }, candidateId: '赞成', at: 4 } },
+    ] },
+  })
+  assert.deepEqual(storyLines(view).map(line => line.text), [
+    '你的角色是占卜师。',
+    '你已提交：3 号位',
+    '你已提交公开陈述：我选择相信 2 号位。',
+    '你已跳过提名陈述',
+    '你已提交表决意向：赞成（尚未确认）',
+  ])
+  const again = new Set(storyLines(view).map(line => line.id))
+  assert.equal(again.size, storyLines(view).length, '按稳定游标去重')
+})
+
+test('计票指针只按服务端窗口或公开确认进度，意向围观用户不看到预投票或指针', () => {
+  const opened = base({
+    day: { day: 1, stage: 'nomination', publicStartsAt: 1, discussionEndsAt: 2, nominationsEndsAt: 3000, remainingNominators: [1], pendingExecution: null },
+    rule: { viewer: 2, epoch: 0, cursor: 4, windows: [], events: [
+      ev(1, 'phase', { phase: 'day', day: 1 }), ev(2, 'nomination', { actor: 2, target: 3 }), ev(3, 'ballot-opened', { player: 3, ballotId: 'b1', voters: [1, 2], thinkUntil: 250 }),
+    ] },
+  })
+  const view = opened
+  assert.equal(currentTallySeat(view, [], 100), null, '服务端意向阶段截止前不显示计票指针')
+  assert.equal(currentTallySeat(view, [], 300), 1)
+  const intentWindow: RuleWindow = { id: 'w-intent', actor: 2, expiresAt: 100, intent: 'ballot-intent', ballotId: 'b1', ballot: { ballotId: 'b1', target: 3, voter: 2, order: [1, 2], position: 1, votes: 0, threshold: 1, pendingSeats: [1, 2], pendingExecution: null, phase: 'think' }, candidates: [{ id: '赞成', label: '赞成' }] }
+  assert.equal(currentTallySeat(view, [intentWindow], 100), null, '预投意向阶段不显示计票指针')
+  assert.equal(currentTallySeat(view, [], 100), null, '没有服务端确认进度时不凭本地计算显示指针')
+  assert.equal(activeNomination(view)?.pendingSeat, 1, '仅指向公开顺序的当前席')
+  assert.deepEqual(activeNomination(view)?.yesSeats, [], '预投意向不计入有效赞成票')
+  const afterConfirm = base({ ...view, rule: { ...view.rule!, events: [...view.rule!.events, ev(4, 'ballot-confirm', { seat: 1, target: 3, choice: '赞成', status: 'chosen', ballotId: 'b1' })] } })
+  assert.equal(activeNomination(afterConfirm)?.pendingSeat, 2)
+  assert.deepEqual(activeNomination(afterConfirm)?.yesSeats, [1])
+  const confirmWindow: RuleWindow = { ...intentWindow, id: 'w-confirm', intent: 'ballot-confirm', ballot: { ...intentWindow.ballot!, voter: 2, phase: 'confirm' } }
+  assert.equal(currentTallySeat(afterConfirm, [confirmWindow]), 2, '只跟随服务端当前确认席')
+})
+
+
+test('刷新时只回看历史，新回复和告知按本席游标弹出一次，不把操作或问题当作答复', () => {
+  const history = [ev(1, 'artistAnswer', '是')]
+  const snapshot = (events: NonNullable<TableView['rule']>['events']) => base({
+    rule: { ...base().rule!, events },
+  })
+  const seen = new Set(storyLines(snapshot(history)).map(line => line.id))
+  assert.deepEqual(newStoryDeliveries(storyLines(snapshot(history)), seen), [])
+  const question = ev(2, 'privateQuestion', '我看到的是蓝色吗？')
+  const prompt = ev(3, 'ability-question', { text: '请选择一项' })
+  assert.deepEqual(newStoryDeliveries(storyLines(snapshot([...history, question, prompt])), seen), [])
+  const reply = ev(4, 'artistAnswer', '是') // 原文相同，但这是新的规则游标。
+  const notice = ev(5, 'evil-team', { demons: [3] })
+  const update = snapshot([...history, question, prompt, reply, notice])
+  assert.deepEqual(newStoryDeliveries(storyLines(update), seen).map(line => [line.id, line.kind]), [
+    ['rule-4', 'reply'], ['rule-5', 'notice'],
+  ])
+  assert.deepEqual(newStoryDeliveries(storyLines(update), seen), [])
+  // 同一条告知由开局材料再次投影时，不当作新事件。
+  const materials = { ...update.materials!, openingKnowledge: [
+    { ref: 'ABC123:2:rule:5', kind: 'evil-team' as const, data: { demons: [3] }, note: '开局' },
+  ] }
+  assert.deepEqual(newStoryDeliveries(storyLines({ ...update, materials }), seen), [])
+  assert.deepEqual(storyLines({ ...update, access: { ...update.access!, seat: null } }), [])
+  assert.deepEqual(storyLines({ ...update, rule: { ...update.rule!, viewer: 3 } }), [])
+})
+
+test('本席说书人记录不混入全桌告知或发给别席的回答', () => {
+  const publicMessage = ev(1, 'adjudicated-message', { text: '全桌提示' })
+  const view = base({
+    publicRule: { cursor: 1, events: [publicMessage] },
+    rule: { ...base().rule!, events: [
+      publicMessage, ev(2, 'ability-answer', { target: 3, answer: '其他席回答' }),
+      ev(3, 'adjudicated-message', { text: '本席答复' }),
+    ] },
+  })
+  assert.deepEqual(newStoryDeliveries(storyLines(view), new Set()).map(line => line.text), ['本席答复'])
+})

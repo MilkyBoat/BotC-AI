@@ -7,6 +7,8 @@ import type { Receipt } from '../../../packages/contracts/src/index.ts'
 import type { ScriptCatalogResponse } from '../../../packages/contracts/src/catalog.ts'
 import type { TableAction, TableView } from '../../../packages/contracts/src/table.ts'
 import { createTableApi } from '../src/table-api.ts'
+import { createDeveloperRooms } from '../src/developer-room.ts'
+import type { DeveloperRoomView } from '../../../packages/contracts/src/developer.ts'
 import { createFixtureProfile } from './fixture.ts'
 import { loadScriptRegistry } from '../src/script-registry.ts'
 import type { ScriptRegistry } from '../src/script-registry.ts'
@@ -284,4 +286,48 @@ test('玩家准备后房主开局；旁观者持续只见公开投影，私聊�
   })
   assert.equal(frames[0]?.access?.role, 'spectator')
   assert.equal(frames[0]?.materials?.identity, undefined)
+})
+
+
+test('开发者只读接口的剧本名与角色名来自该房间自己的权威配置，不沿用启动 profile', async t => {
+  // 用一个固定三席测试 profile 启动服务（标题与角色名均与正式剧本无关）。
+  const baseScripts = await loadScriptRegistry(scriptDir, ruleFile, '#暗流涌动', 8)
+  const scripts: ScriptRegistry = {
+    ...baseScripts,
+    async profileFor(scriptId, playerCount, hostSeated, aiSeats): Promise<RoomProfileSelection> {
+      const entry = baseScripts.entries.find(item => item.id === scriptId)!
+      const profile = await readLocalTableProfile(fileURLToPath(new URL(`../../../data/script/${encodeURIComponent(scriptId + '.json')}`, import.meta.url)), ruleFile, {
+        players: String(playerCount), seed: '9',
+      })
+      const humanSeats = Array.from({ length: playerCount }, (_, index) => index + 1).filter(seat => !aiSeats.includes(seat))
+      return {
+        profile, hostSeated,
+        setup: { scriptId: entry.id, scriptName: entry.name, playerCount, aiSeats: [...aiSeats], hostSeated },
+        humanSeats, aiSeats: [...aiSeats],
+      }
+    },
+  }
+  const rooms = createDeveloperRooms()
+  const api = createTableApi({
+    profile: createFixtureProfile(), scripts, developer: rooms,
+    onRoomStarted: (room, seats) => rooms.start(room, seats),
+  })
+  api.server.listen(0, '127.0.0.1')
+  await once(api.server, 'listening')
+  t.after(api.close)
+  const base = `http://127.0.0.1:${(api.server.address() as { port: number }).port}`
+  const created = await post(base, '/api/rooms', { name: '房主', setup: { scriptId: '#黯月初升', playerCount: 7, aiSeats: [2, 3, 4, 5, 6, 7] } })
+  assert.equal(created.status, 201)
+  const cookie = created.headers.get('set-cookie')!.split(';', 1)[0]!
+  const { roomId } = await created.json() as { roomId: string }
+  const url = `${base}/api/developer/rooms/${roomId}`
+  const before = await (await fetch(url)).json() as DeveloperRoomView
+  assert.equal(before.title, '黯月初升', '标头使用房间剧本，而不是启动 profile 的三席测试标题')
+  const known = Object.values(before.roleNames ?? {})
+  assert(known.includes('法官'), '房间配置的角色名表包含黯月初升角色')
+  assert.equal(known.includes('测试身份 1'), false, '不是启动 profile 的角色名')
+  assert.equal(known.includes('贞洁者'), false, '不含另一剧本的独有角色')
+  // 普通玩家视图同样来自房间 profile（对照，不读取启动 profile 的标题）。
+  const playerView = await fetch(`${base}/api/rooms/${roomId}/view`, { headers: { Cookie: cookie } })
+  assert.equal((await playerView.json() as TableView).title, '黯月初升')
 })

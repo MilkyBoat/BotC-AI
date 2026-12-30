@@ -387,14 +387,16 @@ export function createTableApi({
       const observation = developer.get(roomId)
       const actor = new URL(request.url ?? '/', 'http://localhost').searchParams.get('actor') ?? 'moderator'
       send(response, 200, {
-        roomId, title: profile.title, capturedAt: now(), worker: observation?.worker ?? 'waiting',
+        roomId, title: entry.room.title, capturedAt: now(), worker: observation?.worker ?? 'waiting',
         phase: entry.room.playing && entry.room.deadline === null ? 'ended' : entry.room.phase,
-        ...(profile.roleNames ? { roleNames: profile.roleNames } : {}),
+        ...(entry.room.roleNames ? { roleNames: entry.room.roleNames } : {}),
         agents: observation?.agents.map(agent => ({
           ...agent, events: String(agent.actor) === actor ? agent.events : [],
           active: agent.events.findLast(event => event.event === 'decision_started' || event.event === 'decision_ended')?.event === 'decision_started',
         })) ?? [],
         grimoire: entry.room.developerGrimoire(),
+        roomEvents: entry.room.developerEvents(),
+        ruleEvents: entry.room.developerRuleEvents(),
       } satisfies DeveloperRoomView)
       return
     }

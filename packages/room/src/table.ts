@@ -14,6 +14,8 @@ import { adjudicatorMaterials, seatMaterials, withPublicSpeech } from '../../con
 import { projectEvents } from '../../visibility/src/events.ts'
 
 type TableMatch = Pick<RuleMatch<never>, 'dispatch' | 'view' | 'publicView' | 'nextDeadline' | 'pendingWindow' | 'lastChoice' | 'setExpiryHold' | 'daySummary' | 'reanchorDay' | 'grimoireSnapshot' | 'stop'> & {
+  /** 全部规则事件的只读审计条目；只供本机开发者原样转发。 */
+  auditLog?: () => import('../../contracts/src/rules.ts').RuleEventAudit[]
   /** 进入白天阶段时通知规则层开启或结算对应阶段的白天主动技能。 */
   beginDayPhase?: (phase: 'private' | 'public' | 'nomination', now: number) => boolean
   /** 规则层确认该席位指定窗口没有提交；不产生主动选择或投票。 */
@@ -53,6 +55,9 @@ type DayState = {
   acted: Set<number>
   pendingExecution: number | null
   opened: boolean
+  /** 引擎当天摘要：实际处决后白天操作不再开放。 */
+  dayOpen: boolean
+  executedPlayer: number | null
 }
 
 const conversationDuration = 45_000
@@ -147,6 +152,10 @@ export class TableRoom {
   }
 
   get setup(): RoomSetupView | undefined { return this.#setup }
+
+  /** 本房间当前权威 profile 的剧本名与角色名表（改配置后随之更新），只读转发给本机开发者视图。 */
+  get title(): string { return this.#profile.title }
+  get roleNames(): Readonly<Record<string, string>> | undefined { return this.#profile.roleNames }
 
   /**
    * 房主开局前改配置：权限、阶段、其他真人入席限制、控制代次与请求去重都由房间决定。
@@ -453,7 +462,7 @@ export class TableRoom {
       day: info.day, phase: info.phase, stage: 'private', seats, speechIndex: 0,
       speechDeadline: null, publicStartsAt: info.publicStartsAt, discussionEndsAt: info.discussionEndsAt,
       nominationsEndsAt: info.nominationsEndsAt, passed: new Set(), privateEnded: new Set(), publicEnded: new Set(),
-      skipped: new Set(), acted: new Set(), pendingExecution: null, opened: false,
+      skipped: new Set(), acted: new Set(), pendingExecution: null, opened: false, dayOpen: true, executedPlayer: null,
     }
     this.#conversations.clear()
     this.#offersThisPhase.clear()
@@ -473,6 +482,9 @@ export class TableRoom {
       // 只用引擎当天权威 nominators；不扫跨日历史或前日提名事件。
       day.acted = new Set(summary.nominators)
       day.pendingExecution = summary.pendingExecution
+      // 实际处决由引擎结算；房间只转发，不在本地判断规则。
+      day.dayOpen = summary.dayOpen !== false
+      day.executedPlayer = summary.executedPlayer ?? null
     }
   }
 
@@ -862,8 +874,10 @@ export class TableRoom {
       publicEnded: [...day.publicEnded].sort((a, b) => a - b),
       ...(day.stage === 'private' || day.stage === 'poll' || day.stage === 'free' ? { passed: passed.sort((a, b) => a - b) } : {}),
       nominationsEndsAt: day.nominationsEndsAt,
-      remainingNominators: day.stage === 'nomination' ? remaining : day.seats,
+      remainingNominators: day.dayOpen || day.stage !== 'nomination' ? (day.stage === 'nomination' ? remaining : day.seats) : [],
       pendingExecution: day.pendingExecution,
+      dayOpen: day.dayOpen,
+      executedPlayer: day.executedPlayer,
     }
   }
 
@@ -902,6 +916,25 @@ export class TableRoom {
 
   developerGrimoire() {
     return this.#match?.grimoireSnapshot() ?? null
+  }
+
+  /** 房间已确认的全部事件（含公私聊）只读审计：稳定游标、原受众与原始事件，只供本机开发者原样转发。 */
+  developerEvents(): import('../../contracts/src/developer.ts').DeveloperRoomEventEnvelope[] {
+    return this.#events.map((event, index) => ({
+      cursor: index + 1,
+      audience: event.audience === 'public' ? 'public' : [...event.audience],
+      ...structuredClone(event.data),
+    }))
+  }
+
+  /** 引擎已结算的全部规则事件只读审计：游标与受众取自引擎，缺时间不补。 */
+  developerRuleEvents(): import('../../contracts/src/developer.ts').DeveloperRuleEventEnvelope[] {
+    return (this.#match?.auditLog?.() ?? []).map(item => ({
+      cursor: item.cursor,
+      audience: item.audience,
+      data: item.data,
+      ...(item.at === undefined ? {} : { at: item.at }),
+    }))
   }
 
   adjudicatorCommand(input: unknown, now: number): Receipt {

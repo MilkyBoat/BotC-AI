@@ -71,3 +71,102 @@
 #chatMsgs .st-card .stt-opts { gap: 4px; }
 #chatMsgs .st-card .stt-foot, #chatMsgs .st-card .stc-foot { gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
 #playCenter.center-rest.chat-open { transform: translate(-50%, 0); top: calc(50% - 10px) !important; }
+
+/* 本轮交互增强：沿用设计 demo 的纸牌、暗木与暖金。 */
+#chatScrim{position:fixed;inset:0;z-index:35;background:transparent;cursor:default}
+.chat-msgs{position:relative;justify-content:flex-start;overflow-x:hidden;overflow-y:auto;overflow-anchor:none;padding-right:8px}
+.chat-msgs>.bubble:first-child{margin-top:auto}
+.chat-side,.chat-msgs,.st-candidates,.np-role-grid,.np-token-grid{overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#a27d51 #211710}
+.chat-side{overflow-y:auto}
+.chat-foot{justify-content:flex-end;min-height:26px;flex-basis:26px;gap:8px}
+.chat-jump{padding:4px 9px;border:1px solid var(--panel-line);border-radius:4px;background:#302219;color:#f1daad;cursor:pointer;font-size:12px}
+.chat-jump:hover{border-color:#eac585;color:#fff0cd}
+.chat-msgs .txt{white-space:pre-wrap}
+.chat-status{font-size:11px;line-height:1.35;color:#bda987;text-align:right;margin-top:2px}
+.st-error{color:#ffb49f}
+.st-error.chat-status{text-align:right}
+.chat-jump-hint{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
+.np-cats{flex-wrap:wrap;flex-shrink:0}
+.np-role-grid,.np-token-grid{min-height:0;overflow-x:hidden;overflow-y:auto}
+.np-role-item .lbl,.np-token-item .lbl{white-space:normal;overflow-wrap:anywhere}
+.death-shroud{position:absolute;z-index:2;inset:6% 24% 9%;background:linear-gradient(105deg,#242120,#392a2a 45%,#1a1719 80%);clip-path:polygon(0 0,100% 0,100% 100%,50% 83%,0 100%);box-shadow:inset 0 0 0 2px #8b6a55;pointer-events:none}
+.death-shroud::after{content:"";position:absolute;top:20%;left:50%;height:46%;border-left:1px solid #b1987e;opacity:.68}
+.seat.dead .token-btn{filter:grayscale(.55) drop-shadow(0 5px 5px rgba(0,0,0,.72))}
+.seat.dead .nameplate{color:#bfae96;border-style:dashed}
+.death-label{position:absolute;z-index:3;left:50%;top:49%;transform:translate(-50%,-50%);padding:2px 4px;border:1px solid #c19479;border-radius:3px;color:#ffe4d0;background:#3b2423;font:600 max(9px,calc(var(--ring-token,96px)*.13))/1.3 var(--font);white-space:nowrap;pointer-events:none}
+.ev-card{flex:0 0 auto;padding:8px 12px;margin:3px 0 6px;width:min(100%,640px);border:1px solid rgba(196,158,98,.36);border-radius:6px;background:rgba(58,42,30,.51);font-size:13px;line-height:1.45}
+.evc-head,.evc-person,.evc-yes,.evc-line{display:flex;align-items:baseline;gap:7px;min-width:0}
+.evc-head{flex-wrap:wrap;font-size:14px;margin-bottom:4px;color:#f6dfb1}
+.evc-person .ev-seat{color:#eac787;font-weight:700;white-space:nowrap}
+.evc-word,.evc-k,.evc-tally{color:#ceb58d}
+.evc-k,.evc-tally{flex:none;white-space:nowrap}
+.evc-text{overflow-wrap:anywhere}
+.evc-line.pending,.evc-verdict.pending,.evc-empty{color:#bcaa91}
+.evc-vote{margin-top:4px;padding-top:4px;border-top:1px solid rgba(196,158,98,.2)}
+.evc-voters{display:flex;gap:4px;white-space:nowrap;min-width:0;overflow-x:auto;scrollbar-width:thin}
+.ev-voter{color:#f8e2b4;font-variant-numeric:tabular-nums}
+.evc-verdict.pass{color:#f0c07a}.evc-verdict.fail{color:#c8b8a0}
+.evc-lines{display:grid;gap:4px}
+.st-todo{width:min(360px,calc(100vw - 24px));overflow:hidden;animation:none;max-height:calc(100vh - 24px)}
+.stt-title{flex:1;white-space:normal;overflow:visible;text-overflow:clip}
+.st-candidates{display:flex;flex-wrap:wrap;align-content:flex-start;justify-content:flex-start;gap:6px;max-height:min(112px,26vh);overflow-x:hidden;overflow-y:auto;padding:4px 5px 5px 4px}
+.stt-opt,.stc-opt{flex:0 0 36px;max-width:36px}
+.st-role-option{border:1px solid var(--panel-line);border-radius:15px;background:#302219;padding:4px 9px;font-size:12px;color:#f0dbc0;cursor:pointer;max-width:100%;overflow-wrap:anywhere;flex:0 0 auto;height:auto;min-height:28px;line-height:1.3}
+.st-role-option[aria-pressed="true"],.st-role-option.on{background:#64452d;border-color:#e8c381;color:#fff2d5}
+.st-role-option:disabled{opacity:.42;cursor:default}
+.st-role-option.on:disabled{opacity:1}
+.stt-foot{flex:none;flex-wrap:wrap;justify-content:space-between;gap:6px}
+.stt-foot .pc-btn{flex:none}
+.stt-ability,.stt-reply{overflow-wrap:anywhere}
+#chatMsgs .bubble.st-card{width:min(350px,100%);max-width:100%}
+#chatMsgs .bubble.st-confirmed .who{color:#e8cba0}
+#chatMsgs .bubble.st-notice .txt{border-color:rgba(201,162,102,.42);background:linear-gradient(180deg,rgba(52,36,25,.9),rgba(32,22,15,.92))}
+#chatMsgs .bubble.st-notice .st-notice-title{font-size:11px;color:#e9b978;letter-spacing:.08em;margin:0 3px 2px}
+#playCenter.centered{left:var(--table-x,50%);top:var(--table-y,50%)}
+#playCenter{left:var(--table-x,50%);top:var(--table-y,50%)}
+.vote-panel{width:min(330px,calc(100vw - 28px));min-width:0;padding:12px 13px;gap:7px;background:linear-gradient(180deg,#271c16f7,#130e0cf7);text-align:center}
+.vp-line{gap:6px;justify-content:center;flex-wrap:wrap;white-space:normal;font-size:14px}
+.vp-seat{height:auto;min-height:24px;min-width:0;padding:2px 7px;font-size:13px}
+.vp-votes{display:flex;align-items:baseline;gap:6px;width:100%;min-width:0;font-size:12px;color:#ddc39b}
+.vp-votes>span:first-child,.vp-votes>b{flex:none;white-space:nowrap}
+.vp-vote-list{min-width:0;flex:1;text-align:left;white-space:nowrap;overflow-x:auto;scrollbar-width:thin;color:#f7dfb1}
+.vp-words{width:100%;display:grid;gap:4px;text-align:left;margin:0;font-size:12px;line-height:1.45}
+.vp-words div{display:flex;align-items:baseline;gap:6px;padding:3px 5px;border-left:1px solid #8f714e;background:#ac7f4315}
+.vp-words dt{flex:none;color:#ddbd84}.vp-words dd{margin:0;overflow-wrap:anywhere}
+.vp-stage{font-size:12px;color:#ddc39b;letter-spacing:.04em}
+.vp-result{height:auto;min-height:26px;font-size:14px}
+.vp-actions{justify-content:center;flex-wrap:wrap;gap:5px}
+.vp-btn{height:28px;min-width:0;padding:0 9px;font-size:11px;letter-spacing:0}
+.vp-timer{font-size:12px;color:#e8cc9c}
+.vp-timer svg{width:15px;height:15px}
+#voteDial{position:absolute;left:var(--table-x,50%);top:var(--table-y,50%);width:0;height:0;pointer-events:none}
+#voteNeedle{position:absolute;width:0;height:0;transform:rotate(var(--angle,0deg));transition:transform .46s cubic-bezier(.24,.64,.27,1)}
+#voteNeedle svg{position:absolute;left:-10px;top:calc(-1 * var(--needle-length,140px));width:20px;height:var(--needle-length,140px);overflow:visible;filter:drop-shadow(0 0 6px #d39a54b0)}
+#app.v4m-reduce-motion #voteNeedle{transition:none}
+.ring .seat.tally-seat .token-btn{outline:2px solid #f7cd86;outline-offset:3px;box-shadow:0 0 14px #e4aa56aa}
+@media(max-width:760px){.st-todo{width:min(315px,calc(100vw - 24px))}.vote-panel{width:min(292px,calc(100vw - 28px))}}
+.corner-panel .cp-disc img{display:block;width:100%;height:100%;object-fit:contain;border-radius:50%}
+.st-notice-card{width:min(360px,calc(100vw - 24px));animation:none}
+.st-notice-block{display:flex;flex-direction:column;gap:3px;padding:7px 9px;border:1px solid rgba(201,162,102,.36);border-radius:6px;background:rgba(54,38,26,.60)}
+.st-notice-title{font-size:12px;letter-spacing:.08em;color:#e9b978}
+.st-notice-text{font-size:13px;line-height:1.55;color:#f0e2c8;overflow-wrap:anywhere}
+.st-notice-text p{margin:0}
+#playRoot.play-notice .st-todo:not(.st-notice-card){display:none}
+#chatMsgs .bubble.st-notice .st-notice-title{display:block}
+
+/* 减少动画：指针不动时仍以静态亮框指示当前计票席。 */
+#app.v4m-reduce-motion #voteNeedle{transition:none!important}
+#app.v4m-reduce-motion #voteNeedle svg{filter:none}
+#app.v4m-reduce-motion .ring .seat.tally-seat .token-btn{outline-width:3px;box-shadow:0 0 18px #e4aa56cc}
+#app:has(#playRoot.play-notice) .ring-center{visibility:hidden}
+.chat-full[aria-hidden="true"] .chat-composer,.chat-full[aria-hidden="true"] .chat-foot{visibility:hidden}
+.chat-jump[hidden]{display:none!important}
+.corner-panel .cp-tray{min-width:100%}
+@media(prefers-reduced-motion:reduce){#voteNeedle{transition:none}}
+.nom-task{width:100%;padding-top:6px;border-top:1px solid rgba(196,158,98,.2);display:flex;flex-direction:column;gap:4px;text-align:left}
+.nom-task .st-candidates{max-height:min(96px,22vh)}
+.vp-done{color:#f0c07a}
+
+.st-notice-card{overflow-y:auto}
+.st-notice-block p,.st-task-receipt p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.st-task-receipt{width:min(360px,calc(100vw - 24px));max-height:22vh;overflow:auto}
