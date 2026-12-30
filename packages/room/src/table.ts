@@ -6,7 +6,7 @@ import type { RuleView, RuleWindow } from '../../contracts/src/rules.ts'
 import { parseAgentConversationCommand, parseNoSubmissionCommand, parseTableCommand, turnDuration } from '../../contracts/src/table.ts'
 import type {
   AgentConversationAction, AgentConversationOpportunity, DayStatus, PublicHostView,
-  TableAction, TableEvent, TableMember, TableView,
+  ConfigureTableCommand, RoomSetup, RoomSetupView, TableAccess, TableAction, TableEvent, TableMember, TableSessionActor, TableSpectator, TableView,
 } from '../../contracts/src/table.ts'
 import type { RuleMatch } from '../../engine/src/rule-match.ts'
 import type { AdjudicatorStrategy, PlayerStrategy, PublicHostStrategy, TableBook } from '../../contracts/src/materials.ts'
@@ -67,10 +67,33 @@ function hasIntent(window: RuleWindow | null | undefined, intent: NonNullable<Ru
   return window?.intent === intent
 }
 
+export interface RoomConfiguration {
+  profile: TableProfile
+  setup: RoomSetupView
+  hostSeated: boolean
+  humanSeats: readonly number[]
+  aiSeats: readonly number[]
+}
+
+export interface TableRoomOptions {
+  /** 房主昵称；默认使用建房时昵称。 */
+  hostName?: string
+  /** 房主是否占用 1 号游玩席位；默认 true，保持既有房间行为。 */
+  hostSeated?: boolean
+  /** 可入席的真人席位；省略时按旧行为选择第一个空席。 */
+  humanSeats?: readonly number[]
+  /** 由 AI 接管的席位；开局时补齐。 */
+  aiSeats?: readonly number[]
+  /** 本桌剧本开桌摘要，仅用于视图，不参与规则判断。 */
+  setup?: RoomSetupView
+}
+
 /** 单个房间的状态只由同步服务端命令和计时器推进。 */
 export class TableRoom {
-  readonly host: number
+  host: number
   readonly id: string
+  readonly hostName: string
+  hostSeated: boolean
   #profile: TableProfile
   #match: ReturnType<TableProfile['start']> = null
   #members = new Map<number, TableMember>()
@@ -87,17 +110,144 @@ export class TableRoom {
   #offersThisPhase = new Map<number, number>()
   #day: DayState | null = null
   #daySyncedFor: number | null = null
+  #hostSeat: number | null
+  #humanSeats: Set<number> | null
+  #configuredAiSeats: Set<number> | null
+  #spectators = new Map<string, TableSpectator>()
+  #setup: RoomSetupView | undefined
+  #configureAccepted = new Map<string, string>()
+  #configureQueue: Promise<void> = Promise.resolve()
 
-  constructor(id: string, name: string, profile: TableProfile, externalAi = false) {
+  constructor(id: string, name: string, profile: TableProfile, externalAi = false, options: TableRoomOptions = {}) {
     if (profile.seats.length === 0 || new Set(profile.seats).size !== profile.seats.length ||
         !profile.seats.every(seat => Number.isSafeInteger(seat) && seat > 0)) {
       throw new Error('房间配置必须提供互不重复的正整数席位')
     }
+    const hostSeated = options.hostSeated ?? true
+    const hostSeat = hostSeated ? profile.seats[0]! : null
     this.id = id
-    this.host = profile.seats[0]!
+    this.hostName = options.hostName?.trim() || name
+    this.hostSeated = hostSeated
+    this.host = hostSeat ?? 0
+    this.#hostSeat = hostSeat
+    this.#humanSeats = options.humanSeats ? new Set(options.humanSeats) : null
+    this.#configuredAiSeats = options.aiSeats ? new Set(options.aiSeats) : null
+    this.#setup = options.setup
     this.#profile = profile
     this.#externalAi = externalAi
-    this.join(name)
+    if (hostSeated) this.join(this.hostName)
+    if (this.#humanSeats && hostSeated) {
+      const host = this.#members.get(this.#hostSeat!)
+      if (host) host.ready = true
+    }
+    for (const id of this.#configuredAiSeats ?? []) {
+      if (!this.#profile.seats.includes(id)) throw new Error('AI 席位不属于此房间')
+      if (!this.#members.has(id)) this.#members.set(id, { seat: id, name: `AI ${id}`, controller: 'ai', ready: true })
+    }
+  }
+
+  get setup(): RoomSetupView | undefined { return this.#setup }
+
+  /**
+   * 房主开局前改配置：权限、阶段、其他真人入席限制、控制代次与请求去重都由房间决定。
+   * server 只做认证和参数解析，并通过 resolver 把目录配置解析成新的规则 profile。
+   */
+  async configure(
+    actor: TableSessionActor,
+    command: ConfigureTableCommand,
+    resolve: (setup: RoomSetup) => Promise<RoomConfiguration | null>,
+    now: number,
+  ): Promise<Receipt> {
+    const task = this.#configureQueue.then(() => this.#configureNow(actor, command, resolve, now))
+    this.#configureQueue = task.then(() => undefined, () => undefined)
+    return task
+  }
+
+  async #configureNow(
+    actor: TableSessionActor,
+    command: ConfigureTableCommand,
+    resolve: (setup: RoomSetup) => Promise<RoomConfiguration | null>,
+    now: number,
+  ): Promise<Receipt> {
+    const { requestId, epoch, action } = command
+    const reject = (code: Rejection): Receipt => ({ ok: false, requestId, code })
+    const isHost = actor.kind === 'host' || (actor.kind === 'seat' && this.#hostSeat !== null && actor.seat === this.#hostSeat)
+    if (!isHost) return reject(actor.kind === 'spectator' || !this.#members.has(actor.seat) ? 'INVALID_ACTOR' : 'NOT_ALLOWED')
+    if (actor.kind === 'host' && this.#hostSeat !== null) return reject('NOT_ALLOWED')
+    if (actor.kind === 'seat' && (this.#hostSeat === null || actor.seat !== this.#hostSeat)) return reject('NOT_ALLOWED')
+    const currentEpoch = actor.kind === 'seat' ? (this.#match?.view(actor.seat, now).epoch ?? 0) : 0
+    if (epoch !== currentEpoch) return reject('STALE_CONTROL')
+    const actorKey = actor.kind === 'seat' ? `seat:${actor.seat}` : actor.kind
+    const key = `${actorKey}:${epoch}:${requestId}`
+    const payload = JSON.stringify(action)
+    const previous = this.#configureAccepted.get(key)
+    if (previous !== undefined) {
+      return previous === payload ? { ok: true, requestId, replayed: true } : reject('REQUEST_CONFLICT')
+    }
+    if (this.playing || this.phase !== 'lobby') return reject('WRONG_PHASE')
+    if ([...this.#members.values()].some(member => member.controller === 'human' && member.seat !== this.#hostSeat)) {
+      return reject('WRONG_PHASE')
+    }
+    let selection: RoomConfiguration | null
+    try { selection = await resolve(action.setup) }
+    catch { selection = null }
+    if (!selection) return reject('NOT_ALLOWED')
+    if (!this.reconfigure(selection.profile, selection.setup, {
+      hostSeated: selection.hostSeated, humanSeats: selection.humanSeats, aiSeats: selection.aiSeats,
+    })) return reject('WRONG_PHASE')
+    this.#configureAccepted.set(key, payload)
+    return { ok: true, requestId, replayed: false }
+  }
+
+  /** 开局前更新房间配置：只替换设置、席位与规则 profile，不改变已完成的对局。 */
+  reconfigure(profile: TableProfile, setup: RoomSetupView, options: Omit<TableRoomOptions, 'setup' | 'hostName'> = {}): boolean {
+    if (this.playing || this.phase !== 'lobby') return false
+    // 配置变更会重建席位；只允许在房主一人（或不入席）时调整，避免把已入席玩家的会话改绑到 AI 或新席位。
+    if ([...this.#members.values()].some(member => member.controller === 'human' && member.seat !== this.#hostSeat)) return false
+    const hostSeated = options.hostSeated ?? this.hostSeated
+    const aiSeats = new Set(options.aiSeats ?? [])
+    const seats = new Set(profile.seats)
+    if ([...aiSeats].some(seat => !seats.has(seat))) return false
+    const previous = new Map(this.#members)
+    this.#profile = profile
+    this.#setup = setup
+    this.#configuredAiSeats = aiSeats
+    this.#humanSeats = new Set(profile.seats.filter(seat => !aiSeats.has(seat)))
+    this.#members.clear()
+    this.#events = []
+    this.#accepted.clear()
+    const hostSeat = hostSeated ? profile.seats[0]! : null
+    this.#hostSeat = hostSeat
+    this.host = hostSeat ?? 0
+    this.hostSeated = hostSeated
+    for (const seat of profile.seats) {
+      if (aiSeats.has(seat)) {
+        this.#members.set(seat, { seat, name: `AI ${seat}`, controller: 'ai', ready: true })
+        continue
+      }
+      if (hostSeated && seat === hostSeat) {
+        this.#members.set(seat, { seat, name: this.hostName, controller: 'human', ready: true })
+        continue
+      }
+      const existing = previous.get(seat)
+      if (existing?.controller === 'human') {
+        this.#members.set(seat, { seat, name: existing.name, controller: 'human', ready: false })
+      }
+    }
+    return true
+  }
+
+
+  /** 当前席位是否可提交规则窗、私聊和阶段动作；未入席房主和旁观者在服务端入口已被隔离。 */
+  isMember(seat: number): boolean { return this.#members.has(seat) }
+
+  /** 当前席位是否需要准备（配置席位已满时由房主统一开局）。 */
+  #readyRequired(): TableMember[] {
+    if (this.#humanSeats) return [...this.#humanSeats].flatMap(seat => {
+      const member = this.#members.get(seat)
+      return member ? [member] : []
+    })
+    return [...this.#members.values()]
   }
 
   get playing(): boolean { return this.#match !== null }
@@ -164,10 +314,72 @@ export class TableRoom {
 
   join(name: string): number | null {
     if (this.playing) return null
-    const seat = this.#profile.seats.find(id => !this.#members.has(id))
+    const seat = this.#profile.seats.find(id => !this.#members.has(id) && (!this.#humanSeats || this.#humanSeats.has(id)))
     if (seat === undefined) return null
     this.#members.set(seat, { seat, name, controller: 'human', ready: false })
     return seat
+  }
+
+  /** 旁观者不占游玩席位，可随时加入；只拿公开投影。 */
+  joinSpectator(name: string): string | null {
+    const trimmed = name.trim()
+    if (!trimmed || trimmed.length > 24) return null
+    const id = randomUUID()
+    this.#spectators.set(id, { id, name: trimmed, host: false })
+    return id
+  }
+
+  spectatorView(id: string, now: number): TableView {
+    const spectator = this.#spectators.get(id)
+    if (!spectator) throw new Error('旁观者不属于此房间')
+    return this.#publicTableView(now, {
+      role: 'spectator', seat: null, name: spectator.name, isHost: false,
+      canConfigure: false, canStart: false, canReady: false, canChatPublic: false, canChatPrivate: false, canAct: false,
+    })
+  }
+
+  /** 未入席房主：保留开局与管理入口，对局内容只读公开投影。 */
+  hostView(now: number): TableView {
+    return this.#publicTableView(now, {
+      role: 'host', seat: null, name: this.hostName, isHost: true,
+      canConfigure: !this.playing && this.phase === 'lobby', canStart: !this.playing && this.phase === 'lobby',
+      canReady: false, canChatPublic: false, canChatPrivate: false, canAct: false,
+    })
+  }
+
+  #publicTableView(now: number, access: TableAccess): TableView {
+    this.#checkFinished(now)
+    this.#syncDay(now)
+    if (this.#day) this.#refreshDay(now)
+    const publicView = this.#match?.publicView(now) ?? { cursor: 0, events: [] }
+    const rule: RuleView = { viewer: 0, epoch: 0, cursor: publicView.cursor, events: publicView.events, windows: [] }
+    const day = this.#dayStatus()
+    const setup = this.#setup
+    return {
+      roomId: this.id, title: this.#profile.title, seatLimit: this.#profile.seats.length,
+      phase: this.phase, viewer: 0, host: this.#hostSeat, hostName: this.hostName,
+      epoch: 0, members: this.#membersView(), spectators: this.#spectatorsView(),
+      access, ...(setup ? { setup } : {}),
+      ...(this.#profile.book ? { materials: { book: this.#profile.book } } : {}),
+      publicRule: { cursor: publicView.cursor, events: publicView.events },
+      rule, ...(day ? { day } : {}),
+      events: projectEvents(this.#events, 0).events.map(event => event.data),
+    }
+  }
+
+
+  #membersView(): TableMember[] {
+    return this.#profile.seats.flatMap(id => {
+      const member = this.#members.get(id)
+      return member ? [{ ...member }] : []
+    })
+  }
+
+  #spectatorsView(): TableSpectator[] {
+    return [
+      ...(this.#hostSeat === null ? [{ id: 'host', name: this.hostName, host: true }] : []),
+      ...[...this.#spectators.values()].map(item => ({ ...item })),
+    ]
   }
 
   tick(now: number): boolean {
@@ -433,6 +645,20 @@ export class TableRoom {
     return stage !== 'poll' && stage !== 'free'
   }
 
+  /** 房间统一命令入口：按会话职责、房主身份和成员状态决定能否执行；服务端只负责认证和转发。 */
+  dispatch(actor: TableSessionActor, input: unknown, now: number): Receipt {
+    const command = parseTableCommand(input)
+    if (!command) return { ok: false, code: 'INVALID_COMMAND', requestId: '' }
+    if (command.action.type === 'room.configure') {
+      return { ok: false, code: 'NOT_ALLOWED', requestId: command.requestId }
+    }
+    if (actor.kind === 'spectator') {
+      return { ok: false, code: 'NOT_ALLOWED', requestId: command.requestId }
+    }
+    if (actor.kind === 'host') return this.hostCommand(command, now)
+    return this.command(actor.seat, command, now)
+  }
+
   command(seat: number, input: unknown, now: number): Receipt {
     const command = parseTableCommand(input)
     if (!command) return { ok: false, code: 'INVALID_COMMAND', requestId: '' }
@@ -448,6 +674,7 @@ export class TableRoom {
     if (previous !== undefined) {
       return previous === payload ? { ok: true, requestId, replayed: true } : reject('REQUEST_CONFLICT')
     }
+    if (action.type === 'room.configure') return reject('NOT_ALLOWED')
     if (this.#stopped || this.#finished) return reject('WRONG_PHASE')
     this.#syncDay(now)
     if (this.#catchUpDay(now)) return reject('EXPIRED')
@@ -709,6 +936,47 @@ export class TableRoom {
     return receipt
   }
 
+  #startMatch(now: number): Rejection | null {
+    if (this.playing) return 'WRONG_PHASE'
+    if (this.#humanSeats) {
+      if ([...this.#humanSeats].some(seat => !this.#members.has(seat))) return 'NOT_READY'
+    }
+    if (this.#readyRequired().some(player => player.controller === 'human' && !player.ready)) return 'NOT_READY'
+    const match = this.#profile.start(now)
+    if (!match) return 'NOT_ALLOWED'
+    const aiSeats = this.#configuredAiSeats ?? new Set(this.#profile.seats.filter(id => !this.#members.has(id)))
+    for (const id of aiSeats) {
+      if (!this.#profile.seats.includes(id)) return 'NOT_ALLOWED'
+      const existing = this.#members.get(id)
+      if (existing) { existing.controller = 'ai'; existing.ready = true }
+      else this.#members.set(id, { seat: id, name: `AI ${id}`, controller: 'ai', ready: true })
+    }
+    this.#match = match
+    this.#installExpiryHold()
+    this.#syncDay(now)
+    return null
+  }
+
+  /** 未入席房主的房间命令入口：只允许管理动作，不能代任何席位发言或行动。 */
+  hostCommand(input: unknown, now: number): Receipt {
+    const command = parseTableCommand(input)
+    if (!command) return { ok: false, code: 'INVALID_COMMAND', requestId: '' }
+    const { epoch, requestId, action } = command
+    const reject = (code: Rejection): Receipt => ({ ok: false, requestId, code })
+    if (this.#hostSeat !== null) return reject('NOT_ALLOWED')
+    if (this.#stopped || this.#finished) return reject('WRONG_PHASE')
+    if (epoch !== 0) return reject('STALE_CONTROL')
+    const key = `host:${epoch}:${requestId}`
+    const payload = JSON.stringify(action)
+    const previous = this.#accepted.get(key)
+    if (previous !== undefined) return previous === payload ? { ok: true, requestId, replayed: true } : reject('REQUEST_CONFLICT')
+    if (action.type !== 'room.start') return reject('NOT_ALLOWED')
+    const rejection = this.#startMatch(now)
+    if (rejection) return reject(rejection)
+    this.#accepted.set(key, payload)
+    return { ok: true, requestId, replayed: false }
+  }
+
   #apply(member: TableMember, action: Exclude<TableAction, { type: 'rule.choose' }>, now: number): Rejection | null {
     if (action.type === 'room.ready') {
       if (this.playing) return 'WRONG_PHASE'
@@ -718,17 +986,8 @@ export class TableRoom {
     const seat = member.seat
     if (action.type === 'room.start') {
       if (this.playing) return 'WRONG_PHASE'
-      if (seat !== this.host) return 'NOT_ALLOWED'
-      if ([...this.#members.values()].some(player => !player.ready)) return 'NOT_READY'
-      const match = this.#profile.start(now)
-      if (!match) return 'NOT_ALLOWED'
-      for (const id of this.#profile.seats) {
-        if (!this.#members.has(id)) this.#members.set(id, { seat: id, name: `AI ${id}`, controller: 'ai', ready: true })
-      }
-      this.#match = match
-      this.#installExpiryHold()
-      this.#syncDay(now)
-      return null
+      if (seat !== this.#hostSeat) return 'NOT_ALLOWED'
+      return this.#startMatch(now)
     }
     if (!this.playing) return 'WRONG_PHASE'
     if (action.type === 'speech.skip') {
@@ -1048,21 +1307,42 @@ export class TableRoom {
     return windows.length === rule.windows.length ? rule : { ...rule, windows }
   }
 
+  #accessFor(member: TableMember, playing: boolean): TableAccess {
+    const isHost = member.seat === this.#hostSeat
+    const dayStage = this.#day?.stage ?? null
+    const publicChat = this.phase === 'playing' && (dayStage === null || dayStage === 'poll' || dayStage === 'free')
+    const privateChat = this.phase === 'playing' && (dayStage === null || dayStage === 'private')
+    return {
+      role: isHost ? 'host' : 'player', seat: member.seat, name: member.name, isHost,
+      canConfigure: !playing && isHost && this.phase === 'lobby',
+      canStart: !playing && isHost && this.phase === 'lobby',
+      canReady: !playing && this.phase === 'lobby',
+      canChatPublic: publicChat,
+      canChatPrivate: privateChat,
+      canAct: this.phase === 'playing',
+    }
+  }
+
   view(seat: number, now: number): TableView {
-    if (!this.#members.has(seat)) throw new Error('该席位不属于此房间')
+    const member = this.#members.get(seat)
+    if (!member) throw new Error('该席位不属于此房间')
     this.#checkFinished(now)
     this.#syncDay(now)
     if (this.#day) this.#refreshDay(now)
     const rule = this.#visibleRule(seat, now, this.#match?.view(seat, now) ?? null)
+    const publicView = this.#match?.publicView(now) ?? { cursor: 0, events: [] }
     const day = this.#dayStatus()
+    const setup = this.#setup
     return {
       roomId: this.id, title: this.#profile.title, seatLimit: this.#profile.seats.length,
-      phase: this.phase, viewer: seat, host: this.host, epoch: rule?.epoch ?? 0,
+      phase: this.phase, viewer: seat, host: this.#hostSeat, hostName: this.hostName,
+      epoch: rule?.epoch ?? 0,
+      members: this.#membersView(),
+      spectators: this.#spectatorsView(),
+      access: this.#accessFor(member, this.playing),
+      ...(setup ? { setup } : {}),
       ...(this.#profile.roleNames ? { roleNames: this.#profile.roleNames } : {}),
-      members: this.#profile.seats.flatMap(id => {
-        const member = this.#members.get(id)
-        return member ? [{ ...member }] : []
-      }),
+      publicRule: { cursor: publicView.cursor, events: publicView.events },
       rule, ...(day ? { day } : {}),
       events: projectEvents(this.#events, seat).events.map(event => event.data),
       ...(rule && this.#profile.book ? (() => {

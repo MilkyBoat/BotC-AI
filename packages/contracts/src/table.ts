@@ -1,5 +1,6 @@
 import { isChatText } from './index.ts'
 import type { PublicHostStrategy, SeatMaterials } from './materials.ts'
+import type { ScriptCatalogResponse } from './catalog.ts'
 import type { RuleGuess, RuleView } from './rules.ts'
 import { isRuleId, parseRuleCommand } from './rules.ts'
 
@@ -14,6 +15,7 @@ export function turnDuration(controller: 'human' | 'ai'): number {
 export type TableAction =
   | { type: 'room.ready'; ready: boolean }
   | { type: 'room.start' }
+  | { type: 'room.configure'; setup: RoomSetup }
   | { type: 'chat.public'; text: string }
   | { type: 'chat.private'; seat: number; text: string }
   | { type: 'chat.end'; stage: 'private' | 'public' }
@@ -27,6 +29,8 @@ export interface TableCommand {
   epoch: number
   action: TableAction
 }
+
+export type ConfigureTableCommand = TableCommand & { action: Extract<TableAction, { type: 'room.configure' }> }
 
 export type AgentConversationAction =
   | { type: 'chat.public' }
@@ -65,6 +69,72 @@ export interface TableMember {
   name: string
   controller: 'human' | 'ai'
   ready: boolean
+}
+
+/** 开桌设置：剧本、游玩人数和由 AI 控制的席位；其余席位为真人席。 */
+export interface RoomSetup {
+  scriptId: string
+  playerCount: number
+  aiSeats: readonly number[]
+}
+
+export interface RoomSetupView extends RoomSetup {
+  scriptName: string
+  hostSeated: boolean
+}
+
+/** 房间命令的会话职责标识：由房间依据身份与职责校验管理权限。 */
+export type TableSessionActor = { kind: 'seat'; seat: number } | { kind: 'host' } | { kind: 'spectator' }
+
+export interface CreateRoomRequest {
+  name: string
+  /** 默认 true；false 时房主不入席，只保留管理与开局权限，对局内容只读公开投影。 */
+  hostSeated?: boolean
+  /** 默认使用服务端默认剧本与人数；提供时按目录校验并创建对应席位配置。 */
+  setup?: RoomSetup
+}
+
+export interface JoinRoomRequest {
+  name: string
+  /** 默认 player；spectator 不占座位，任意阶段可加入，只读公开投影。 */
+  role?: 'player' | 'spectator'
+}
+
+export interface TableSpectator {
+  id: string
+  name: string
+  host: boolean
+}
+
+/** 规则流通道：全局规则事件只包含公开项，本席秘密与裁定资料不进入。 */
+export interface TableRuleStream {
+  viewer: number | 'public'
+  cursor: number
+  events: RuleView['events']
+}
+
+/** 房间公开事件时间线（确认后的公开事件），供旁观者、未入席房主和整桌回看。 */
+export type TableTimelineEvent = TableEvent
+
+export interface TableAccess {
+  role: 'host' | 'player' | 'spectator'
+  /** 入席时为席位号；未入席房主和旁观者为 null。 */
+  seat: number | null
+  name: string
+  isHost: boolean
+  canConfigure: boolean
+  canStart: boolean
+  canReady: boolean
+  canChatPublic: boolean
+  canChatPrivate: boolean
+  canAct: boolean
+}
+
+export interface ReceiptMessage {
+  ok: boolean
+  requestId?: string
+  replayed?: boolean
+  code?: string
 }
 
 export interface DayStatus {
@@ -122,16 +192,27 @@ export interface TableView {
   title: string
   seatLimit: number
   phase: 'lobby' | 'playing' | 'ended'
+  /** 兼容字段：入席时为席位号；未入席房主和旁观者为 0，请优先读取 access.seat。 */
   viewer: number
-  host: number
+  host: number | null
+  hostName?: string
   epoch: number
   members: TableMember[]
+  /** 旁观者不占游玩席位；未入席房主也列在这里。 */
+  spectators?: TableSpectator[]
   roleNames?: Readonly<Record<string, string>>
-  /** 本席获授权的公开规则和感知身份；不是真实阵容。 */
+  /** 当前会话的职责与操作权限；服务端始终按真实会话校验。 */
+  access?: TableAccess
+  /** 当前房间的开桌设置（存在已配置设置时给出）。 */
+  setup?: RoomSetupView
+  /** 当前房间公开规则流（已投影的公开规则事件）；未入席房主与旁观者用此字段阅读公开进展。 */
+  publicRule?: Pick<RuleView, 'cursor' | 'events'>
+  /** 本席获授权的公开规则和感知身份；未入席房主与旁观者只拿公开角色卡。 */
   materials?: SeatMaterials
   rule: RuleView | null
   day?: DayStatus
   agentConversation?: AgentConversationOpportunity
+  /** 当前会话按受众投影后的房间事件，不含他席私聊。 */
   events: TableEvent[]
 }
 
@@ -152,6 +233,38 @@ export interface TableErrorResponse {
   code: string
   message: string
 }
+
+export function parseRoomSetup(value: unknown): RoomSetup | null {
+  if (!isRecord(value) || !hasOnly(value, 'scriptId', 'playerCount', 'aiSeats')) return null
+  const { scriptId, playerCount, aiSeats } = value
+  if (typeof scriptId !== 'string' || !scriptId.trim() || scriptId.length > 256) return null
+  if (typeof playerCount !== 'number' || !Number.isSafeInteger(playerCount) || playerCount < 5 || playerCount > 15) return null
+  if (!Array.isArray(aiSeats) || aiSeats.length > playerCount ||
+      aiSeats.some(seat => !isSeat(seat) || seat > playerCount) || new Set(aiSeats).size !== aiSeats.length) return null
+  return { scriptId: scriptId.trim(), playerCount, aiSeats: [...aiSeats as number[]].sort((a, b) => a - b) }
+}
+
+export function parseCreateRoomRequest(value: unknown): CreateRoomRequest | null {
+  if (!isRecord(value) || typeof value.name !== 'string' || !value.name.trim() || value.name.length > 24) return null
+  if (Object.keys(value).some(key => !['name', 'hostSeated', 'setup'].includes(key))) return null
+  if (value.hostSeated !== undefined && typeof value.hostSeated !== 'boolean') return null
+  const setup = value.setup === undefined ? undefined : parseRoomSetup(value.setup)
+  if (value.setup !== undefined && !setup) return null
+  return {
+    name: value.name.trim(),
+    ...(value.hostSeated === undefined ? {} : { hostSeated: value.hostSeated }),
+    ...(setup ? { setup } : {}),
+  }
+}
+
+export function parseJoinRoomRequest(value: unknown): JoinRoomRequest | null {
+  if (!isRecord(value) || typeof value.name !== 'string' || !value.name.trim() || value.name.length > 24) return null
+  if (Object.keys(value).some(key => !['name', 'role'].includes(key))) return null
+  if (value.role !== undefined && value.role !== 'player' && value.role !== 'spectator') return null
+  return { name: value.name.trim(), ...(value.role === undefined ? {} : { role: value.role }) }
+}
+
+export type { ScriptCatalogResponse }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -181,6 +294,12 @@ export function parseTableCommand(value: unknown): TableCommand | null {
     case 'room.start':
       if (hasOnly(action, 'type')) return { requestId, epoch, action: { type } }
       break
+    case 'room.configure': {
+      if (!hasOnly(action, 'type', 'setup')) break
+      const setup = parseRoomSetup(action.setup)
+      if (setup) return { requestId, epoch, action: { type, setup } }
+      break
+    }
     case 'chat.public':
       if (hasOnly(action, 'type', 'text') && isChatText(text))
         return { requestId, epoch, action: { type, text: text.trim() } }

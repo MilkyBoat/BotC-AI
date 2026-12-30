@@ -4,10 +4,12 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { WebSocket, WebSocketServer } from 'ws'
 import type { Receipt } from '../../../packages/contracts/src/index.ts'
 import type { RuleCommand, RuleView } from '../../../packages/contracts/src/rules.ts'
-import type { PublicHostCommand, PublicHostView, TableView } from '../../../packages/contracts/src/table.ts'
-import { parsePublicHostCommand } from '../../../packages/contracts/src/table.ts'
+import type { ConfigureTableCommand, PublicHostCommand, PublicHostView, TableView } from '../../../packages/contracts/src/table.ts'
+import { parsePublicHostCommand, parseTableCommand } from '../../../packages/contracts/src/table.ts'
 import { TableRoom } from '../../../packages/room/src/table.ts'
 import type { TableProfile } from '../../../packages/room/src/table.ts'
+import { parseCreateRoomRequest, parseJoinRoomRequest } from '../../../packages/contracts/src/table.ts'
+import type { ScriptRegistry } from './script-registry.ts'
 import type { DeveloperRoomView } from '../../../packages/contracts/src/developer.ts'
 import type { DeveloperRooms } from './developer-room.ts'
 
@@ -27,6 +29,8 @@ interface AiSeatInput {
 
 interface ApiOptions {
   profile: TableProfile
+  /** 可选剧本目录：配置后允许建房时选择剧本和人数、按需重建每桌 profile。 */
+  scripts?: ScriptRegistry | undefined
   adjudicatorToken?: string | undefined
   playerAgentToken?: string | undefined
   publicHostToken?: string | undefined
@@ -39,11 +43,12 @@ interface ApiOptions {
   onRoomEnded?(roomId: string): void
 }
 
+type SessionTarget = { kind: 'seat'; seat: number } | { kind: 'host' } | { kind: 'spectator'; spectatorId: string }
 interface RoomEntry {
   room: TableRoom
-  sessions: Map<string, number>
+  sessions: Map<string, SessionTarget>
   hostAccepted: Map<string, string>
-  sockets: Map<WebSocket, { seat: number; last: string | null }>
+  sockets: Map<WebSocket, { target: SessionTarget; last: string | null }>
   ai: AiSeat[]
   cancelTick: (() => void) | null
   alarmAt: number | null
@@ -125,6 +130,14 @@ function defaultSchedule(run: () => void, delay: number) {
   return () => clearTimeout(timer)
 }
 
+function isRecordRequest(value: unknown): value is { requestId: string } {
+  return typeof value === 'object' && value !== null && !Array.isArray(value) && 'requestId' in value && typeof value.requestId === 'string'
+}
+
+function isConfigureAction(value: unknown): boolean {
+  return isRecordRequest(value) && 'action' in value && typeof value.action === 'object' && value.action !== null && (value.action as { type?: unknown }).type === 'room.configure'
+}
+
 function invalidate(requestId: string): Receipt {
   return { ok: false, code: 'INVALID_ACTOR', requestId }
 }
@@ -166,7 +179,7 @@ function publicHostStageFingerprint(view: { phase: string; day?: PublicHostView[
 }
 
 export function createTableApi({
-  profile, adjudicatorToken, playerAgentToken, publicHostToken, publicHostWriteToken, developer,
+  profile, scripts, adjudicatorToken, playerAgentToken, publicHostToken, publicHostWriteToken, developer,
   now = Date.now, schedule = defaultSchedule, attachAi, onRoomStarted, onRoomEnded,
 }: ApiOptions) {
   if (playerAgentToken && playerAgentToken === adjudicatorToken) throw new Error('玩家和裁定凭据必须不同')
@@ -199,6 +212,15 @@ export function createTableApi({
     onRoomEnded?.(entry.room.id)
   }
 
+  function viewFor(entry: RoomEntry, target: SessionTarget, time: number): TableView {
+    return target.kind === 'seat' ? entry.room.view(target.seat, time)
+      : target.kind === 'host' ? entry.room.hostView(time) : entry.room.spectatorView(target.spectatorId, time)
+  }
+
+  function roomActor(target: SessionTarget): import('../../../packages/contracts/src/table.ts').TableSessionActor {
+    return target.kind === 'seat' ? { kind: 'seat', seat: target.seat } : { kind: target.kind }
+  }
+
   function flush(entry: RoomEntry) {
     entry.changed = false
     if (closing) return
@@ -209,7 +231,7 @@ export function createTableApi({
     }
     for (const [socket, client] of entry.sockets) {
       if (socket.readyState !== WebSocket.OPEN) continue
-      const payload = JSON.stringify(entry.room.view(client.seat, time))
+      const payload = JSON.stringify(viewFor(entry, client.target, time))
       if (payload !== client.last) {
         client.last = payload
         socket.send(payload)
@@ -268,24 +290,26 @@ export function createTableApi({
     })
   }
 
-  function session(entry: RoomEntry, request: IncomingMessage): number | undefined {
+  function session(entry: RoomEntry, request: IncomingMessage): SessionTarget | undefined {
     const match = /(?:^|;\s*)table_session=([0-9a-f]{64})(?=;|$)/.exec(request.headers.cookie ?? '')
     return match?.[1] ? entry.sessions.get(match[1]) : undefined
   }
 
-  function createSession(response: ServerResponse, entry: RoomEntry, seat: number) {
+  function createSession(response: ServerResponse, entry: RoomEntry, target: SessionTarget) {
     const token = randomBytes(32).toString('hex')
-    entry.sessions.set(token, seat)
+    entry.sessions.set(token, target)
     response.setHeader('Set-Cookie', `${cookieName}=${token}; Path=/api/rooms/${entry.room.id}; HttpOnly; SameSite=Strict`)
-    send(response, 201, { roomId: entry.room.id })
+    send(response, 201, { roomId: entry.room.id, ...(target.kind === 'spectator' ? { spectatorId: target.spectatorId } : {}), ...(target.kind === 'seat' ? { seat: target.seat } : {}) })
   }
 
-  function createRoom(name: string) {
+  function createRoom(name: string, profileForRoom = profile, roomOptions: { hostName?: string; hostSeated?: boolean; humanSeats?: readonly number[]; aiSeats?: readonly number[]; setup?: import('../../../packages/contracts/src/table.ts').RoomSetupView } = {}) {
     let id: string
     do id = randomBytes(3).toString('hex').toUpperCase()
     while (rooms.has(id))
+    const hostSeated = roomOptions.hostSeated ?? true
     const entry: RoomEntry = {
-      room: new TableRoom(id, name, profile, Boolean(playerAgentAuthorization)), sessions: new Map(), hostAccepted: new Map(),
+      room: new TableRoom(id, name, profileForRoom, Boolean(playerAgentAuthorization), { ...roomOptions, hostName: roomOptions.hostName ?? name, hostSeated }),
+      sessions: new Map(), hostAccepted: new Map(),
       sockets: new Map(), ai: [], cancelTick: null, alarmAt: null, changed: false, endedReported: false,
     }
     rooms.set(id, entry)
@@ -435,9 +459,41 @@ export function createTableApi({
       await handleLocalAgent(request, response, playerAgentRoute[1]!, playerAgentRoute[3]!, Number(playerAgentRoute[2]))
       return
     }
+    if (request.method === 'GET' && path === '/api/scripts') {
+      if (!scripts) throw new RequestFailure(404, 'NOT_FOUND', '当前服务未配置剧本目录')
+      send(response, 200, { scripts: scripts.entries })
+      return
+    }
     if (request.method === 'POST' && path === '/api/rooms') {
-      const entry = createRoom(readName(await readJson(request)))
-      createSession(response, entry, entry.room.host)
+      const raw = await readJson(request)
+      if (!scripts) {
+        if (Object.keys(raw as object).some(key => !['name'].includes(key))) throw new RequestFailure(400, 'INVALID_COMMAND', '当前服务未配置剧本目录')
+        const entry = createRoom(readName(raw))
+        createSession(response, entry, { kind: 'seat', seat: entry.room.host })
+        return
+      }
+      const parsed = parseCreateRoomRequest(raw)
+      if (!parsed) throw new RequestFailure(400, 'INVALID_COMMAND', '创建房间参数无效')
+      const hostSeated = parsed.hostSeated ?? true
+      // 保持现有本机启动方式：只填昵称时沿用启动时绑定的剧本、人数与抽签 profile。
+      if (parsed.setup === undefined && hostSeated) {
+        const entry = createRoom(parsed.name)
+        createSession(response, entry, { kind: 'seat', seat: entry.room.host })
+        return
+      }
+      const setup = parsed.setup ?? {
+        scriptId: scripts.defaultScriptId, playerCount: scripts.defaultPlayerCount,
+        aiSeats: Array.from({ length: Math.max(0, scripts.defaultPlayerCount - (hostSeated ? 1 : 0)) },
+          (_, index) => index + (hostSeated ? 2 : 1)),
+      }
+      let selection
+      try { selection = await scripts.profileFor(setup.scriptId, setup.playerCount, hostSeated, setup.aiSeats) }
+      catch (error) { throw new RequestFailure(400, 'INVALID_SETUP', error instanceof Error ? error.message : String(error)) }
+      const entry = createRoom(parsed.name, selection.profile, {
+        hostName: parsed.name, hostSeated, humanSeats: selection.humanSeats,
+        aiSeats: selection.aiSeats, setup: selection.setup,
+      })
+      createSession(response, entry, hostSeated ? { kind: 'seat', seat: 1 } : { kind: 'host' })
       return
     }
 
@@ -446,25 +502,34 @@ export function createTableApi({
     if (!entry) throw new RequestFailure(404, 'ROOM_NOT_FOUND', '未找到房间，请检查房号')
     const action = route?.[2]
     if (action === 'join' && request.method === 'POST') {
-      const name = readName(await readJson(request))
+      const raw = await readJson(request)
+      const parsed = scripts ? parseJoinRoomRequest(raw) : readName(raw) ? { name: readName(raw) } : null
+      if (!parsed) throw new RequestFailure(400, 'INVALID_NAME', '昵称需要 1 到 24 个字符')
       if (session(entry, request) !== undefined) {
         send(response, 200, { roomId: entry.room.id })
         return
       }
+      if (parsed.role === 'spectator') {
+        const spectatorId = entry.room.joinSpectator(parsed.name)
+        if (!spectatorId) throw new RequestFailure(400, 'INVALID_NAME', '昵称需要 1 到 24 个字符')
+        createSession(response, entry, { kind: 'spectator', spectatorId })
+        publish(entry)
+        return
+      }
       if (entry.room.playing) throw new RequestFailure(409, 'ROOM_STARTED', '对局已经开始')
-      const seat = entry.room.join(name)
+      const seat = entry.room.join(parsed.name)
       if (seat === null) throw new RequestFailure(409, 'ROOM_FULL', '房间已满')
-      createSession(response, entry, seat)
+      createSession(response, entry, { kind: 'seat', seat })
       publish(entry)
       return
     }
 
-    const seat = session(entry, request)
-    if (seat === undefined) throw new RequestFailure(401, 'SESSION_REQUIRED', '请先加入此房间')
+    const target = session(entry, request)
+    if (target === undefined) throw new RequestFailure(401, 'SESSION_REQUIRED', '请先加入此房间')
     if (action === 'view' && request.method === 'GET') {
       const at = now()
       advance(entry, at)
-      send(response, 200, entry.room.view(seat, at))
+      send(response, 200, viewFor(entry, target, at))
       return
     }
     if (action === 'commands' && request.method === 'POST') {
@@ -472,7 +537,25 @@ export function createTableApi({
       const at = now()
       advance(entry, at)
       const playing = entry.room.playing
-      const receipt = entry.room.command(seat, input, at)
+      let receipt: Receipt = { ok: false, code: 'INVALID_COMMAND', requestId: isRecordRequest(input) ? input.requestId : '' }
+      const configureLike = isConfigureAction(input)
+      const parsed = parseTableCommand(input)
+      if (configureLike) {
+        if (!parsed || parsed.action.type !== 'room.configure') receipt = { ok: false, code: 'INVALID_COMMAND', requestId: parsed?.requestId ?? (isRecordRequest(input) ? input.requestId : '') }
+        else if (!scripts) receipt = { ok: false, code: 'INVALID_COMMAND', requestId: parsed.requestId }
+        else {
+          receipt = await entry.room.configure(roomActor(target), parsed as ConfigureTableCommand, async setup => {
+            try {
+              const selection = await scripts.profileFor(setup.scriptId, setup.playerCount,
+                entry.room.hostSeated, setup.aiSeats)
+              return { profile: selection.profile, setup: selection.setup, hostSeated: selection.hostSeated,
+                humanSeats: selection.humanSeats, aiSeats: selection.aiSeats }
+            } catch {
+              return null
+            }
+          }, at)
+        }
+      } else receipt = entry.room.dispatch(roomActor(target), input, at)
       if (!playing && entry.room.playing) {
         attachPlayers(entry)
         onRoomStarted?.(entry.room.id, entry.room.aiSeats)
@@ -507,16 +590,16 @@ export function createTableApi({
   server.on('upgrade', (request, socket, head) => {
     const id = /^\/api\/rooms\/([0-9A-F]{6})\/stream$/.exec(pathOf(request))?.[1]
     const entry = id ? rooms.get(id) : undefined
-    const seat = entry ? session(entry, request) : undefined
-    if (!entry || seat === undefined || !sameOrigin(request) || closing) {
+    const target = entry ? session(entry, request) : undefined
+    if (!entry || target === undefined || !sameOrigin(request) || closing) {
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
       return
     }
     websocket.handleUpgrade(request, socket, head, client => {
       const at = now()
       advance(entry, at)
-      const initial = JSON.stringify(entry.room.view(seat, at))
-      entry.sockets.set(client, { seat, last: initial })
+      const initial = JSON.stringify(viewFor(entry, target, at))
+      entry.sockets.set(client, { target, last: initial })
       client.on('close', () => { entry.sockets.delete(client) })
       client.on('error', () => { client.terminate() })
       client.send(initial)

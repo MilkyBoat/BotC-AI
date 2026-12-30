@@ -1,0 +1,73 @@
+/* 在演示原有样式之上补齐入房、等待和交互控件的布局，不改动原版色值、字体与面板语言。 */
+#app { position: fixed; inset: 0; overflow: hidden; isolation: isolate; }
+.token-art { display: contents; }
+.self-seal { font-size: 0; }
+.entry-layer, .lobby-layer {
+  position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center;
+  padding: 18px; pointer-events: none; overflow-y: auto;
+}
+.entry-card, .lobby-card { pointer-events: auto; width: min(440px, 100%); max-height: calc(100vh - 36px); overflow-y: auto; scrollbar-width: thin; }
+.entry-card { width: clamp(288px, 34vw, 430px); }
+.entry-title { text-align: center; color: #f2dfb6; font-size: 20px; letter-spacing: .12em; font-weight: 700; }
+.entry-form, .entry-create, .lobby-config { display: flex; flex-direction: column; gap: 10px; }
+.entry-card .field { gap: 10px; }
+.entry-card .field label { min-width: 76px; }
+.entry-card .field input, .entry-card .field select, .lobby-card .field select {
+  width: 152px; height: 36px; padding: 0 11px; border: 1px solid rgba(190,153,97,.42); border-radius: 3px;
+  background: rgba(12,9,8,.86); color: #f0e1c5; font-size: 13px; letter-spacing: .03em;
+  box-shadow: inset 0 1px 3px rgba(0,0,0,.45);
+}
+.entry-card .field input:disabled { opacity: .5; }
+.entry-card .field input::placeholder { color: #8d7c67; }
+.entry-card .field select option, .lobby-card .field select option { background: #1b1410; color: #f0e1c5; }
+.entry-actions, .lobby-actions { display: flex; align-items: center; gap: 8px; }
+.entry-actions .np-clear, .entry-actions .start-btn { flex: 1 1 0; }
+.entry-submit { height: 38px; }
+.entry-note, .lobby-status { color: #bca88a; font-size: 12px; line-height: 1.55; }
+.entry-note { text-align: center; }
+.entry-sep, .lobby-sep { height: 1px; background: linear-gradient(90deg, rgba(190,153,97,.05), rgba(190,153,97,.26), rgba(190,153,97,.05)); }
+.entry-toggle { display: flex; align-items: center; gap: 8px; color: #d8c19a; font-size: 12px; line-height: 1.5; }
+.entry-toggle input { accent-color: #9d7547; }
+.error-note { color: #ffd0b8; font-size: 12px; line-height: 1.55; text-align: center; overflow-wrap: anywhere; }
+.lobby-card { width: min(470px, 100%); gap: 10px; }
+.lobby-card .setup-crest { margin-bottom: 0; }
+.lobby-seats { display: flex; flex-wrap: wrap; gap: 5px; justify-content: center; }
+.lobby-config { border-top: 1px solid rgba(190,153,97,.18); padding-top: 10px; }
+.lobby-config .field { gap: 8px; }
+.lobby-config .field select { width: 152px; }
+.lobby-actions .start-btn { flex: 1 1 0; }
+.lobby-home { align-self: center; }
+/* 标记面板中的技能格使用当前角色公开图，圆角与演示一致 */
+.np-token-item img { border-radius: 50%; }
+/* 时间线文字保持可读，不挤压为任意排布 */
+.recap .ev-row > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.recap .ev-row { gap: 7px; }
+.pc-btn { display: inline-flex; align-items: center; justify-content: center; }
+.pc-phase { text-align: center; }
+.vote-panel .vp-result { justify-content: center; }
+#playCenter { max-height: calc(100vh - 24px); }
+.st-todo .stt-compose select { flex: 1 1 0; min-width: 0; height: 32px; border: 1px solid rgba(190,153,97,.36); border-radius: 5px; background: rgba(10,8,7,.72); color: #f0e1c5; font-size: 12px; }
+.stt-compose .np-clear { flex: 0 0 32px; height: 32px; padding: 0; }
+.stt-foot .pc-btn, .stt-foot .stt-ok { white-space: nowrap; }
+/* 扩大命中区域而不改变 demo 的视觉尺寸 */
+.np-cat, .v4m-dtab, .v4m-tab, .corner-btn, .gear-btn { touch-action: manipulation; }
+/* 不把原版隐藏浮层露出来 */
+.chat-full[aria-hidden="true"], .recap-full[aria-hidden="true"] { visibility: hidden; }
+.chat-shell.open .chat-full[aria-hidden="false"], .recap.open .recap-full[aria-hidden="false"] { visibility: visible; }
+/* 没有悬停的键盘和触屏用户也能看出焦点 */
+.vp-btn:focus-visible, .pc-btn:focus-visible, .stt-ok:focus-visible, .stt-opt:focus-visible, .np-clear:focus-visible { outline: 2px solid #d9b879; outline-offset: 2px; }
+
+/* 中央提示位于盘面中圈偏下，不遮挡圆牌；待办卡默认居中，可覆盖座位。 */
+#playCenter.center-rest { top: calc(50% + 44px) !important; transform: translate(-50%, 0); }
+#playCenter.center-rest .pc-phase { margin: 0; }
+@media (max-width: 760px) { .entry-card, .lobby-card { width: min(400px, 100%); } }
+@media (max-height: 640px) { .entry-card, .lobby-card { gap: 8px; padding: 16px; } .entry-card .field input, .entry-card .field select { height: 32px; } .entry-layer, .lobby-layer { padding: 10px; } }
+.note-pop { max-height: calc(100vh - 24px); overflow-y: auto; }
+/* 说书人会话卡里的待办使用与中央卡相同的输入与选项视觉；卡片宽度更窄时压缩下拉与间距。 */
+#chatMsgs .st-card .stt-compose { gap: 5px; padding-top: 6px; }
+#chatMsgs .st-card .stt-compose select { flex: 1 1 0; min-width: 0; height: 30px; padding: 0 6px; border: 1px solid rgba(190,153,97,.36); border-radius: 5px; background: rgba(10,8,7,.72); color: #f0e1c5; font-size: 12px; }
+#chatMsgs .st-card .stt-compose .np-clear { flex: 0 0 30px; height: 30px; padding: 0; }
+#chatMsgs .st-card .stt-ability { font-size: 11.5px; line-height: 1.45; color: #d2bea0; }
+#chatMsgs .st-card .stt-opts { gap: 4px; }
+#chatMsgs .st-card .stt-foot, #chatMsgs .st-card .stc-foot { gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+#playCenter.center-rest.chat-open { transform: translate(-50%, 0); top: calc(50% - 10px) !important; }

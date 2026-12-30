@@ -3,6 +3,9 @@ import { appendFileSync, writeFileSync } from 'node:fs'
 import { createLocalTrial } from './local-trial.ts'
 import { createDeveloperRooms } from './developer-room.ts'
 import { readLocalTableProfile } from './profile-local.ts'
+import { loadScriptRegistry } from './script-registry.ts'
+import { dirname } from 'node:path'
+import { readFile } from 'node:fs/promises'
 import { createTableApi } from './table-api.ts'
 
 try {
@@ -26,6 +29,10 @@ try {
     if (usagePath !== undefined && !usagePath.trim()) throw new Error('--model-usage-out 需要新的输出文件')
     const developer = values.developer ? createDeveloperRooms() : undefined
     const profile = await readLocalTableProfile(script, values.rules, values)
+    const ruleFormat = (JSON.parse(await readFile(values.rules, 'utf8')) as { format?: unknown }).format
+    const scripts = ruleFormat === 'role-library/1'
+      ? await loadScriptRegistry(dirname(script), values.rules, undefined, profile.seats.length)
+      : undefined
     let usageWriteFailed = false
     const trial = createLocalTrial({ host: values.host, port, developer, publicHost: true,
       ...(usagePath ? { onModelUsage(roomId, record) {
@@ -36,7 +43,7 @@ try {
     })
     if (usagePath) writeFileSync(usagePath, '', { flag: 'wx', mode: 0o600 })
     const { server, close: closeApi, startAllAiRoom } = createTableApi({
-      profile,
+      profile, scripts,
       adjudicatorToken: trial.adjudicatorToken,
       playerAgentToken: trial.playerAgentToken,
       publicHostToken: trial.publicHostToken,
