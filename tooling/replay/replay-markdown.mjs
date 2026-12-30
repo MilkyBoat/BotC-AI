@@ -150,8 +150,8 @@ const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').re
 const short = (s, max = 180) => s.length > max ? `${s.slice(0, max - 1)}…` : s
 
 async function loadReplay(dir) {
-  const views = join(dir, 'views-and-events.jsonl'), dev = join(dir, 'developer-events.jsonl')
-  if (!existsSync(views) && !existsSync(dev)) throw new Error('找不到该局的回放记录。')
+  const views = join(dir, 'views-and-events.jsonl'), dev = join(dir, 'developer-events.jsonl'), usage = join(dir, 'model-usage.jsonl')
+  if (![views, dev, usage].some(path => existsSync(path))) throw new Error('找不到该局的回放或模型记录。')
   const summary = readJson(join(dir, 'summary.json')) ?? {}
   const roleNames = {}, members = new Map(), events = new Map(), windows = new Map(), books = []
   let start, end, lastBookKey, lastBookAt, title, roomId = summary.roomId
@@ -243,7 +243,7 @@ async function loadReplay(dir) {
       contexts.get(who).push({ at, fields: { evidence, skillResults, messages } })
     }
   })
-  await readLines(join(dir, 'model-usage.jsonl'), record => archiveModelUsage(archived, record))
+  await readLines(usage, record => archiveModelUsage(archived, record))
   return { summary, roleNames, members, events: [...events.values()].sort((a, b) => a.at - b.at), windows, decisions: [...decisions.values()], contexts, books, lastBookAt, start: start ?? firstDev, end: end ?? lastDev, title, roomId, legacy, archived }
 }
 

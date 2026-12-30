@@ -23,10 +23,10 @@ const frame = (ms, byViewer = {}, book) => ({ poll: ms + 1, capturedAt: base + m
     viewer === 'moderator' ? { grimoire: book && { players: book } } : { title: '梦殒春宵', members, roleNames } }]),
 ) })
 
-function render({ frames = [], dev = [], notes, summary, usage }) {
+function render({ frames = [], dev = [], notes, summary, usage, monitorOnly = false }) {
   const dir = mkdtempSync(join(tmpdir(), 'botc-replay-'))
   try {
-    for (const [name, rows] of [['views-and-events.jsonl', frames], ['developer-events.jsonl', dev]]) {
+    for (const [name, rows] of monitorOnly ? [] : [['views-and-events.jsonl', frames], ['developer-events.jsonl', dev]]) {
       writeFileSync(join(dir, name), rows.map(record => JSON.stringify(record)).join('\n'))
     }
     if (summary) writeFileSync(join(dir, 'summary.json'), JSON.stringify(summary))
@@ -180,13 +180,16 @@ test('默认拒绝覆盖已有回放，并用 0600 创建新文件', () => {
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
-test('逐请求列出首输出与完整耗时，新档只渲染记录字段，旧档不猜窗口关联', () => {
+test('逐请求列出产品场景、双首 token 和完整耗时，旧档保留但不套新口径', () => {
   const usage = [
     { roomId: '0ABC12', actor: 1, requestId: 'r1', source: 'decision', phase: 'started', at: new Date(base).toISOString() },
     { roomId: '0ABC12', actor: 1, requestId: 'r1', source: 'decision', phase: 'ended', at: new Date(base + 2000).toISOString(),
       status: 'completed', elapsedMs: 2000, firstOutputMs: 350, usage: { inputTokens: 10, outputTokens: 2 } },
     { roomId: '0ABC12', actor: 'moderator', requestId: 'r2', source: 'branch', phase: 'ended', at: new Date(base + 9000).toISOString(),
       status: 'cancelled', elapsedMs: 900, windowId: windowId },
+    { roomId: '0ABC12', actor: 'publicHost', requestId: 'r3', source: 'decision', scene: 'public-host', phase: 'ended',
+      at: new Date(base + 12000).toISOString(), status: 'completed', elapsedMs: 1500, firstTokenMs: 0, firstJsonTokenMs: 821,
+      textOutputs: ['public-host-speech'], usage: { inputTokens: 10, outputTokens: 2 } },
   ]
   const md = render({ summary: { roomId: '0ABC12' }, usage, dev: [
     event('model_started', 0, 2, { modelRequest: 'old1' }, null, 'old-window'),
@@ -194,9 +197,11 @@ test('逐请求列出首输出与完整耗时，新档只渲染记录字段，�
     event('decision_started', 2000, 2, { kind: 'choice' }, null, 'old-window'),
   ] })
   const requests = md.split('## 模型请求耗时')[1].split('## 全局时间线')[0]
-  assert.match(requests, /\| 1 号 \| #1 \|.*\| 对局决策与播报 \| 已完成 \| 350 毫秒 \| 2\.0 秒 \| 未记录 \|/)
-  assert.match(requests, /说书人（私下裁定） \| #1 \|.*后台分支 \| 已取消 \| — \| 900 毫秒 \| 未记录 \|/)
-  assert.doesNotMatch(requests, /r1|r2|0ABC12/)
+  assert.match(requests, /\| 1 号 \| #1 \|.*\| 对局决策与播报 \| — \| 已完成 \| 350 毫秒（旧口径） \| — \| 2\.0 秒 \| 未记录 \|/)
+  assert.match(requests, /说书人（私下裁定） \| #1 \|.*后台分支 \| — \| 已取消 \| — \| — \| 900 毫秒 \| 未记录 \|/)
+  assert.match(requests, /说书人（公开主持） \| #1 \|.*说书人公开播报 \| 公开播报 \| 已完成 \| 0 毫秒 \| 821 毫秒 \| 1\.5 秒 \| 未记录 \|/)
+  assert.doesNotMatch(requests, /r1|r2|r3|0ABC12/)
+  assert.match(render({ usage, monitorOnly: true }), /821 毫秒.*1\.5 秒/)
   const noWindowStart = event('model_started', 3000, 2, { modelRequest: 'old2' }, null, 'unused')
   const noWindowEnd = event('model_ended', 3600, 2, { modelRequest: 'old2', elapsedMs: 600, outcome: 'committed', finish: 'incomplete' }, null, 'unused')
   delete noWindowStart.event.windowId
@@ -208,7 +213,7 @@ test('逐请求列出首输出与完整耗时，新档只渲染记录字段，�
     noWindowStart, noWindowEnd,
   ] })
   const legacyRequests = legacy.split('## 模型请求耗时')[1]
-  assert.match(legacyRequests, /\| 2 号 \| #1 \|.*\| 对局决策与播报 \| 已提交（调用了工具） \| — \| 1\.2 秒 \| 作出技能或规则选择 \|/)
-  assert.match(legacyRequests, /\| 2 号 \| #2 \|.*\| 已提交（未生成完整回复） \| — \| 600 毫秒 \| 未记录 \|/)
+  assert.match(legacyRequests, /\| 2 号 \| #1 \|.*\| 已提交（调用了工具） \| — \| — \| 1\.2 秒 \| 作出技能或规则选择 \|/)
+  assert.match(legacyRequests, /\| 2 号 \| #2 \|.*\| 已提交（未生成完整回复） \| — \| — \| 600 毫秒 \| 未记录 \|/)
   assert.doesNotMatch(legacy, /actual-window|unused/)
 })

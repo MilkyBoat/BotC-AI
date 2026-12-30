@@ -26,7 +26,7 @@ import { readDshOutputBudget, readDshReasoning } from './dsh-model-budget.ts'
 import type { DshReasoning } from './dsh-model-budget.ts'
 import { adjudicationToolParameters, adjudicationToolParametersFor } from './dsh-rule-tool.ts'
 import { developerContent, observeDshDecision } from './dsh-trace.ts'
-import { createModelUsageMeter } from './dsh-model-usage.ts'
+import { createModelUsageMeter, modelDecisionScene } from './dsh-model-usage.ts'
 import type { ModelUsageMeter, ModelUsageSink } from './dsh-model-usage.ts'
 import { adviceTool, createDshBranchHost } from './dsh-fork.ts'
 import type { DshModeratorBranchController } from './dsh-fork.ts'
@@ -1142,12 +1142,13 @@ export class DshRoomActor {
         try {
           if (controller.signal.aborted || this.#now() >= window.expiresAt) break
           const { port, onModelUsage } = this.#options
-          await this.#usageMeter.follow(handle.agent.session.id,
-            onModelUsage && { actor: port.viewer, source: 'decision', emit: onModelUsage }, async () => {
-              handle.agent.followup(input)
-              // 同席仍等旧 DSH 轮次真正结束；房间硬截止不会等这里。
-              await handle.agent.whenIdle()
-            })
+          await this.#usageMeter.follow(handle.agent.session.id, onModelUsage && {
+            actor: port.viewer, source: 'decision', scene: modelDecisionScene(currentOpportunity, fresh.day?.stage), emit: onModelUsage,
+          }, async () => {
+            handle.agent.followup(input)
+            // 同席仍等旧 DSH 轮次真正结束；房间硬截止不会等这里。
+            await handle.agent.whenIdle()
+          })
         } finally {
           stopCommitWatch()
         }

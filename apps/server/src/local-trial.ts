@@ -21,12 +21,14 @@ interface LocalTrialOptions {
 
 /** 归档只接收计量字段，不透传子进程附带的正文或嵌套字段。 */
 function usageFields(record: ModelUsageRecord): ModelUsageRecord {
-  const { actor, requestId, at, model, source } = record
-  const base = { actor, requestId, at, model, source }
+  const { actor, requestId, at, model, source, scene } = record
+  const base = { actor, requestId, at, model, source, scene }
   if (record.phase === 'started') return { ...base, phase: 'started' }
-  const { status, elapsedMs, firstOutputMs, usage } = record
+  const { status, elapsedMs, firstTokenMs, firstJsonTokenMs, textOutputs, usage } = record
   return { ...base, phase: 'ended', status, elapsedMs,
-    ...(firstOutputMs === undefined ? {} : { firstOutputMs }),
+    ...(firstTokenMs === undefined ? {} : { firstTokenMs }),
+    ...(firstJsonTokenMs === undefined ? {} : { firstJsonTokenMs }),
+    ...(textOutputs === undefined ? {} : { textOutputs }),
     ...(usage ? { usage: { inputTokens: usage.inputTokens, outputTokens: usage.outputTokens,
       ...(usage.totalTokens === undefined ? {} : { totalTokens: usage.totalTokens }),
       ...(usage.cacheReadTokens === undefined ? {} : { cacheReadTokens: usage.cacheReadTokens }),

@@ -1,7 +1,18 @@
 const columns = '| 会话 | 返回用量 / 已记录请求 | 输入（含缓存） | 缓存读取 | 缓存写入 | 输出 | 总 token | 输入缓存命中率 |'
 const divider = '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |'
 const purposeNames = { decision: '对局决策与播报', compaction: '会话压缩', branch: '后台分支' }
-const sourceNames = { decision: '对局决策与播报', compaction: '会话压缩', branch: '后台分支' }
+const sceneNames = {
+  'private-chat': '私聊', 'public-chat-turn': '轮流公聊', 'public-chat-free': '自由公聊', conversation: '对话',
+  nomination: '提名选择', 'nomination-reason': '提名陈述', 'nomination-response': '被提名回应',
+  'vote-intent': '表决意向', 'vote-confirm': '投票确认', 'skill-private-text': '私密技能文本',
+  'skill-public-text': '公开技能文本', 'skill-choice': '技能或规则选择', 'skill-guess': '角色猜测',
+  'private-adjudication': '私密裁定', 'public-host': '说书人公开播报',
+  compaction: purposeNames.compaction, branch: purposeNames.branch,
+}
+const outputNames = {
+  'private-chat': '私聊', 'public-chat': '公聊', 'player-speech': '玩家陈述', 'public-host-speech': '公开播报',
+  'storyteller-question': '技能提问', 'storyteller-private-message': '说书人私密消息', 'storyteller-public-message': '说书人公开消息',
+}
 const statusNames = {
   completed: '已完成', cancelled: '已取消', error: '失败', incomplete: '未完整结束',
   committed: '已提交', aborted: '已中止',
@@ -128,18 +139,21 @@ export function renderModelRequests({ archived, legacy, roomId, actorLabel, time
   const counts = new Map()
   const lines = ['## 模型请求耗时', '']
   lines.push(current.length
-    ? '来源：本局模型请求记录，按每个请求列出首输出耗时、完整耗时、状态和用途；新格式不含窗口编号，不把请求归到具体窗口。'
+    ? '来源：本局模型请求记录。产品场景按发起请求时的窗口或职责分类；文本产出不等于房间已接受。归档不含窗口编号。'
     : '来源：旧版开发者日志，按每个请求列出已记录耗时和状态；对应窗口只按当时事件明确记录的窗口号显示，旧档未记录首输出耗时。',
-  '首输出是从发出请求到首次收到模型输出的时间；完整耗时按服务端或计量记录。各请求可能并行，不能相加当作对局总时长。', '',
-  '| 席位/主持 | 请求 | 时间 | 用途 | 状态 | 首输出 | 完整耗时 | 对应窗口 |',
-  '| --- | --- | --- | --- | --- | ---: | ---: | --- |')
+  '首 token 可来自推理、文本或工具调用。JSON 正文首 token 只计工具 JSON 参数的第一个非空白片段，不是对话首字。旧口径首输出只作对照。完整耗时是到请求结束或停止的时间；各请求可能并行。', '',
+  '| 席位/主持 | 请求 | 时间 | 产品场景 | 文本产出 | 状态 | 首 token | JSON 正文首 token | 完整耗时 | 对应窗口 |',
+  '| --- | --- | --- | --- | --- | --- | ---: | ---: | ---: | --- |')
   for (const call of ordered) {
     const seq = (counts.get(call.actor) ?? 0) + 1
     counts.set(call.actor, seq)
     const at = call.startedAt ?? call.endedAt ?? Date.parse(call.at)
-    const source = sourceNames[call.source] ?? call.source ?? '未记录'
+    const scene = sceneNames[call.scene] ?? purposeNames[call.source] ?? '未记录'
+    const outputs = (call.textOutputs ?? []).map(kind => outputNames[kind]).filter(Boolean).join('、') || '—'
+    const first = count(call.firstTokenMs) ? elapsed(call.firstTokenMs)
+      : count(call.firstOutputMs) ? `${elapsed(call.firstOutputMs)}（旧口径）` : '—'
     const windowText = current.length ? '未记录' : call.windowId ? windowLabel(call.windowId) : '未记录'
-    lines.push(`| ${actorLabel(call.actor)} | #${seq} | ${Number.isFinite(at) ? timeLabel(at) : '不详'} | ${source} | ${requestStatus(call)} | ${elapsed(call.firstOutputMs)} | ${elapsed(call.elapsedMs)} | ${windowText} |`)
+    lines.push(`| ${actorLabel(call.actor)} | #${seq} | ${Number.isFinite(at) ? timeLabel(at) : '不详'} | ${scene} | ${outputs} | ${requestStatus(call)} | ${first} | ${elapsed(call.firstJsonTokenMs)} | ${elapsed(call.elapsedMs)} | ${windowText} |`)
   }
   lines.push('')
   return lines

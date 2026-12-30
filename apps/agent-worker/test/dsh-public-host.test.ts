@@ -94,7 +94,8 @@ test('公开主持独立工具只可发公开主持发言，能自主说或不�
     assert.ok(starts.length >= requests.length)
     assert.deepEqual(new Set(metered.filter(record => record.phase === 'ended').map(record => record.requestId)),
       new Set(starts.map(record => record.requestId)))
-    assert.ok(metered.every(record => record.actor === 'publicHost' && record.source === 'decision'))
+    assert.ok(metered.every(record => record.actor === 'publicHost' && record.source === 'decision' && record.scene === 'public-host'))
+    assert.ok(metered.some(record => record.phase === 'ended' && record.textOutputs?.includes('public-host-speech')))
     assert.doesNotMatch(JSON.stringify(metered), /新的公开讨论|大家可以开始交流/)
   } finally {
     await runtime.close()

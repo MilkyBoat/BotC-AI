@@ -35,11 +35,15 @@ try {
       : undefined
     let usageWriteFailed = false
     const trial = createLocalTrial({ host: values.host, port, developer, publicHost: true,
-      ...(usagePath ? { onModelUsage(roomId, record) {
-        if (usageWriteFailed) return
-        try { appendFileSync(usagePath, JSON.stringify({ ...record, roomId }) + '\n') }
-        catch { usageWriteFailed = true; console.error('无法继续写入本机模型用量文件；此前记录可能不完整。') }
-      } } : {}),
+      onModelUsage(roomId, record) {
+        if (record.phase !== 'ended' && (!usagePath || usageWriteFailed)) return
+        const line = JSON.stringify({ ...record, roomId })
+        if (record.phase === 'ended') console.log(`LLM ${line}`)
+        if (usagePath && !usageWriteFailed) {
+          try { appendFileSync(usagePath, line + '\n') }
+          catch { usageWriteFailed = true; console.error('无法继续写入本机模型用量文件；此前记录可能不完整。') }
+        }
+      },
     })
     if (usagePath) writeFileSync(usagePath, '', { flag: 'wx', mode: 0o600 })
     const { server, close: closeApi, startAllAiRoom } = createTableApi({

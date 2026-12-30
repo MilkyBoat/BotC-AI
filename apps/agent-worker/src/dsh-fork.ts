@@ -148,7 +148,7 @@ export function createDshBranchHost(options: {
           await handle.agent.whenIdle()
         }
         const { metering } = options
-        if (metering) await metering.meter.follow(childId, { actor: 'moderator', source: 'branch', emit: metering.emit }, act)
+        if (metering) await metering.meter.follow(childId, { actor: 'moderator', source: 'branch', scene: 'branch', emit: metering.emit }, act)
         else await act()
         const status = controller.signal.aborted ? 'cancelled' : adviceText ? 'completed' : 'failed'
         return { branchId, task, status, advice: adviceText, epoch }

@@ -17,18 +17,30 @@ export interface DeveloperEvent {
   content?: DeveloperContent
 }
 
-/** 仅用于本机用量归档；不携带提示词、正文或游戏状态。 */
+export type ModelUsageScene = 'private-chat' | 'public-chat-turn' | 'public-chat-free' | 'conversation'
+  | 'nomination' | 'nomination-reason' | 'nomination-response' | 'vote-intent' | 'vote-confirm'
+  | 'skill-private-text' | 'skill-public-text' | 'skill-choice' | 'skill-guess'
+  | 'private-adjudication' | 'public-host' | 'compaction' | 'branch'
+
+export type ModelTextOutput = 'private-chat' | 'public-chat' | 'player-speech' | 'public-host-speech'
+  | 'storyteller-question' | 'storyteller-private-message' | 'storyteller-public-message'
+
+/** 仅用于本机用量归档；不携带提示词、正文、受众或游戏状态。 */
 export type ModelUsageRecord = {
   actor: RuleViewer | 'publicHost'
   requestId: string
   at: string
   model: string
   source: 'decision' | 'compaction' | 'branch'
+  scene: ModelUsageScene
 } & ({ phase: 'started' } | {
   phase: 'ended'
   status: 'completed' | 'cancelled' | 'error' | 'incomplete'
   elapsedMs: number
-  firstOutputMs?: number
+  firstTokenMs?: number
+  firstJsonTokenMs?: number
+  /** 模型产出的提案类型，不是房间回执。 */
+  textOutputs?: ModelTextOutput[]
   usage?: {
     /** 不含缓存读取和写入的输入量；三者相加才是完整输入。 */
     inputTokens: number

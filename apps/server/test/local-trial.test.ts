@@ -264,7 +264,8 @@ if (process.env.BOTC_RECORD_MODEL_USAGE !== '1' || !process.send) process.exit(1
 const actor = process.argv.includes('--adjudicator') ? 'moderator' : 'publicHost'
 process.send({ type: 'botc-model-usage', roomId: 'WRONG', record: {
   actor, requestId: actor, at: new Date().toISOString(), model: 'fixture', source: 'decision', phase: 'ended',
-  status: 'completed', elapsedMs: 1, prompt: '不应记录',
+  scene: actor === 'moderator' ? 'private-adjudication' : 'public-host',
+  status: 'completed', firstTokenMs: 1, firstJsonTokenMs: 2, elapsedMs: 3, prompt: '不应记录',
   usage: { inputTokens: 10, outputTokens: 2, cacheReadTokens: 5, text: '不应记录' },
 } })
 setInterval(() => {}, 1000)
@@ -278,5 +279,74 @@ setInterval(() => {}, 1000)
   for (let i = 0; i < 80 && records.length < 2; i++) await delay(25)
   assert.deepEqual(records.map(item => item.record.actor).sort(), ['moderator', 'publicHost'])
   assert.ok(!JSON.stringify(records).includes('不应记录'))
-  assert.ok(records.every(item => item.roomId === '0ABC12' && item.record.phase === 'ended' && item.record.usage?.cacheReadTokens === 5))
+  assert.deepEqual(records.map(item => item.record.scene).sort(), ['private-adjudication', 'public-host'])
+  assert.ok(records.every(({ roomId, record }) => roomId === '0ABC12' && record.phase === 'ended' && record.usage?.cacheReadTokens === 5 &&
+    record.firstTokenMs === 1 && record.firstJsonTokenMs === 2 && record.elapsedMs === 3))
+})
+
+test('CLI 默认输出 LLM 日志；可选归档复用同一条结束记录', { timeout: 16000 }, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'botc-llm-log-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const usagePath = join(dir, 'model-usage.jsonl')
+  const gateway = createServer((request, response) => {
+    request.resume()
+    request.on('end', () => {
+      response.writeHead(200, { 'Content-Type': 'text/event-stream' })
+      const base = { id: 'local-fixture', object: 'chat.completion.chunk', created: 1, model: 'fixture' }
+      const frame = (delta: object, finish_reason: string | null = null) => ({ ...base, choices: [{ index: 0, delta, finish_reason }] })
+      const frames = [
+        frame({ role: 'assistant', reasoning_content: '不应进入运行日志' }),
+        frame({ tool_calls: [{ index: 0, id: 'call_fixture', type: 'function', function: { name: 'botc_choose', arguments: '' } }] }),
+        frame({ tool_calls: [{ index: 0, function: { arguments: '{"candidateId":"不应进入运行日志"}' } }] }, 'tool_calls'),
+        { ...base, choices: [], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } },
+      ]
+      response.end(frames.map(value => `data: ${JSON.stringify(value)}\n\n`).join('') + 'data: [DONE]\n\n')
+    })
+  })
+  gateway.listen(0, '127.0.0.1')
+  t.after(() => { gateway.closeAllConnections(); gateway.close() })
+  await once(gateway, 'listening')
+  const modelPort = (gateway.address() as { port: number }).port
+
+  for (const archive of [false, true]) {
+    const portProbe = createServer()
+    portProbe.listen(0, '127.0.0.1')
+    await once(portProbe, 'listening')
+    const port = (portProbe.address() as { port: number }).port
+    await new Promise<void>(resolve => portProbe.close(() => resolve()))
+    const root = new URL('../../../', import.meta.url)
+    const child = spawn(process.execPath, [fileURLToPath(new URL('../src/main.ts', import.meta.url)),
+      fileURLToPath(new URL('data/script/%23梦殒春宵.json', root)), '--rules', fileURLToPath(new URL('data/rule/roles.json', root)),
+      '--players', '5', '--seed', '1', '--port', String(port), '--all-ai', ...(archive ? ['--model-usage-out', usagePath] : []),
+    ], { env: { ...env, BOTC_MODEL: 'fixture', BOTC_MODEL_BASE_URL: `http://127.0.0.1:${modelPort}/v1` }, stdio: ['ignore', 'pipe', 'pipe'] })
+    const exited = once(child, 'exit')
+    let stdout = '', stderr = ''
+    child.stdout.on('data', chunk => { stdout += chunk })
+    child.stderr.on('data', chunk => { stderr += chunk })
+    try {
+      let line: string | undefined
+      for (let i = 0; i < 150 && child.exitCode === null; i++) {
+        line = stdout.split('\n').slice(0, -1).find(row => row.startsWith('LLM '))
+        if (line) break
+        await delay(25)
+      }
+      assert.ok(line, `未收到 LLM 日志：${stderr}`)
+      const record = JSON.parse(line.slice(4))
+      assert.equal(record.phase, 'ended')
+      assert.equal(record.status, 'completed')
+      assert.match(record.roomId, /^[0-9A-F]{6}$/)
+      assert.equal(typeof record.scene, 'string')
+      assert.ok(0 <= record.firstTokenMs && record.firstTokenMs <= record.firstJsonTokenMs && record.firstJsonTokenMs <= record.elapsedMs)
+      assert.equal(record.usage.totalTokens, 15)
+      assert.doesNotMatch(stdout, /不应进入运行日志/)
+      if (archive) {
+        const file = (await readFile(usagePath, 'utf8')).split('\n')
+        assert.ok(file.includes(line.slice(4)), '默认日志和归档复用完全相同的结束记录')
+        assert.ok(file.some(row => row && JSON.parse(row).requestId === record.requestId && JSON.parse(row).phase === 'started'))
+      }
+    } finally {
+      child.kill('SIGTERM')
+      await exited
+    }
+  }
 })

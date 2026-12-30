@@ -80,7 +80,8 @@ test('DSH 发送输出预算，并给 DeepSeek V4 显式关闭长推理', { time
     request.maxTokens === 6144 && request.thinking === undefined))
   const ends = metered.filter(record => record.phase === 'ended')
   assert.equal(ends.length, requests.length)
-  assert.ok(ends.every(record => record.actor === 2 && record.source === 'decision'))
+  assert.ok(ends.every(record => record.actor === 2 && record.source === 'decision' && record.scene === 'skill-choice'))
+  assert.ok(ends.every(record => typeof record.firstTokenMs === 'number' && record.firstJsonTokenMs === undefined))
   assert.deepEqual(ends.filter(record => record.model === 'deepseek-v4.1-flash-1214').map(record => record.usage),
     Array(3).fill({ inputTokens: 20, cacheReadTokens: 30, outputTokens: 5, totalTokens: 55 }))
   assert.ok(ends.filter(record => record.model === 'fixture').every(record => record.usage === undefined))

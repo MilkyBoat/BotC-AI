@@ -511,7 +511,7 @@ export class DshPublicHostActor {
         try {
           const { onModelUsage } = this.#options
           await this.#usageMeter.follow(handle.agent.session.id,
-            onModelUsage && { actor: 'publicHost', source: 'decision', emit: onModelUsage }, async () => {
+            onModelUsage && { actor: 'publicHost', source: 'decision', scene: 'public-host', emit: onModelUsage }, async () => {
               handle.agent.followup(input)
               await handle.agent.whenIdle()
             })
