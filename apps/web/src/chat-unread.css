@@ -1,0 +1,8 @@
+.chat-unread { display: inline-flex; align-items: center; gap: 4px; flex: none; width: max-content; white-space: nowrap; font-size: 11px; color: #f9d2c5; }
+.chat-unread-dot { width: 7px; height: 7px; flex: 0 0 7px; border-radius: 50%; background: #e36a58; }
+.chat-side .sess { padding-inline: 8px; gap: 5px; }
+.chat-side .sess .chat-unread { margin-inline-start: auto; }
+@media (max-width: 520px) {
+  .chat-side .sess:has(.chat-unread) { height: auto; min-height: 36px; flex: 0 0 auto; flex-wrap: wrap; padding-block: 4px; }
+  .chat-side .sess .chat-unread { margin-inline-start: 0; }
+}

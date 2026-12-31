@@ -103,10 +103,12 @@
   touch-action: none;
   user-select: none;
 }
-.task-panel__handle:hover, .task-panel__handle:focus-visible { background: rgba(196, 158, 98, .25); color: #fff1cf; }
+.task-panel__move:hover, .task-panel__move:focus-visible { background: rgba(196, 158, 98, .25); color: #fff1cf; }
 .task-panel__handle:focus-visible { outline: 1px solid #e1c595; outline-offset: -2px; }
 .task-panel__move { grid-area: 1 / 1 / 2 / -1; min-height: 18px; cursor: grab; }
-.task-panel__width { grid-area: 2 / 2 / 4 / 3; cursor: ew-resize; }
+.task-panel__width { grid-area: 1 / 2 / 3 / 3; z-index: 1; cursor: ew-resize; }
 .task-panel__height { grid-area: 3 / 1; cursor: ns-resize; }
+.task-panel__corner { grid-area: 3 / 2; cursor: nwse-resize; }
+.task-panel__handle:not(.task-panel__move) { background: transparent; }
 .task-panel[data-dragging] .task-panel__move { cursor: grabbing; }
 .task-panel[data-dragging] .task-panel__body { user-select: none; }

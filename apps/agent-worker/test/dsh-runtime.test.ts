@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { test } from 'node:test'
+import { LlmError } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
 import type { RuleCommand, RuleEffectEvent, RuleView, RuleViewer, RuleWindow } from '../../../packages/contracts/src/rules.ts'
 import type { AgentConversationCommand, AgentConversationOpportunity, DayStatus, TableEvent } from '../../../packages/contracts/src/table.ts'
@@ -1246,7 +1247,9 @@ test('提交后回执丢失不补问也不报告未提交，权威窗口未覆�
 })
 
 test('120秒窗口内模型早报错仍有限重试并报告未提交，报告后窗口立即推进', { timeout: 5000 }, async () => {
-  const startedAt = Date.now()
+  let clock = 10_000
+  const waits: number[] = []
+  const startedAt = clock
   const expiresAt = startedAt + 120_000
   const player = fakeRoom(2, { id: 'long-window', actor: 2, expiresAt, candidates: [{ id: 'valid', label: '合法选项' }] })
   let advanced = false
@@ -1267,41 +1270,47 @@ test('120秒窗口内模型早报错仍有限重试并报告未提交，报告�
     model: 'fixture',
     adapter: new DshSyntheticAdapter(() => {
       requests += 1
-      throw new Error('provider transport failed')
+      throw new LlmError('合成连接失败', 'TRANSPORT')
     }),
   })
   try {
-    const actor = runtime.bind({ port: player.port })
+    const actor = runtime.bind({ port: player.port, now: () => clock,
+      retryWait: async ms => { waits.push(ms); clock += ms } })
     await actor.poll()
     await actor.whenIdle()
     assert.equal(requests, 3, '有界重试 3 次，不会等满 120 秒')
     assert.deepEqual(player.commands, [], '未代选或代投')
     assert.deepEqual(player.failed, ['long-window'], '耗尽后只报告本窗口未提交')
     assert.equal(await player.port.read().then(snapshot => snapshot!.rule.windows.length), 0, '服务端处理后窗口立即消失')
-    assert(Date.now() - startedAt < 2_000, '没有等到原始 120 秒截止')
+    assert.deepEqual(waits, [1000, 2000])
+    assert.equal(clock - startedAt, 3_000)
   } finally {
     await runtime.close()
   }
 })
 
 test('模型首次报错后同窗重试成功即提交，不再报告未提交', { timeout: 5000 }, async () => {
-  const player = fakeRoom(2, { id: 'long-window', actor: 2, expiresAt: Date.now() + 120_000, candidates: [{ id: 'valid', label: '合法选项' }] })
+  const player = fakeRoom(2, { id: 'long-window', actor: 2, expiresAt: 130_000, candidates: [{ id: 'valid', label: '合法选项' }] })
   let requests = 0
+  let clock = 10_000
+  const waits: number[] = []
   const runtime = await createDshRoomRuntime({
     model: 'fixture',
     adapter: new DshSyntheticAdapter(() => {
       requests += 1
-      if (requests === 1) throw new Error('provider transport failed')
+      if (requests === 1) throw new LlmError('合成连接失败', 'TRANSPORT')
       return { name: 'botc_choose', args: { candidateId: 'valid' } }
     }),
   })
   try {
-    const actor = runtime.bind({ port: player.port })
+    const actor = runtime.bind({ port: player.port, now: () => clock,
+      retryWait: async ms => { waits.push(ms); clock += ms } })
     await actor.poll()
     await actor.whenIdle()
     assert.equal(player.commands.length, 1)
     assert.deepEqual(player.failed, [])
-    assert(requests >= 2)
+    assert.equal(requests, 2)
+    assert.deepEqual(waits, [1000])
   } finally {
     await runtime.close()
   }
@@ -2028,7 +2037,7 @@ test('同席取消必须等旧 DSH 真正空闲：旧轮次扣住 whenIdle 时�
   }
 })
 
-test('模型永久 INVALID_REQUEST 不在同一窗口原样重试三次，只报告本窗口未提交', { timeout: 5000 }, async () => {
+test('明确协议错误的 400 不在同一窗口原样重试，只报告本窗口未提交', { timeout: 5000 }, async () => {
   const player = fakeRoom(2, playerWindow())
   let requests = 0
   class PermanentRequestErrorAdapter extends DshSyntheticAdapter {
@@ -2037,7 +2046,7 @@ test('模型永久 INVALID_REQUEST 不在同一窗口原样重试三次，只报
       yield { type: 'usage' as const, usage: { inputTokens: 10, outputTokens: 0, totalTokens: 10 } }
       yield {
         type: 'finish' as const,
-        reason: { kind: 'error' as const, failure: { code: 'INVALID_REQUEST', message: 'provider rejected the request body', status: 400 } },
+        reason: { kind: 'error' as const, failure: { code: 'INVALID_REQUEST', message: 'missing required field reasoning_content', status: 400 } },
       }
     }
   }
@@ -2057,9 +2066,11 @@ test('模型永久 INVALID_REQUEST 不在同一窗口原样重试三次，只报
   }
 })
 
-test('私密裁定窗口遇永久 INVALID_REQUEST 只申请裁定窗口未提交，不提交任何裁定内容', { timeout: 5000 }, async () => {
+test('私密裁定通用 400 退避一次仍失败才上报未提交，不提交虚假裁定', { timeout: 5000 }, async () => {
   const referee = fakeRoom('moderator', moderatorWindow(), 'GM_ONLY')
   let requests = 0
+  let clock = 10_000
+  const waits: number[] = []
   class PermanentAdjudicationErrorAdapter extends DshSyntheticAdapter {
     override async *stream() {
       requests += 1
@@ -2073,10 +2084,14 @@ test('私密裁定窗口遇永久 INVALID_REQUEST 只申请裁定窗口未提交
   const runtime = await createDshRoomRuntime({ model: 'fixture', adapter: new PermanentAdjudicationErrorAdapter(() => undefined) })
   try {
     const traces: Record<string, unknown>[] = []
-    const actor = runtime.bind({ port: referee.port, onTrace: event => traces.push(event) })
+    const actor = runtime.bind({ port: referee.port, now: () => clock,
+      retryWait: async ms => { waits.push(ms); clock += ms }, onTrace: event => traces.push(event) })
     await actor.poll()
     await actor.whenIdle()
-    assert.equal(requests, 1, '裁定 400 不原样重试')
+    assert.equal(requests, 2, '通用 400 仅补一次')
+    assert.deepEqual(waits, [1_000])
+    assert.equal(traces.filter(event => event.event === 'decision_dispatch').length, 1)
+    assert.ok(traces.some(event => event.event === 'model_retry_stopped' && event.reason === 'exhausted'))
     assert.deepEqual(referee.commands, [], '绝不提交猜测裁定或 rule.adjudicate')
     assert.deepEqual(referee.failed, ['private-window'], '只报告裁定窗口未提交')
     assert.ok(traces.some(event => event.event === 'decision_unsubmitted' && event.reported === true))
@@ -2086,12 +2101,74 @@ test('私密裁定窗口遇永久 INVALID_REQUEST 只申请裁定窗口未提交
   }
 })
 
+test('5FD052 类通用 400 在同一轮同一步恢复并只提交一次真实裁定', async () => {
+  const referee = fakeRoom('moderator', { ...moderatorWindow(), expiresAt: 610_000 })
+  const requests: GenerateOptions[] = []
+  const waits: number[] = []
+  let clock = 10_000
+  class RecoveringAdapter extends DshSyntheticAdapter {
+    override async *stream(options: GenerateOptions) {
+      requests.push(options)
+      if (requests.length === 1) {
+        yield { type: 'finish' as const,
+          reason: { kind: 'error' as const, failure: { code: 'INVALID_REQUEST', status: 400, message: 'request rejected' } } }
+        return
+      }
+      if (requests.length === 2) yield* super.stream(options)
+      else yield { type: 'finish' as const, reason: { kind: 'error' as const, failure: { code: 'TRANSPORT', message: '回执后的模型连接断开' } } }
+    }
+  }
+  const runtime = await createDshRoomRuntime({ model: 'fixture', adapter: new RecoveringAdapter(() =>
+    ({ name: 'botc_rule', args: { mode: 'normal', reason: '合成裁定', tools: [] } })) })
+  try {
+    const traces: Record<string, unknown>[] = []
+    const actor = runtime.bind({ port: referee.port, now: () => clock, retryWait: async ms => { waits.push(ms); clock += ms },
+      onTrace: event => traces.push(event) })
+    await actor.poll()
+    await actor.whenIdle()
+    assert.deepEqual(waits, [1_000], '真正提交后不恢复失败的模型续步')
+    assert.deepEqual(requests[0]?.messages, requests[1]?.messages, '不追加用户补问或工具回放')
+    assert.equal(referee.commands.length, 1)
+    assert.deepEqual(referee.failed, [])
+    assert.equal(traces.filter(event => event.event === 'decision_dispatch').length, 1)
+    assert.ok(traces.some(event => event.event === 'model_retry' && event.attempt === 2 && event.recovery === 'generic_400'))
+  } finally { await runtime.close() }
+})
+
+test('裁定未提交回执丢失只核对同窗口和代次的权威中止记录', async () => {
+  for (const sameEpoch of [true, false]) {
+    const referee = fakeRoom('moderator', moderatorWindow())
+    const requested: unknown[] = []
+    referee.port.failDecision = async command => {
+      requested.push(command)
+      if (!sameEpoch) referee.replaceController()
+      referee.setProjection({ cursor: 1, events: [{ cursor: 1,
+        data: { type: 'rule.effect', kind: 'adjudication-blocked', data: { windowId: command.windowId, unsubmitted: true } } }] })
+      throw new Error('连接中断')
+    }
+    const runtime = await createDshRoomRuntime({ model: 'fixture', adapter: new DshSyntheticAdapter(() => {
+      throw new LlmError('合成配置错误', 'INVALID_CONFIG')
+    }) })
+    try {
+      const traces: Record<string, unknown>[] = []
+      const actor = runtime.bind({ port: referee.port, onTrace: event => traces.push(event) })
+      await actor.poll()
+      await actor.whenIdle()
+      assert.equal(requested.length, 1)
+      assert.deepEqual(referee.commands, [])
+      const receipt = traces.find(event => event.event === 'decision_unsubmitted')
+      assert.equal(receipt?.outcome, sameEpoch ? 'confirmed' : 'uncertain')
+      assert.equal(receipt?.reconciled, sameEpoch ? true : undefined)
+    } finally { await runtime.close() }
+  }
+})
+
 test('裁定窗口未提交入口明确拒绝时记录 false 与拒绝码，不伪造已报告或裁定动作', { timeout: 5000 }, async () => {
   const referee = fakeRoom('moderator', moderatorWindow(), 'GM_ONLY')
   referee.port.failDecision = async command => ({ ok: false, code: 'NOT_ALLOWED', requestId: command.requestId })
   class PermanentAdjudicationErrorAdapter extends DshSyntheticAdapter {
     override async *stream() {
-      yield { type: 'finish' as const, reason: { kind: 'error' as const, failure: { code: 'INVALID_REQUEST', message: 'rejected', status: 400 } } }
+      yield { type: 'finish' as const, reason: { kind: 'error' as const, failure: { code: 'AUTH', message: 'rejected', status: 401 } } }
     }
   }
   const runtime = await createDshRoomRuntime({ model: 'fixture', adapter: new PermanentAdjudicationErrorAdapter(() => undefined) })
@@ -2109,7 +2186,7 @@ test('裁定窗口未提交入口明确拒绝时记录 false 与拒绝码，不�
   }
 })
 
-test('Worker 端到端：真实本地端口收到永久 400 后只向房间 decision-failed 报未提交，绝不 POST 裁定动作', { timeout: 8000 }, async t => {
+test('Worker 端到端：真实本地端口收到鉴权失败后只向房间 decision-failed 报未提交，绝不 POST 游戏动作', { timeout: 8000 }, async t => {
   const { createRoomAgentPort } = await import('../../../packages/agent-runtime/src/room-agent-port.ts')
   const posts: { url?: string | undefined; body: unknown }[] = []
   let failDecisionReceiptRequest = ''
@@ -2147,7 +2224,7 @@ test('Worker 端到端：真实本地端口收到永久 400 后只向房间 deci
   const port = createRoomAgentPort({ baseUrl: `http://127.0.0.1:${address.port}`, roomId: 'ABCDEF', viewer: 2, token: 'local-e2e' })
   class PermanentErrorAdapter extends DshSyntheticAdapter {
     override async *stream() {
-      yield { type: 'finish' as const, reason: { kind: 'error' as const, failure: { code: 'INVALID_REQUEST', message: 'rejected', status: 400 } } }
+      yield { type: 'finish' as const, reason: { kind: 'error' as const, failure: { code: 'AUTH', message: 'rejected', status: 401 } } }
     }
   }
   const runtime = await createDshRoomRuntime({ model: 'fixture', adapter: new PermanentErrorAdapter(() => undefined) })
@@ -2363,4 +2440,88 @@ test('投票窗口不给 Worker 缓存冒充事实：服务端未公开的 inten
   } finally {
     await runtime.close()
   }
+})
+
+test('实际 PiAi HTTP 边界：本机模拟网关一次通用 400 后仅重发同一步，秘密不进入重试诊断', async t => {
+  let requests = 0
+  const gateway = createServer(async (request, response) => {
+    for await (const _ of request) { /* 不保留请求正文。 */ }
+    requests++
+    if (requests === 1) {
+      response.writeHead(400, { 'Content-Type': 'application/json', 'x-request-id': 'synthetic-private-id' })
+      response.end(JSON.stringify({ error: { type: 'invalid_request_error', message: 'request rejected TEST_PRIVATE_ERROR' } }))
+      return
+    }
+    const choices = requests === 2
+      ? [{ index: 0, delta: { role: 'assistant', tool_calls: [{ index: 0, id: 'test-ruling', type: 'function', function: {
+        name: 'botc_rule', arguments: '{"mode":"normal","reason":"合成裁定","tools":[]}',
+      } }] }, finish_reason: 'tool_calls' }]
+      : [{ index: 0, delta: { role: 'assistant', content: '已结束' }, finish_reason: 'stop' }]
+    response.writeHead(200, { 'Content-Type': 'text/event-stream' })
+    response.end('data: ' + JSON.stringify({ id: 'test', object: 'chat.completion.chunk', created: 1, model: 'fixture', choices }) + '\n\ndata: [DONE]\n\n')
+  })
+  gateway.listen(0, '127.0.0.1')
+  t.after(() => { gateway.closeAllConnections(); gateway.close() })
+  await once(gateway, 'listening')
+  const address = gateway.address()
+  assert(address && typeof address !== 'string')
+  const previousKey = process.env.BOTC_MODEL_API_KEY
+  process.env.BOTC_MODEL_API_KEY = 'local-synthetic-key'
+  t.after(() => {
+    if (previousKey === undefined) delete process.env.BOTC_MODEL_API_KEY
+    else process.env.BOTC_MODEL_API_KEY = previousKey
+  })
+  let clock = 10_000
+  const waits: number[] = []
+  const referee = fakeRoom('moderator', { ...moderatorWindow(), expiresAt: 610_000 })
+  const runtime = await createDshRoomRuntime({ model: 'fixture', reasoning: 'off', baseUrl: `http://127.0.0.1:${address.port}/v1` })
+  try {
+    const traces: Record<string, unknown>[] = []
+    const actor = runtime.bind({ port: referee.port, now: () => clock,
+      retryWait: async ms => { waits.push(ms); clock += ms }, onTrace: event => traces.push(event) })
+    await actor.poll()
+    await actor.whenIdle()
+    assert.deepEqual(waits, [1_000])
+    assert.equal(requests, 3, '两次原步骤请求加一次工具回执收尾，没有传输层额外重试')
+    assert.equal(referee.commands.length, 1)
+    assert.deepEqual(referee.failed, [])
+    const recovery = traces.find(event => event.event === 'model_retry')
+    assert.equal(recovery?.httpStatus, 400)
+    assert.match(String(recovery?.providerRequestRef), /^[0-9a-f]{16}$/)
+    assert.doesNotMatch(JSON.stringify(traces), /TEST_PRIVATE_ERROR|synthetic-private-id|local-synthetic-key/)
+  } finally { await runtime.close() }
+})
+
+test('Harness 失败流即使已输出完整工具块也不执行；同一步恢复只接受成功流的动作', async () => {
+  const player = fakeRoom(2, { ...playerWindow(), expiresAt: 40_000,
+    candidates: [{ id: 'valid', label: '成功流' }, { id: 'discard', label: '失败流' }] })
+  let clock = 10_000
+  const requests: GenerateOptions[] = []
+  class TruncatedToolStream extends DshSyntheticAdapter {
+    override async *stream(options: GenerateOptions) {
+      requests.push(options)
+      for await (const chunk of super.stream(options)) {
+        if (requests.length === 1 && chunk.type === 'finish') {
+          yield { type: 'finish' as const, reason: { kind: 'error' as const,
+            failure: { code: 'TRANSPORT', message: '合成工具输出后断线' } } }
+        } else yield chunk
+      }
+    }
+  }
+  const runtime = await createDshRoomRuntime({ model: 'fixture', adapter: new TruncatedToolStream(() =>
+    ({ name: 'botc_choose', args: { candidateId: requests.length === 1 ? 'discard' : 'valid' } })) })
+  try {
+    const traces: Record<string, unknown>[] = []
+    const actor = runtime.bind({ port: player.port, now: () => clock,
+      retryWait: async ms => { assert.equal(player.commands.length, 0); clock += ms }, onTrace: event => traces.push(event) })
+    await actor.poll()
+    await actor.whenIdle()
+    assert.equal(traces.find(event => event.event === 'model_finish' && event.reason === 'error')?.toolCalls, 1)
+    assert.equal(traces.filter(event => event.event === 'tool_dispatched').length, 1)
+    assert.deepEqual(requests[0]?.messages, requests[1]?.messages)
+    assert.deepEqual(player.commands.map(command => command.action), [
+      { type: 'rule.choose', windowId: 'player-window', candidateId: 'valid' },
+    ])
+    assert.deepEqual(player.failed, [])
+  } finally { await runtime.close() }
 })

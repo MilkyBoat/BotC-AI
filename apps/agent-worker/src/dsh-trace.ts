@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+import type { LlmFailure } from '@deepseek-ai/dsh-llm'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Context } from '@deepseek-ai/cordis'
 import type { DeveloperContent } from '../../../packages/contracts/src/developer.ts'
@@ -41,6 +43,14 @@ const knownErrorCodes = new Set([
 
 function errorCode(value: string | undefined): string | undefined {
   return value && (knownErrorCodes.has(value) ? value : 'OTHER')
+}
+
+/** 请求标识只留短指纹；未知错误码归 OTHER，不输出网关正文或任意响应头。 */
+export function modelFailureMetadata(failure: LlmFailure | undefined) {
+  return {
+    code: errorCode(failure?.code), httpStatus: failure?.status,
+    ...(failure?.requestId ? { providerRequestRef: createHash('sha256').update(failure.requestId).digest('hex').slice(0, 16) } : {}),
+  }
 }
 
 function toolName(name: string): string {
@@ -126,7 +136,7 @@ export function observeDshDecision(scope: Context, expectedAgent: Agent, emit: T
       const failure = 'failure' in reason ? reason.failure : undefined
       emit('model_finish', {
         modelRequest, turn, step, reason: reason.kind, toolCalls: attempt.toolCalls,
-        code: errorCode(failure?.code), httpStatus: failure?.status,
+        ...modelFailureMetadata(failure),
       })
     }
   })

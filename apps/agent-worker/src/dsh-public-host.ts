@@ -23,7 +23,9 @@ import type { DshReasoning } from './dsh-model-budget.ts'
 import { createModelUsageMeter } from './dsh-model-usage.ts'
 import { publicHostFollowUpGuidance, publicHostLanguageGuidance } from './speech-style.ts'
 import type { ModelUsageMeter, ModelUsageSink } from './dsh-model-usage.ts'
-import { developerContent, observeDshDecision } from './dsh-trace.ts'
+import { developerContent, modelFailureMetadata, observeDshDecision } from './dsh-trace.ts'
+import { modelRetryState, recoverModelStep } from './dsh-retry.ts'
+import type { RetryWait } from './dsh-retry.ts'
 
 /** 与房间校验共用同一份实现；保留此处导出供既有调用方和测试使用。 */
 export { publicHostStageFingerprint }
@@ -269,6 +271,7 @@ interface PublicHostActorOptions {
   now?: () => number
   cooldownMs?: number
   turnTimeoutMs?: number
+  retryWait?: RetryWait
   onResult?: (result: PublicHostResult) => void
   onModelUsage?: ModelUsageSink
   /** 仅本机开发者观察通道：只记录公开主持的实际输入、工具与结果，不进入玩家视图。 */
@@ -277,6 +280,7 @@ interface PublicHostActorOptions {
 
 interface HostTurn {
   stage: string
+  deadline: number
   controller: AbortController
   spoke: boolean
   result: PublicHostResult
@@ -284,6 +288,7 @@ interface HostTurn {
 
 interface HostDecision {
   controller: AbortController
+  modelRetry: ReturnType<typeof modelRetryState>
   done?: Promise<void>
   modelError?: boolean
   modelErrorCode?: string | undefined
@@ -400,14 +405,26 @@ export class DshPublicHostActor {
           if (this.#options.onDeveloperEvent) {
             observeDshDecision(scope, agent, (event, details, content) => this.#traceCurrent(event, details ?? {}, content), true)
           }
-          scope.on('agent/assistant-stream', ({ agent: target, frame }) => {
+          scope.on('agent/request-error', async ({ agent: target, turn, step, failure, signal }, next) => {
+            if (target !== agent) return next()
             const active = this.#active
-            if (target !== agent || !active || frame.type !== 'chunk' || frame.chunk.type !== 'finish') return
-            const reason = frame.chunk.reason
-            if (reason.kind === 'error') {
+            const current = this.#turn
+            if (!active || !current || current.spoke) return
+            const outcome = await recoverModelStep({ state: active.modelRetry, turn, step, failure,
+              signal: AbortSignal.any([signal, active.controller.signal]), deadline: current.deadline,
+              now: this.#options.now ?? Date.now,
+              ...(this.#options.retryWait === undefined ? {} : { retryWait: this.#options.retryWait }),
+              isCurrent: () => this.#turn === current && !current.spoke &&
+                this.#latest !== undefined && publicHostStageFingerprint(this.#latest) === current.stage,
+              emit: (event, details) => this.#traceCurrent(event, details ?? {}), next })
+            if (!outcome) {
               active.modelError = true
-              if ('failure' in reason && reason.failure) active.modelErrorCode = reason.failure.code
+              active.modelErrorCode = modelFailureMetadata(failure).code
             }
+            return outcome
+          }, { prepend: true })
+          scope.on('agent/error', ({ agent: target }) => {
+            if (target === agent && this.#active && !this.#turn?.spoke) this.#active.modelError = true
           })
           scope.systemPrompt.section({
             name: 'botc:public-host',
@@ -492,7 +509,7 @@ export class DshPublicHostActor {
     const controller = new AbortController()
     const abortOuter = () => controller.abort()
     signal?.addEventListener('abort', abortOuter, { once: true })
-    const decision: HostDecision = { controller }
+    const decision: HostDecision = { controller, modelRetry: modelRetryState() }
     this.#active = decision
     decision.done = this.#run(view, delta, decision).catch(() => {
       if (!controller.signal.aborted) this.#options.onResult?.('failed')
@@ -516,8 +533,9 @@ export class DshPublicHostActor {
       if (latest && publicHostStageFingerprint(latest) !== stage) controller.abort()
     }, 200)
     fingerprintTimer.unref()
-    const timeout = setTimeout(() => { timedOut = true; controller.abort() }, this.#options.turnTimeoutMs ?? 15_000)
-    const turn: HostTurn = { stage, controller, spoke: false, result: 'silent' }
+    const timeoutMs = this.#options.turnTimeoutMs ?? 15_000
+    const timeout = setTimeout(() => { timedOut = true; controller.abort() }, timeoutMs)
+    const turn: HostTurn = { stage, controller, deadline: (this.#options.now ?? Date.now)() + timeoutMs, spoke: false, result: 'silent' }
     let failed = false
     try {
       const handle = await this.#ensureHandle(view)
@@ -621,6 +639,8 @@ export async function createDshPublicHostRuntime(model: ModelBinding) {
         providers: {
           [provider]: {
             api: 'openai-completions', apiKeyEnv: keyEnv, baseURL: model.baseUrl,
+            // BotC 在 SDK 的同一步恢复入口统一计算预算，不叠加通用路由重试。
+            retryPolicy: { mode: 'normal', maxRetries: 0 },
             ...(deepSeekV4 ? { compat: { thinkingFormat: 'deepseek' } } : {}),
             models: [{
               id: model.model, contextWindow: dshContextWindow,

@@ -171,3 +171,72 @@ test('明确定终局裁定：回执可幂等重放，新裁定与新动作仍�
   assert.equal((await judge({ ...body, action: { ...body.action, ruling: { ...body.action.ruling, reason: '改写原包' } } })).ok, false,
     '同请求标识改内容不能冒充重放')
 })
+
+test('终局型裁定未提交先写出回执再回收 Worker，同请求重放不重复结束', async t => {
+  const binding = { moduleId: 'fixture.blocked-adjudication', version: '1' }
+  let resolutions = 0
+  const module: RuleModule<null> = {
+    binding, roleIds: ['_1', '_2', '_3'], assess: () => ({ outcome: 'covered' }),
+    initialize(_, now) {
+      return { state: null, events: [], windows: [{ id: 'required-ruling', actor: 'moderator', expiresAt: now + 60_000,
+        candidates: [], adjudication: { seat: 1, roleId: '_1', hook: 'nomination', rules: '测试裁定', reminders: [] } }] }
+    },
+    resolve(_, resolution) {
+      assert(resolution.type === 'timeout' && resolution.unsubmitted)
+      resolutions++
+      return { state: null, windows: [], events: [
+        { audience: ['moderator'], data: { type: 'rule.effect', kind: 'adjudication-blocked', data: { windowId: resolution.window.id, unsubmitted: true } } },
+        { audience: 'public', data: { type: 'rule.effect', kind: 'game-stopped', data: { reason: 'adjudication-blocked' } } },
+      ] }
+    },
+  }
+  let captured: import('node:http').ServerResponse | undefined
+  let disconnect = false
+  const retired: (boolean | undefined)[] = []
+  const api = createTableApi({ adjudicatorToken: 'blocked-ruling-test', now: () => 10_000, schedule: () => () => {},
+    profile: { title: '裁定阻塞回执', seats, start(now) {
+      const result = RuleMatch.start({ script: script.document, seats, binding, module }, now)
+      assert(result.ok)
+      return result.match
+    } },
+    onRoomEnded() { retired.push(captured?.writableFinished) },
+  })
+  api.server.prependListener('request', (request, response) => {
+    if (!request.url?.endsWith('/decision-failed') || captured) return
+    captured = response
+    if (disconnect) t.mock.method(response, 'end', () => {
+      response.destroy()
+      return response
+    })
+  })
+  api.server.listen(0, '127.0.0.1')
+  t.after(api.close)
+  await once(api.server, 'listening')
+  const port = (api.server.address() as { port: number }).port
+  const roomId = api.startAllAiRoom('裁定阻塞')
+  const url = `http://127.0.0.1:${port}/internal/rooms/${roomId}/adjudicator`
+  const headers = { Authorization: 'Bearer blocked-ruling-test', 'Content-Type': 'application/json' }
+  const body = { requestId: 'failed-ruling', windowId: 'required-ruling', epoch: 0 }
+  const post = async () => (await fetch(`${url}/decision-failed`, { method: 'POST', headers, body: JSON.stringify(body) })).json() as Promise<Receipt>
+  assert.deepEqual(await post(), { ok: true, requestId: body.requestId, replayed: false })
+  assert.deepEqual(retired, [true], '只有在响应已写完后才回收')
+  assert.deepEqual(await post(), { ok: true, requestId: body.requestId, replayed: true })
+  assert.equal(resolutions, 1)
+  assert.deepEqual(retired, [true])
+  const view = await (await fetch(`${url}/view`, { headers })).json() as import('../../../packages/contracts/src/rules.ts').RuleView
+  assert.equal(view.events.filter(({ data }) => data.type === 'rule.effect' && data.kind === 'game-stopped').length, 1)
+  assert(!view.events.some(({ data }) => data.type === 'rule.effect' && data.kind === 'adjudication-applied'))
+
+  // 在规则已结束、响应尚未写完时确定性断线，让 close 先于 finish。
+  const disconnectedRoom = api.startAllAiRoom('裁定回执中途断线')
+  const disconnectedUrl = `http://127.0.0.1:${port}/internal/rooms/${disconnectedRoom}/adjudicator/decision-failed`
+  const postDisconnected = () => fetch(disconnectedUrl, { method: 'POST', headers, body: JSON.stringify(body) })
+  captured = undefined
+  disconnect = true
+  await assert.rejects(postDisconnected())
+  assert.deepEqual(retired, [true, false], '提前断线也回收，且不声称回执已写完')
+  disconnect = false
+  assert.deepEqual(await (await postDisconnected()).json(), { ok: true, requestId: body.requestId, replayed: true })
+  assert.equal(resolutions, 2)
+  assert.deepEqual(retired, [true, false], '不因断线或重放重复回收')
+})

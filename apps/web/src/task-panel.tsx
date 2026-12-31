@@ -9,9 +9,10 @@ type Geometry = { natural: PanelSize; viewport: PanelSize }
 type Drag = { pointer: number; handle: PanelHandle; origin: PanelPosition; rect: PanelRect }
 
 const handles = [
-  { id: 'move', name: '移动中央窗口', keys: 'ArrowLeft ArrowRight ArrowUp ArrowDown', mark: '⠿ 拖动' },
-  { id: 'width', name: '调整中央窗口宽度', keys: 'ArrowLeft ArrowRight', mark: '↔' },
-  { id: 'height', name: '调整中央窗口高度', keys: 'ArrowUp ArrowDown', mark: '↕' },
+  { id: 'move', name: '移动中央窗口', keys: 'ArrowLeft ArrowRight ArrowUp ArrowDown', mark: '⠿' },
+  { id: 'width', name: '调整中央窗口宽度', keys: 'ArrowLeft ArrowRight' },
+  { id: 'height', name: '调整中央窗口高度', keys: 'ArrowUp ArrowDown' },
+  { id: 'corner', name: '调整中央窗口宽高', keys: 'ArrowLeft ArrowRight ArrowUp ArrowDown' },
 ] as const
 
 /** 只包装中央待办；子组件仍负责动作和回执。用 key 按局与视角重建。 */
@@ -151,11 +152,11 @@ export function TaskPanel({ kind, storageKey, contentKey, layoutVersion, childre
   return <div ref={panelRef} className="task-panel" data-kind={kind} style={style}
     data-dragging={preview !== null || undefined} data-expanded={expanded || undefined} data-taller={taller || undefined}>
     {handles.map(handle => <button key={handle.id} type="button" className={`task-panel__handle task-panel__${handle.id}`}
-      aria-label={handle.name} title={`${handle.name}（方向键也可操作）`} aria-keyshortcuts={handle.keys}
+      aria-label={handle.name} title={handle.id === 'move' ? handle.name : undefined} aria-keyshortcuts={handle.keys}
       onPointerDown={event => startDrag(event, handle.id)} onPointerMove={moveDrag}
       onPointerUp={event => endDrag(event, true)} onPointerCancel={event => endDrag(event, false)}
       onLostPointerCapture={event => endDrag(event, false)} onClick={event => event.stopPropagation()}
-      onKeyDown={event => keyboard(event, handle)}><span aria-hidden="true">{handle.mark}</span></button>)}
+      onKeyDown={event => keyboard(event, handle)}>{handle.id === 'move' && <span aria-hidden="true">{handle.mark}</span>}</button>)}
     <div ref={bodyRef} className="task-panel__body">{children}</div>
   </div>
 }

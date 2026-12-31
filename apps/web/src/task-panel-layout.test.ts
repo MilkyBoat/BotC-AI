@@ -62,3 +62,13 @@ test('同一对局关闭重开、切换内容和刷新后恢复几何；其他�
   }
   assert.deepEqual(readPanelLayout({ ...storage, getItem: () => null }, key), {}, '另一个浏览器页签的会话没有这局的布局')
 })
+
+test('右下角同时调整两轴，仍受视口和自然最小尺寸限制', () => {
+  const layout = { ...start }
+  const grown = adjustPanel(layout, start, 'corner', { x: 180, y: 230 }, todo, viewport)
+  assert.deepEqual(grown, { ...start, width: 540, height: 370 })
+  const maximum = adjustPanel(grown, rect(grown), 'corner', { x: 2000, y: 2000 }, todo, viewport)
+  assert.deepEqual(maximum, { ...viewport, x: 0, y: 0 })
+  assert.deepEqual(adjustPanel(grown, rect(grown), 'corner', { x: -2000, y: -2000 }, todo, viewport), start)
+  assert.deepEqual(adjustPanel(layout, start, 'corner', { x: 0, y: 24 }, todo, viewport), { ...start, height: 164 })
+})

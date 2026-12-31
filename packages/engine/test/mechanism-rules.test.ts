@@ -538,7 +538,7 @@ test('setup 裁定窗口只允许静默魔典准备，拒绝 ask、唤醒、处�
       ruling: { mode: 'normal', reason: '校验 setup 静默守卫。', sources: [source], tools } } }, 0)
   const ask = attempt([{ op: 'ask', target: 3, candidates: ['2'], question: '请选择目标' }])
   assert.equal(ask.ok, false)
-  assert(ask.ok === false && ask.code === 'NOT_ALLOWED' && ask.adjudication?.issue === 'hook')
+  assert(ask.ok === false && ask.code === 'NOT_ALLOWED')
   for (const tools of [
     [{ op: 'message', audience: [3], text: '你获得信息' }],
     [{ op: 'message', audience: 'public', text: '公开准备' }],
@@ -546,12 +546,15 @@ test('setup 裁定窗口只允许静默魔典准备，拒绝 ask、唤醒、处�
     [{ op: 'kill', target: 3, cause: 'ability' }],
     [{ op: 'win', winner: 'evil' }],
     [{ op: 'schedule', target: 3, hook: 'night' }],
+    [{ op: 'role', target: 2, roleId: 'other' }],
+    [{ op: 'alignment', target: 2, alignment: 'evil' }],
     [{ op: 'revive', target: 3, resetAbility: false }],
   ]) {
     const rejected = attempt(tools)
     assert.equal(rejected.ok, false, JSON.stringify(tools))
-    assert(rejected.ok === false && rejected.adjudication?.issue === 'hook')
+    assert(rejected.ok === false && rejected.code === 'NOT_ALLOWED')
   }
+  assert(!window.adjudication?.allowedOps?.some(op => op === 'role' || op === 'alignment'), '客户端也不应收到按座改发工具')
   assert.equal(game.match.view('moderator', 0).windows[0]?.id, window.id, '被拒绝的准备不关闭窗口')
   const accepted = attempt([{ op: 'mark', id: 'setup-mark', target: 2, label: '准备标记', value: 1, expires: null }])
   assert(accepted.ok, JSON.stringify(accepted))
@@ -1064,4 +1067,55 @@ test('informationFalsifier 声明驱动 get(vortox)：角色存活且清醒有�
   const noFalsifier = fixture([{ id: 'ordinary', team: 'townsfolk', ability: '测试' }, { id: 'other', team: 'townsfolk', ability: '测试' }],
     [role('ordinary'), role('other')], ['ordinary', 'other'], [emit('vortox', get('vortox'))])
   assert.equal(noFalsifier.effect('vortox'), false, '没有声明角色的规则不取反')
+})
+
+test('提名确认只公开通用进度，只有规则明确不适用才跳过；有效裁定可放行、取消或处决', () => {
+  const definitions = [{ id: 'a' }, { id: 'b' }, { id: 'c' }, { id: 'demon', team: 'demon' }]
+  const gate: RoleMechanism = {
+    ...role('c'), adjudication: { rules: '由合法条件决定是否需要裁定。', hooks: ['nomination'], reminders: [],
+      hookWhen: { nomination: expr('eq', get('nominationTarget'), 2) },
+      allowedOps: { nomination: ['nomination', 'kill'] } },
+  }
+  const start = () => fixture(definitions, [role('a'), role('b'), gate, role('demon')], undefined,
+    [set('phase', 'day'), call('day')])
+  const skipped = start()
+  skipped.choose(1, '开始提名')
+  skipped.choose(1, '4')
+  const at = skipped.clock()
+  assert.equal(skipped.effect('adjudication-required'), undefined)
+  assert.equal(skipped.effect('adjudication-applied'), undefined, '不适用时不伪造提交')
+  assert(skipped.match.view(1, at).windows.some(w => w.intent === 'nomination-reason'))
+  const opened = skipped.match.publicView(at).events.filter(e => e.data.type === 'rule.effect' && ['nomination', 'ballot-opened'].includes(e.data.kind))
+  assert.deepEqual(opened.map(e => e.at), [at, at], '无必需裁定时不等待其它提示或额外推进')
+
+  for (const type of ['allow', 'cancel', 'execute'] as const) {
+    const game = start()
+    game.choose(1, '开始提名')
+    game.choose(1, '2')
+    const before = game.clock()
+    const moderator = game.match.view('moderator', before)
+    const window = moderator.windows[0]!
+    assert.equal(window.adjudication?.hook, 'nomination')
+    const during = game.match.publicView(before).events.flatMap(e => e.data.type === 'rule.effect' ? [e.data] : [])
+    assert.deepEqual(during.filter(e => /nomination|ballot|adjudication/.test(e.kind)).map(e => e.kind), ['nomination-turn', 'nomination'])
+    for (const seat of [1, 2, 3, 4]) assert.equal(game.match.view(seat, before).windows.length, 0, '确认中不开放操作')
+    const now = before + 500
+    const tools = type === 'allow' ? [] : type === 'cancel' ? [{ op: 'nomination', cancel: true }]
+      : [{ op: 'kill', target: 2, cause: 'execution' }]
+    const receipt = game.match.dispatch('moderator', { requestId: 'ruling', epoch: moderator.epoch,
+      action: { type: 'rule.adjudicate', windowId: window.id,
+        ruling: { mode: 'normal', reason: '私密裁定原因', sources: gate.sources, tools } } }, now)
+    assert(receipt.ok, JSON.stringify(receipt))
+    const after = game.match.publicView(now).events.flatMap(e => e.data.type === 'rule.effect' ? [e.data] : [])
+    assert.doesNotMatch(JSON.stringify(after), /私密裁定原因|adjudication|required/)
+    if (type === 'allow') {
+      assert(after.some(e => e.kind === 'ballot-opened'))
+      assert.equal(game.match.view(1, now).windows.find(w => w.intent === 'nomination-reason')?.expiresAt, now + 120_000)
+    } else {
+      assert(!after.some(e => e.kind === 'ballot-opened'))
+      assert(!game.match.view(1, now).windows.some(w => w.intent === 'nomination-reason' || w.intent === 'ballot-intent'))
+      assert.deepEqual(after.find(e => e.kind === 'nomination-status')?.data, { actor: 1, target: 2, status: 'cancelled' })
+      if (type === 'execute') assert(after.some(e => e.kind === 'player-executed'))
+    }
+  }
 })

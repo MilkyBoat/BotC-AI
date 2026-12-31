@@ -36,7 +36,7 @@ export interface TableProfile {
 }
 
 type StoredEvent = { audience: 'public' | readonly number[]; data: TableEvent; day?: number | null }
-type PendingConversation = { phase: number; id: string; expiresAt: number; kind: 'speech' | 'free' | 'private' | 'poll' | 'public' }
+type PendingConversation = { phase: number; id: string; expiresAt: number; kind: 'speech' | 'free' | 'private' | 'poll' | 'public'; humanReply?: true }
 type DayStage = 'private' | 'poll' | 'free' | 'nomination'
 type DayState = {
   day: number
@@ -50,6 +50,7 @@ type DayState = {
   nominationsEndsAt: number
   privateReady: Set<number>
   publicReady: Set<number>
+  publicReply: { pending: boolean; nextSeatIndex: number; offered: number }
   skipped: Set<number>
   acted: Set<number>
   pendingExecution: number | null
@@ -461,6 +462,7 @@ export class TableRoom {
       day: info.day, phase: info.phase, stage: 'private', seats, speechIndex: 0,
       speechDeadline: null, publicStartsAt: info.publicStartsAt, discussionEndsAt: info.discussionEndsAt,
       nominationsEndsAt: info.nominationsEndsAt, privateReady: new Set(), publicReady: new Set(),
+      publicReply: { pending: false, nextSeatIndex: 0, offered: 0 },
       skipped: new Set(), acted: new Set(), pendingExecution: null, opened: false, dayOpen: true, executedPlayer: null,
     }
     this.#conversations.clear()
@@ -1115,7 +1117,10 @@ export class TableRoom {
       }
       this.#events.push({ audience: 'public', data: { kind: action.type, from: seat, at: now, text: action.text }, day: day.day })
       day.publicReady.delete(seat)
-      if (this.#externalAi && this.isAiSeat(seat)) this.#offerNextForSeat(seat, now)
+      if (this.#externalAi && member.controller === 'human') {
+        day.publicReply.pending = true
+        this.#offerHumanPublicReply(day, now)
+      } else if (this.#externalAi && this.isAiSeat(seat)) this.#offerNextForSeat(seat, now)
       return null
     }
     if (action.type === 'chat.private') {
@@ -1195,11 +1200,37 @@ export class TableRoom {
     }
     if (day.stage === 'free') {
       if (now >= day.discussionEndsAt) return
+      this.#offerHumanPublicReply(day, now)
       for (const seat of day.seats) {
         if (this.isAiSeat(seat) && !day.publicReady.has(seat)) this.#offerForSeat(seat, now, 'public')
       }
       return
     }
+  }
+
+  /** 真人新消息只合并为一个待补机会；同时最多一席补答，阶段配额独立于原自由发言。 */
+  #offerHumanPublicReply(day: DayState, now: number) {
+    const reply = day.publicReply
+    if (!reply.pending || !day.dayOpen || now >= day.discussionEndsAt || reply.offered >= day.seats.length) return
+    if ([...this.#conversations.values()].some(window => window.humanReply && window.phase === day.phase && now < window.expiresAt)) return
+    const seats = this.#profile.seats
+    const limit = this.#stageOfferLimit()
+    let eligible = false
+    for (let offset = 0; offset < seats.length; offset++) {
+      const index = (reply.nextSeatIndex + offset) % seats.length
+      const seat = seats[index]!
+      if (!day.seats.includes(seat) || !this.isAiSeat(seat) ||
+          (!day.publicReady.has(seat) && (this.#offersThisPhase.get(seat) ?? 0) < limit)) continue
+      eligible = true
+      if (this.#conversation(seat, now, day.phase)) continue
+      reply.pending = false
+      reply.offered++
+      reply.nextSeatIndex = (index + 1) % seats.length
+      this.#offerConversation(seat, day.phase, 'public', now, true)
+      return
+    }
+    // 普通机会仍可读到新消息；不能把旧消息留成稍后无限补发的触发器。
+    if (!eligible) reply.pending = false
   }
 
   #dropExpired(now: number, phase: number) {
@@ -1234,7 +1265,8 @@ export class TableRoom {
     if (pending.kind === 'poll') return [{ type: 'chat.public' }, { type: 'speech.skip' }]
     if (pending.kind === 'public') {
       const actions: AgentConversationAction[] = [{ type: 'chat.public' }]
-      if (day) actions.push({ type: 'chat.ready', stage: 'public', ready: !day.publicReady.has(seat) })
+      // 补答中的已准备席可再次确认准备，作为本次不回答；不必为了保持沉默而超时。
+      if (day) actions.push({ type: 'chat.ready', stage: 'public', ready: pending.humanReply === true || !day.publicReady.has(seat) })
       return actions
     }
     if (pending.kind === 'speech') return [{ type: 'chat.public' }, { type: 'speech.skip' }]
@@ -1311,7 +1343,7 @@ export class TableRoom {
     this.#offerConversation(seat, phase, 'free', now)
   }
 
-  #offerConversation(seat: number, phase: number, kind: PendingConversation['kind'], now: number) {
+  #offerConversation(seat: number, phase: number, kind: PendingConversation['kind'], now: number, humanReply?: true) {
     let expiresAt = now + conversationDuration
     const day = this.#day
     if (day) {
@@ -1319,7 +1351,7 @@ export class TableRoom {
       else if (kind === 'poll') expiresAt = Math.min(expiresAt, day.speechDeadline ?? day.discussionEndsAt, day.discussionEndsAt)
       else expiresAt = Math.min(expiresAt, day.discussionEndsAt)
     }
-    this.#conversations.set(seat, { phase, id: randomUUID(), expiresAt, kind })
+    this.#conversations.set(seat, { phase, id: randomUUID(), expiresAt, kind, ...(humanReply ? { humanReply } : {}) })
   }
 
   #conversation(seat: number, now: number, phase = this.#conversationPhase(now) ?? this.#day?.phase ?? -1): AgentConversationOpportunity | undefined {

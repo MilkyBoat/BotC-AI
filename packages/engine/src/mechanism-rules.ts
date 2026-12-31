@@ -71,6 +71,12 @@ export function readMechanismRules(value: unknown): MechanismRules {
       if (!role.adjudication!.hooks.includes(hook as Hook)) throw new Error(`角色 ${role.id} 的玩家后续行动缺少 ${hook} 裁定`)
       check(steps)
     }
+    for (const [hook, condition] of Object.entries(role.adjudication?.hookWhen ?? {})) {
+      if (!role.adjudication!.hooks.includes(hook as Hook) || role.adjudication!.autoHooks?.includes(hook as Hook)) {
+        throw new Error(`角色 ${role.id} 的 ${hook} 开窗条件缺少对应裁定钩子`)
+      }
+      checkExpression(condition)
+    }
     for (const hook of Object.keys(role.adjudication?.publicSpeech ?? {})) {
       if (!role.adjudication!.hooks.includes(hook as Hook)) throw new Error(`角色 ${role.id} 的 ${hook} 公聊声明缺少对应裁定钩子`)
     }
@@ -200,6 +206,7 @@ function assertChoiceDuration(value: Value): asserts value is number {
   }
 }
 
+const setupRulingOps: GrimoireTool['op'][] = ['mark', 'effect', 'remove', 'ability', 'perceived', 'holdWin', 'message']
 const setupSilentOps = new Set(['set', 'if', 'loop', 'each', 'assign', 'setAlignment', 'ability', 'effect', 'stop'])
 /** setup 只允许说书人在魔典上静默准备：用允许清单排除玩家窗口、发信、投票、排夜序与死亡胜负。 */
 function setupPlayerAction(steps: readonly Step[]): string | undefined {
@@ -808,7 +815,8 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
   }
   function adjudicationPermissions(state: State, seat: number, hook: string): { allowedOps: GrimoireTool['op'][] | undefined; constraints: string[] } {
     const { adj } = effectiveAdjudication(state, seat, hook)
-    const allowedOps = adj?.allowedOps?.[hook as Hook]
+    const declared = adj?.allowedOps?.[hook as Hook]
+    const allowedOps = hook === 'setup' ? setupRulingOps.filter(op => !declared || declared.includes(op)) : declared
     const constraints = adj?.constraints?.[hook as Hook] ?? []
     return { allowedOps, constraints }
   }
@@ -831,12 +839,11 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
     if (ruling.sources.some(source => !sources.includes(source))) return { issue: 'source' }
     if (context.hook === 'setup') {
       // setup 只允许说书人在魔典上静默准备：采用允许清单，不询问、不唤醒、不投票、不排夜序、不结算死亡或胜负。
-      const silent = new Set(['mark', 'effect', 'remove', 'ability', 'perceived', 'role', 'alignment', 'holdWin'])
+      // 真角色与阵营由程序发牌；setup 裁定可以设置感知或标记，不能按座改发。
       for (const [index, tool] of ruling.tools.entries()) {
         const operation = index + 1
-        if (tool.op === 'message' && tool.audience !== 'public' &&
-            tool.audience.every(viewer => viewer === 'moderator')) continue
-        if (!silent.has(tool.op)) return { issue: 'hook', operation }
+        if (!setupRulingOps.includes(tool.op) || tool.op === 'message' &&
+            (tool.audience === 'public' || tool.audience.some(viewer => viewer !== 'moderator'))) return { issue: 'hook', operation }
       }
     }
     if (ruling.tools.some(tool => tool.op === 'ask') && ruling.tools.length !== 1) return { issue: 'ask_alone' }
@@ -1153,6 +1160,12 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
         }
         const adjudicatedHook = !auto && !frame.copied && Boolean(adjudication || state.abilities.has(frame.actor!))
         if (adjudicatedHook && frame.hook && !frame.adjudicated) {
+          const when = effectiveAdjudication(state, frame.actor!, frame.hook).adj?.hookWhen?.[frame.hook]
+          if (when !== undefined && !value(state, frame.actor, when, now)) {
+            // 只有规则明确声明整个钩子不适用才跳过；不合成裁定，也不提前放行其它钩子。
+            state.frames.pop()
+            continue
+          }
           frame.adjudicated = true
           pause(state, rulingWindow(state, frame.actor!, frame.hook, now))
           events.push({ audience: ['moderator'], data: { type: 'rule.effect', kind: 'adjudication-required',

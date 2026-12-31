@@ -2245,7 +2245,23 @@
                     "flow": "ballot"
                   }
                 ],
-                "no": []
+                "no": [
+                  {
+                    "op": "emit",
+                    "audience": "public",
+                    "kind": "nomination-status",
+                    "data": {
+                      "fn": "record",
+                      "args": [
+                        [
+                          ["actor", { "fn": "get", "args": ["nominationActor"] }],
+                          ["target", { "fn": "get", "args": ["nominationTarget"] }],
+                          ["status", "cancelled"]
+                        ]
+                      ]
+                    }
+                  }
+                ]
               },
               {
                 "op": "call",
@@ -44237,6 +44253,9 @@
             "nomination",
             "afterDeath"
           ],
+          "hookWhen": {
+            "nomination": { "fn": "gt", "args": [{ "fn": "count", "args": [{ "fn": "get", "args": ["alive"] }] }, 3] }
+          },
           "reminders": [
             "首夜顺位：24；后续夜晚顺位：15。",
             "首夜原文：让女巫选择一名玩家。标记那名玩家被诅咒。",

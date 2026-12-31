@@ -537,3 +537,81 @@ test('主持未提交只结算当前裁定窗口，不能替玩家窗口失败�
     { ok: false, code: 'NOT_ALLOWED', requestId: 'other' })
   assert.equal(room.decisionFailed(1, { requestId: 'player', epoch: 0, windowId: 'mechanism-77' }, now).ok, false)
 })
+
+test('真人自由公聊合并补答：一次一席，不打断、不靠刷新重发，沉默不撤准备', () => {
+  const start = 1_000
+  const room = new TableRoom('ABCDEF', '混合公聊', profile(), true, { humanSeats: [1], aiSeats: [2, 3] })
+  assert(room.command(1, { requestId: 'start-mixed', epoch: 0, action: { type: 'room.start' } }, start).ok)
+  const send = (id: string, at: number) => room.command(1, { requestId: id, epoch: 0, action: { type: 'chat.public', text: id } }, at)
+  const ready = (seat: number, windowId: string, id: string, at: number) => room.aiConversationCommand(seat,
+    { requestId: id, epoch: 0, opportunityId: windowId, action: { type: 'chat.ready', stage: 'public', ready: true } }, at)
+  const answer = (seat: number, windowId: string, id: string, at: number) => room.aiConversationCommand(seat,
+    { requestId: id, epoch: 0, opportunityId: windowId, action: { type: 'chat.public', text: id } }, at)
+  endPhase(room, start)
+  for (const seat of seats) assert(room.command(seat, { requestId: `mixed-poll-${seat}`, epoch: 0, action: { type: 'speech.skip' } }, start).ok)
+  assert.equal(room.view(1, start).day?.stage, 'free')
+  const ordinary = [2, 3].map(seat => room.aiView(seat, start).agentConversation!)
+  assert(ready(2, ordinary[0]!.id, 'ready-two', start + 5).ok)
+  assert(ready(3, ordinary[1]!.id, 'ready-three', start + 6).ok)
+  assert.equal(room.view(1, start + 7).day?.readyCount, 2)
+  assert(!room.aiView(2, start + 7).agentConversation)
+
+  const deadline = room.view(1, start + 7).day!.discussionEndsAt
+  const at = deadline - 20_000
+  assert(send('human-one', at).ok)
+  const first = room.aiView(2, at).agentConversation!
+  assert(first)
+  assert.equal(first.expiresAt, deadline)
+  assert(!room.aiView(3, at).agentConversation, '只补一席')
+  assert.equal(room.view(1, at).day?.readyCount, 2)
+  assert.equal(room.aiView(2, at).day?.selfReady, true)
+  assert(room.aiView(2, at).events.some(event => event.kind === 'chat.public' && event.text === 'human-one'))
+  assert(!room.view(1, at).agentConversation, '真人/公开视角不拿到 AI 机会')
+  assert(send('human-two', at + 1).ok)
+  assert(send('human-three', at + 2).ok)
+  assert.equal(room.aiView(2, at + 3).agentConversation?.id, first.id, '不抢占在途机会')
+  assert(!room.aiView(3, at + 3).agentConversation)
+  assert(ready(2, first.id, 'keep-ready', at + 4).ok, '可保持准备而不回复')
+  const next = room.aiView(3, at + 5).agentConversation!
+  assert(next && next.id !== first.id)
+  assert(room.aiView(3, at + 5).events.some(event => event.kind === 'chat.public' && event.text === 'human-three'))
+  assert(!room.aiView(2, at + 5).agentConversation, '连续消息只合并一个候补机会')
+  assert(answer(3, next.id, 'reply', at + 6).ok)
+  assert.equal(room.aiView(2, at + 6).day?.selfReady, true)
+  assert.equal(room.aiView(3, at + 6).day?.selfReady, false, '发言只撤回本席准备')
+  assert.deepEqual(send('human-three', at + 7), { ok: true, requestId: 'human-three', replayed: true })
+  assert(!room.aiView(2, at + 8).agentConversation, '刷新、AI 回复及重放都不触发再次补答')
+
+  assert(send('last-human', deadline - 1).ok)
+  const final = room.aiView(2, deadline - 1).agentConversation!
+  assert(final)
+  assert.equal(answer(2, final.id, 'late-reply', deadline).ok, false)
+  assert.equal(room.view(1, deadline).day?.stage, 'nomination')
+  assert(!room.aiView(2, deadline).agentConversation)
+  assert.equal(send('after-deadline', deadline + 1).ok, false)
+})
+
+test('真人新公聊在普通发言额度耗尽后仍可补答，未提交不重发同一机会', () => {
+  const start = 1_000
+  const room = new TableRoom('ABCDEF', '补答额度', profile(), true, { humanSeats: [1], aiSeats: [2, 3] })
+  assert(room.command(1, { requestId: 'start-budget', epoch: 0, action: { type: 'room.start' } }, start).ok)
+  endPhase(room, start)
+  for (const seat of seats) assert(room.command(seat, { requestId: `budget-poll-${seat}`, epoch: 0, action: { type: 'speech.skip' } }, start).ok)
+  for (const seat of [2, 3]) {
+    for (let i = 0; i < seats.length * 2; i++) {
+      const opportunity = room.aiView(seat, start).agentConversation!
+      assert(opportunity)
+      assert(room.aiConversationCommand(seat, { requestId: `regular-${seat}-${i}`, epoch: 0,
+        opportunityId: opportunity.id, action: { type: 'chat.public', text: '普通发言' } }, start).ok)
+    }
+    assert(!room.aiView(seat, start).agentConversation)
+  }
+  assert(room.command(1, { requestId: 'human-after-budget', epoch: 0, action: { type: 'chat.public', text: '新问题' } }, start + 1).ok)
+  const extra = room.aiView(2, start + 1).agentConversation!
+  assert(extra)
+  assert(!room.aiView(3, start + 1).agentConversation)
+  assert(room.decisionFailed(2, { requestId: 'no-extra-reply', epoch: 0, windowId: extra.id }, start + 2).ok)
+  assert(!room.aiView(2, start + 3).agentConversation)
+  assert(!room.aiView(3, start + 3).agentConversation)
+  assert.equal(room.view(1, start + 3).day?.readyCount, 0, '未提交不冒充准备且仍在原阶段')
+})

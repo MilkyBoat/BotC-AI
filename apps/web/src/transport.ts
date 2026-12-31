@@ -69,7 +69,7 @@ export function useRoom(roomId: string) {
       const url = new URL(`${path}/stream`, window.location.href)
       url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
       stream = new WebSocket(url)
-      stream.onopen = () => { if (!controller.signal.aborted) setLink('online') }
+      // 连接建立不等于已收到恢复快照；先用第一帧更新权威视图，再显示计票指针。
       stream.onmessage = ({ data }: MessageEvent<string>) => {
         if (controller.signal.aborted) return
         setView(JSON.parse(data) as TableView)

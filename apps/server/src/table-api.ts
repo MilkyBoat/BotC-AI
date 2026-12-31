@@ -58,6 +58,7 @@ interface RoomEntry {
   alarmAt: number | null
   changed: boolean
   endedReported: boolean
+  awaitingTerminalReceipt?: true
 }
 
 class RequestFailure extends Error {
@@ -191,7 +192,7 @@ export function createTableApi({
   let closing = false
 
   function settle(entry: RoomEntry) {
-    if (entry.endedReported || entry.room.phase !== 'ended') return
+    if (entry.awaitingTerminalReceipt || entry.endedReported || entry.room.phase !== 'ended') return
     entry.endedReported = true
     entry.cancelTick?.()
     entry.cancelTick = null
@@ -339,6 +340,18 @@ export function createTableApi({
         : action === 'social-commands' ? entry.room.aiConversationCommand(seat, input, at)
         : action === 'decision-failed' ? entry.room.decisionFailed(seat, input, at)
         : entry.room.aiCommand(seat, input, at)
+      if (receipt.ok && !receipt.replayed && entry.room.phase === 'ended' && !entry.endedReported && !entry.awaitingTerminalReceipt) {
+        // 终局先写出本机回执，再回收 Worker；提前断线也必须收尾。
+        entry.awaitingTerminalReceipt = true
+        const retire = () => {
+          response.off('finish', retire)
+          response.off('close', retire)
+          delete entry.awaitingTerminalReceipt
+          settle(entry)
+        }
+        response.once('finish', retire)
+        response.once('close', retire)
+      }
       if (receipt.ok && !receipt.replayed) publish(entry)
       settle(entry)
       arm(entry)

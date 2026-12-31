@@ -26,6 +26,8 @@ import { readDshOutputBudget, readDshReasoning } from './dsh-model-budget.ts'
 import type { DshReasoning } from './dsh-model-budget.ts'
 import { adjudicationToolParameters, adjudicationToolParametersFor } from './dsh-rule-tool.ts'
 import { developerContent, observeDshDecision } from './dsh-trace.ts'
+import { modelRetryState, recoverModelStep } from './dsh-retry.ts'
+import type { RetryWait } from './dsh-retry.ts'
 import { createModelUsageMeter, modelDecisionScene } from './dsh-model-usage.ts'
 import type { ModelUsageMeter, ModelUsageSink } from './dsh-model-usage.ts'
 import { adviceTool, createDshBranchHost } from './dsh-fork.ts'
@@ -54,20 +56,6 @@ const maxAdjudicationSubmissions = 3
 /** 同一决策内的短重试上限（含第一次提问）。原窗口截止不为每次补问续期。 */
 const maxDecisionAttempts = 3
 const maxDecisionSubmissions = 3
-/**
- * 原样重发不会改变的模型请求/能力/配置错误。命中时不在同一窗口继续补问，
- * 直接走“本窗口未提交”；上下文超限由官方压缩的 overflow retry 负责，失败后
- * 也不能靠原样重发恢复。瞬时错误（RATE_LIMIT/SERVER/TIMEOUT/TRANSPORT 等）与
- * 无稳定错误码的失败仍保留有界重试。
- */
-const permanentModelErrorCodes = new Set([
-  'INVALID_REQUEST', 'AUTH', 'MISSING_CREDENTIAL', 'NO_ADAPTER', 'UNSUPPORTED_CONTENT',
-  'INVALID_CONFIG', 'UNSUPPORTED_OPTION', 'UNSUPPORTED_REASONING_EFFORT',
-  'INVALID_MODEL_CONTEXT', 'INVALID_MODEL_INFO', 'INVALID_MODEL_MAX_TOKENS', 'INVALID_MODEL_REASONING',
-  'UNKNOWN_MODEL', 'MODEL_UNSUPPORTED', 'NO_CREDENTIAL_STORE', 'INVALID_CREDENTIAL',
-  'CONTEXT_WINDOW_EXCEEDED', 'MODEL_SWITCH_COMPACTION_FAILED',
-])
-
 const adjudicationFeedback: Record<AdjudicationRejection['issue'], string> = {
   source: '规则来源已失效。请刷新本窗口资料。',
   ask_alone: 'ask 必须作为本次裁定的唯一操作。',
@@ -104,8 +92,9 @@ interface Decision {
   retryReason?: string
   uncertainSubmit?: boolean
   modelError?: boolean
-  /** 最近一次模型请求失败的稳定错误码；INVALID_REQUEST 等永久错误不原样重试。 */
-  modelErrorCode?: string | undefined
+  modelRetry: ReturnType<typeof modelRetryState>
+  modelDeadline?: number
+  reportingUnsubmitted?: boolean
   reportable?: boolean
   done?: Promise<void>
 }
@@ -515,6 +504,7 @@ interface ActorOptions {
   model: string
   reasoning?: DshReasoning
   now?: () => number
+  retryWait?: RetryWait
   onResult?: (event: DecisionEvent) => void
   onTrace?: (event: DshTrace) => void
   onDeveloperEvent?: (event: DeveloperEvent) => void
@@ -650,16 +640,21 @@ export class DshRoomActor {
             if (active) this.#trace(active, event, details, content)
           }
           if (this.#options.onTrace || captureContent) observeDshDecision(scope, agent, emit, captureContent)
-          scope.on('agent/assistant-stream', ({ agent: target, frame }) => {
+          scope.on('agent/request-error', async ({ agent: target, turn, step, failure, signal }, next) => {
             const active = this.#active
-            if (target !== agent || !active || frame.type !== 'chunk' || frame.chunk.type !== 'finish') return
-            const reason = frame.chunk.reason
-            if (reason.kind === 'error' || reason.kind === 'aborted' && !active.controller.signal.aborted) {
-              active.modelError = true
-              if (reason.kind === 'error' && 'failure' in reason && reason.failure && typeof reason.failure === 'object' &&
-                  'code' in reason.failure && typeof reason.failure.code === 'string') active.modelErrorCode = reason.failure.code
-            }
-          })
+            if (target !== agent) return next()
+            if (!active || active.submitted || active.uncertainSubmit || active.modelDeadline === undefined) return
+            const fused = AbortSignal.any([signal, active.controller.signal])
+            const outcome = await recoverModelStep({ state: active.modelRetry, turn, step, failure, signal: fused,
+              deadline: active.modelDeadline, now: this.#now,
+              ...(this.#options.retryWait === undefined ? {} : { retryWait: this.#options.retryWait }),
+              isCurrent: async () => {
+                if (this.#active !== active || active.submitted || active.uncertainSubmit || fused.aborted) return false
+                try { return Boolean(this.#current(await this.#options.port.read(fused), active)) } catch { return false }
+              }, emit, next })
+            if (!outcome) active.modelError = true
+            return outcome
+          }, { prepend: true })
           scope.on('agent/error', ({ agent: target }) => {
             const active = this.#active
             if (target === agent && active) active.modelError = true
@@ -1014,7 +1009,7 @@ export class DshRoomActor {
     }
     if (this.#active) {
       // 阶段已切换或窗口已失效：立即取消在途模型并让本轮返回；同席收尾完成后下一轮再取新阶段机会。
-      if (!this.#current(snapshot, this.#active)) this.#active.controller.abort()
+      if (!this.#active.reportingUnsubmitted && !this.#current(snapshot, this.#active)) this.#active.controller.abort()
       return
     }
     if (!snapshot || snapshot.rule.viewer !== this.#options.port.viewer) return
@@ -1038,7 +1033,7 @@ export class DshRoomActor {
     this.#attempted.add(key)
     const decision: Decision = {
       epoch: snapshot.rule.epoch, opportunity, requestId: randomUUID(), controller: new AbortController(),
-      submitted: false, submissionAttempts: 0, attempts: 0, reportable: true,
+      submitted: false, submissionAttempts: 0, attempts: 0, reportable: true, modelRetry: modelRetryState(),
     }
     this.#active = decision
     this.#trace(decision, 'decision_started', {
@@ -1111,7 +1106,7 @@ export class DshRoomActor {
       if (dispatched && reconcile) {
         try {
           const snapshot = await this.#options.port.read()
-          if (snapshot && snapshot.rule.viewer === this.#options.port.viewer && reconcile(snapshot)) {
+          if (snapshot && snapshot.rule.viewer === this.#options.port.viewer && snapshot.rule.epoch === decision.epoch && reconcile(snapshot)) {
             this.#trace(decision, 'engine_receipt', { ok: true, replayed: false, reconciled: true })
             decision.outcome = 'settled'
             decision.uncertainSubmit = false
@@ -1122,7 +1117,7 @@ export class DshRoomActor {
           // 无法读取权威证据时仍按结果不确定处理，不猜已受理。
         }
       }
-      this.#trace(decision, 'submission_error', { aborted: signal.aborted, dispatched })
+      this.#trace(decision, 'submission_error', { aborted: signal.aborted, dispatched, outcome: dispatched ? 'uncertain' : 'not_sent' })
       decision.outcome = 'failed'
       decision.uncertainSubmit = dispatched
       this.#options.onResult?.('failed')
@@ -1209,6 +1204,7 @@ export class DshRoomActor {
     const cancel = () => {
       handle.agent.cancel({ kind: 'hook', reason: 'BotC 决策窗口结束' })
     }
+    decision.modelDeadline = window.expiresAt
     const timeout = setTimeout(() => controller.abort(), Math.max(0, Math.min(window.expiresAt - this.#now(), 2_147_483_647)))
     try {
       if (controller.signal.aborted || this.#now() >= window.expiresAt) { cancel(); return }
@@ -1224,7 +1220,6 @@ export class DshRoomActor {
             decision.uncertainSubmit) break
         decision.attempts = attempt
         decision.modelError = false
-        decision.modelErrorCode = undefined
         let fresh = snapshot
         if (attempt > 1) {
           let latest: AgentRoomSnapshot | null | undefined
@@ -1279,13 +1274,8 @@ export class DshRoomActor {
         if (!committed && attempt === maxDecisionAttempts) {
           // 输入未写入会话（prepareCall 前超时/取消）：不推进投影游标，原始增量留待下一次提交。
         }
-        if (decision.modelError && !decision.submitted && !decision.uncertainSubmit) {
-          decision.retryReason = decision.modelErrorCode ? `model_error:${decision.modelErrorCode}` : 'model_error'
-          // 只对 SDK 默认可重试的瞬时错误在窗口内有限补问；INVALID_REQUEST、AUTH、
-          // 配置/能力错误和上下文超限等不可原样重发，否则只会重复同一失败并放大等待。
-          // 未带稳定错误码时保持有界重试，交给下次刷新/窗口判断。
-          if (decision.modelErrorCode && permanentModelErrorCodes.has(decision.modelErrorCode)) break
-        }
+        // 模型失败只在 SDK 同一步恢复；不要用“未提交”补问重跑整轮，尤其是工具已执行后。
+        if (decision.modelError) break
       }
       if (!controller.signal.aborted && !decision.uncertainSubmit && decision.reportable !== false &&
           decision.outcome !== 'settled' && decision.outcome !== 'replayed') {
@@ -1307,21 +1297,40 @@ export class DshRoomActor {
       active = undefined
     }
     if (!active) {
-      this.#trace(decision, 'decision_unsubmitted', { reported: false, reason: 'window_inactive' })
+      this.#trace(decision, 'decision_unsubmitted', { reported: false, reason: 'window_inactive', outcome: 'not_sent' })
       return
     }
     if (!port.failDecision) {
-      this.#trace(decision, 'decision_unsubmitted', { reported: false, reason: 'unsupported' })
+      this.#trace(decision, 'decision_unsubmitted', { reported: false, reason: 'unsupported', outcome: 'not_sent' })
       return
     }
     const command: NoSubmissionCommand = { requestId: randomUUID(), epoch: decision.epoch, windowId }
+    decision.reportingUnsubmitted = true
     try {
-      const receipt = await port.failDecision(command, decision.controller.signal)
+      // 房间接受后会终止当前窗口；不让关窗或 SIGTERM 抢先中断回执。
+      // HTTP 端口自带超时与同请求 ID 重放；回执不确定时只读权威记录。
+      const receipt = await port.failDecision(command)
       this.#trace(decision, 'decision_unsubmitted', receipt.ok
-        ? { reported: true, replayed: receipt.replayed }
-        : { reported: false, reason: receipt.code })
+        ? { reported: true, replayed: receipt.replayed, outcome: 'confirmed' }
+        : { reported: false, reason: receipt.code, outcome: 'rejected' })
     } catch {
-      this.#trace(decision, 'decision_unsubmitted', { reported: false, reason: 'request_failed' })
+      let confirmed = false
+      if (port.viewer === 'moderator') {
+        try {
+          const snapshot = await port.read()
+          confirmed = snapshot?.rule.viewer === 'moderator' && snapshot.rule.epoch === command.epoch &&
+            snapshot.rule.events.some(({ data }) => {
+              if (data.type !== 'rule.effect' || data.kind !== 'adjudication-blocked') return false
+              const event = recordOf(data.data)
+              return event?.windowId === windowId && event.unsubmitted === true
+            })
+        } catch { /* 未读到权威记录，保持不确定。 */ }
+      }
+      this.#trace(decision, 'decision_unsubmitted', confirmed
+        ? { reported: true, reconciled: true, outcome: 'confirmed' }
+        : { reported: false, reason: 'request_failed', outcome: 'uncertain' })
+    } finally {
+      decision.reportingUnsubmitted = false
     }
   }
 
@@ -1470,6 +1479,8 @@ export async function createDshRoomRuntime(model: ModelBinding, options: {
         providers: {
           [provider]: {
             api: 'openai-completions', apiKeyEnv: keyEnv, baseURL: model.baseUrl,
+            // BotC 在 SDK 的同一步恢复入口统一计算预算，不叠加通用路由重试。
+            retryPolicy: { mode: 'normal', maxRetries: 0 },
             ...(deepSeekModel ? { compat: { thinkingFormat: 'deepseek' } } : {}),
             models: [{
               id: model.model, contextWindow: dshContextWindow,

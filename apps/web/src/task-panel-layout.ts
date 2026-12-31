@@ -2,7 +2,7 @@ export type PanelSize = { width: number; height: number }
 export type PanelPosition = { x: number; y: number }
 export type PanelRect = PanelSize & PanelPosition
 export type PanelLayout = Partial<PanelRect>
-export type PanelHandle = 'move' | 'width' | 'height'
+export type PanelHandle = 'move' | 'width' | 'height' | 'corner'
 
 type LayoutStorage = Pick<Storage, 'getItem' | 'setItem'>
 
@@ -27,12 +27,16 @@ export function adjustPanel(layout: PanelLayout, start: PanelRect, handle: Panel
     if (x === start.x && y === start.y) return layout
     return { ...layout, x, y }
   }
-  if (handle === 'width') {
-    const width = clamp(start.width + delta.x, Math.min(natural.width, viewport.width), viewport.width)
-    return width === start.width ? layout : { ...layout, width, x: Math.min(start.x, viewport.width - width) }
+  const width = handle === 'height' ? start.width
+    : clamp(start.width + delta.x, Math.min(natural.width, viewport.width), viewport.width)
+  const height = handle === 'width' ? start.height
+    : clamp(start.height + delta.y, Math.min(natural.height, viewport.height), viewport.height)
+  if (width === start.width && height === start.height) return layout
+  return {
+    ...layout,
+    ...(width === start.width ? {} : { width, x: Math.min(start.x, viewport.width - width) }),
+    ...(height === start.height ? {} : { height, y: Math.min(start.y, viewport.height - height) }),
   }
-  const height = clamp(start.height + delta.y, Math.min(natural.height, viewport.height), viewport.height)
-  return height === start.height ? layout : { ...layout, height, y: Math.min(start.y, viewport.height - height) }
 }
 
 export function taskPanelKey(room: string, role: string, seat: number | null, epoch: number) {

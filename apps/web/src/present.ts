@@ -1,3 +1,4 @@
+import { taskActionKey } from './task-action-key.ts'
 import type { SeatMaterials, PublicRoleCard } from '../../../packages/contracts/src/materials.ts'
 import type { RuleEffectEvent, RuleEvent, RuleGuess, RuleWindow } from '../../../packages/contracts/src/rules.ts'
 import { ruleWindowChoices, ruleWindowGuessGroups, ruleWindowInput, ruleWindowVisibility } from '../../../packages/contracts/src/rules.ts'
@@ -67,6 +68,8 @@ export interface PublicNomination {
   response?: string
   responseState?: 'spoken' | 'skipped' | 'unsubmitted'
   ballotId?: string
+  ballotOpened?: true
+  cancelled?: true
   voters?: number[]
   thinkUntil?: number
   /** 服务端公开的当前逐席采样：座位、截止与等待开始时间；客户端不得自行推算。 */
@@ -242,8 +245,20 @@ function analyzePublic(view: TableView): { lines: PublicEventLine[]; active: Pub
       current = null
       continue
     }
-    if (data.kind === 'nomination-turn') continue
+    if (data.kind === 'nomination-turn') {
+      // 下一次公开提名机会已开始，上一轮未放行的确认不再占据中央。
+      if (current && nominationConfirming(current)) current = null
+      continue
+    }
     const d = fields(data.data)
+    if (data.kind === 'nomination-status') {
+      if (current && nominationConfirming(current) && d.status === 'cancelled' &&
+          d.actor === current.actor && d.target === current.target) {
+        current.cancelled = true
+        current = null
+      }
+      continue
+    }
     if (data.kind === 'ballot-intent') {
       const ballotId = ballotIdOf(d)
       if (current && (!ballotId || !current.ballotId || ballotId === current.ballotId)) {
@@ -264,6 +279,7 @@ function analyzePublic(view: TableView): { lines: PublicEventLine[]; active: Pub
         const player = typeof d.player === 'number' ? d.player : undefined
         const ballotId = ballotIdOf(d)
         if ((player === undefined || player === current.target) && (!ballotId || !current.ballotId || ballotId === current.ballotId)) {
+          current.ballotOpened = true
           if (ballotId) current.ballotId = ballotId
           if (Array.isArray(d.voters)) current.voters = d.voters.filter((seat): seat is number => typeof seat === 'number')
           if (typeof d.thinkUntil === 'number') current.thinkUntil = d.thinkUntil
@@ -363,6 +379,7 @@ function analyzePublic(view: TableView): { lines: PublicEventLine[]; active: Pub
     if (data.kind === 'player-executed') {
       const seat = typeof d.player === 'number' ? d.player : undefined
       if (seat !== undefined) {
+        if (current && nominationConfirming(current)) current = null
         const executionOutcome = executionOutcomeAfter(ruleEvents, eventIndex)
         const executedNomination = [...nominations].reverse().find(item => item.target === seat && !item.executed &&
           (currentDay === undefined || item.day === undefined || item.day === currentDay))
@@ -381,11 +398,12 @@ function analyzePublic(view: TableView): { lines: PublicEventLine[]; active: Pub
       continue
     }
     if (data.kind === 'game-over') {
+      current = null
       const winner = factionName(d.winner)
       pushRule({ key, kind: 'info', text: winner ? `${winner}获胜` : '对局结束', at: at ?? 0 }, at, cursor)
       continue
     }
-    if (data.kind === 'game-stopped') { pushRule({ key, kind: 'info', text: isAdjudicationBlocked(data.data) ? '本局已中止 · 不计胜负' : '对局已结束', at: at ?? 0 }, at, cursor); continue }
+    if (data.kind === 'game-stopped') { current = null; pushRule({ key, kind: 'info', text: isAdjudicationBlocked(data.data) ? '本局已中止 · 不计胜负' : '对局已结束', at: at ?? 0 }, at, cursor); continue }
     // 只收录公开结果，不把私人裁定、技能回复或本席私密内容当成公开事件。
   }
   for (const [index, event] of view.events.entries()) {
@@ -419,7 +437,14 @@ export function activeNomination(view: TableView): PublicNomination | null {
   return analyzePublic(view).active
 }
 
-/** 尚未出结果的当前提名；已出票的提名保留在事件卡里，不再占据中央区。 */
+/** 只依赖公开提名与放行；历史投票证据也能排除确认态。 */
+export function nominationConfirming(nomination: PublicNomination | null): boolean {
+  return nomination !== null && !nomination.cancelled && !nomination.ballotOpened && !nomination.ballotId && !nomination.result &&
+    !nomination.executed && !nomination.statementState && !nomination.responseState && !nomination.sampling &&
+    nomination.confirmedSeats.length === 0
+}
+
+/** 仍有计票进度的提名；结算态在中央与事件历史用于展示，不驱动指针。 */
 export function liveNomination(view: TableView): PublicNomination | null {
   const active = activeNomination(view)
   return active && !active.result && !active.executed ? active : null
@@ -649,7 +674,7 @@ export function storyLines(view: TableView): StoryLine[] {
   }
   const publicMessages = new Set(view.publicRule?.events.flatMap(({ data }) =>
     data.type === 'rule.effect' && data.kind === 'adjudicated-message' ? [fields(data.data).text] : []))
-  for (const { cursor, data } of rule.events) {
+  for (const { cursor, data, at } of rule.events) {
     if (data.type === 'rule.choice') {
       if (data.window.actor !== rule.viewer) continue
       const text = storyActionText(data, view)
@@ -664,7 +689,7 @@ export function storyLines(view: TableView): StoryLine[] {
     if (typeof d.target === 'number' && d.target !== rule.viewer) continue
     if (data.kind === 'adjudicated-message' && publicMessages.has(d.text)) continue
     const text = typeof d.text === 'string' ? d.text : typeof d.answer === 'string' ? d.answer : typeof data.data === 'string' ? data.data : null
-    if (text !== null) push({ id: `rule-${cursor}`, kind: data.kind === 'ability-question' ? 'question' : 'reply', text, at: 0, seq: cursor })
+    if (text !== null) push({ id: `rule-${cursor}`, kind: data.kind === 'ability-question' ? 'question' : 'reply', text, at: at ?? 0, seq: cursor })
   }
   return lines.sort((a, b) => a.seq - b.seq || a.id.localeCompare(b.id))
 }
@@ -810,6 +835,10 @@ export interface TaskOutcome {
   text: string
   reason?: string
   at: number | null
+  actionKey?: string
+  windowId?: string
+  cursor?: number
+  afterCursor?: number
 }
 
 function outcomeWindowTitle(window: RuleWindow): string {
@@ -836,6 +865,11 @@ export function nonVoteTaskOutcomes(view: TableView): TaskOutcome[] {
     if (!text) continue
     out.push({
       key: `choice-${cursor}`,
+      cursor, windowId: data.window.id,
+      ...(!timedOut ? { actionKey: taskActionKey(data.guesses
+        ? { type: 'rule.guess', windowId: data.window.id, guesses: data.guesses }
+        : data.text ? { type: 'rule.speak', windowId: data.window.id, text: data.text }
+          : { type: 'rule.choose', windowId: data.window.id, candidateId: data.candidateId! })! } : {}),
       title: outcomeWindowTitle(data.window),
       status: timedOut ? 'expired' : 'confirmed',
       text,
@@ -844,6 +878,19 @@ export function nonVoteTaskOutcomes(view: TableView): TaskOutcome[] {
     })
   }
   return out.sort((a, b) => (a.at ?? 0) - (b.at ?? 0) || a.key.localeCompare(b.key))
+}
+
+/** 成功项由原会话记录展示；只补异常，且仅以同窗同动作的后到权威记录消除不确定。 */
+export function storyOutcomeExtras(view: TableView, attempts: readonly TaskOutcome[]): TaskOutcome[] {
+  if (!ownRule(view)) return []
+  const authority = nonVoteTaskOutcomes(view)
+  const local = [...new Map(attempts.map(attempt => [attempt.key, attempt])).values()]
+  return [...authority.filter(outcome => outcome.status === 'expired'), ...local.filter(attempt =>
+    // 同一个过期窗口的服务端无提交事件和迟到回执只展示一条。
+    !authority.some(outcome => (outcome.cursor ?? 0) > (attempt.afterCursor ?? 0) && (
+      (attempt.status === 'uncertain' && outcome.status === 'confirmed' && attempt.actionKey !== undefined && outcome.actionKey === attempt.actionKey) ||
+      (attempt.status === 'expired' && outcome.status === 'expired' && attempt.windowId !== undefined && outcome.windowId === attempt.windowId)
+    )))].sort((a, b) => (a.at ?? 0) - (b.at ?? 0))
 }
 
 /** 规则窗口回执的展示文本；与公共规则描述一致，不依赖具体角色名做裁定。 */

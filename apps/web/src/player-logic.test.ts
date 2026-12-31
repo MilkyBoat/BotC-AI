@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { activeNomination, canSendPrivate, currentTallySeat, currentVoteDeadline, executedThisDay, executionNoticeText, finalResult, isPublicSpeechAllowed, newStoryDeliveries, nonVoteTaskOutcomes, openingBluffs, openingNotices, ownPublicVote, phaseClock, playerTurn, playerWindows, publicDeathSeats, publicTimeline, publicVoteSeats, stageReadiness, storyActionText, storyLines, voteCandidateLabel, voteChoiceLabel, voteSamplingPhase } from './present.ts'
+import { activeNomination, canSendPrivate, currentTallySeat, currentVoteDeadline, executedThisDay, executionNoticeText, finalResult, isPublicSpeechAllowed, newStoryDeliveries, nominationConfirming, nonVoteTaskOutcomes, openingBluffs, openingNotices, ownPublicVote, phaseClock, playerTurn, playerWindows, publicDeathSeats, publicTimeline, publicVoteSeats, stageReadiness, storyActionText, storyLines, storyOutcomeExtras, voteCandidateLabel, voteChoiceLabel, voteSamplingPhase } from './present.ts'
+import { taskActionKey } from './task-action-key.ts'
+import type { TaskOutcome } from './present.ts'
 import type { TableView } from '../../../packages/contracts/src/table.ts'
 import type { Json, RuleWindow } from '../../../packages/contracts/src/rules.ts'
 
@@ -571,4 +573,38 @@ test('不在场角色替换首夜告知文案，仍只给获授权本席', () =>
   assert.deepEqual(openingNotices(view).map(item => item.title), ['不在场角色'])
   assert.match(openingNotices(view)[0]!.text, /不在场角色：厨师、共情者/)
   assert.equal(storyLines(view).find(line => line.kind === 'notice')!.title, '不在场角色')
+})
+
+test('公开提名确认中：只认当前提名放行，取消、下一轮、处决、入夜和终局不残留', () => {
+  const nominated = ev(1, 'nomination', { actor: 2, target: 3 })
+  const snapshot = (...more: ReturnType<typeof ev>[]) => base({ publicRule: { cursor: more.at(-1)?.cursor ?? 1, events: [nominated, ...more] } })
+  assert.equal(nominationConfirming(activeNomination(snapshot())), true)
+  assert.equal(currentTallySeat(snapshot(), [], 999_999), null, '不能用本地时间推进')
+  assert.equal(nominationConfirming(activeNomination(snapshot(ev(2, 'ballot-opened', { player: 1, ballotId: 'other' })))), true)
+  assert.equal(nominationConfirming(activeNomination(snapshot(ev(2, 'ballot-opened', { player: 3, ballotId: 'current' })))), false)
+  const cancelled = snapshot(ev(2, 'nomination-status', { actor: 2, target: 3, status: 'cancelled' }))
+  assert.equal(activeNomination(cancelled), null)
+  assert.equal(publicTimeline(cancelled).filter(line => line.kind === 'nom')[0]?.nomination?.cancelled, true)
+  const retired = [ev(2, 'nomination-turn', { actor: 1 }), ev(2, 'player-executed', { player: 2 }),
+    ev(2, 'night-start', { day: 2 }), ev(2, 'game-stopped', { reason: 'adjudication-blocked' }), ev(2, 'game-over', { winner: 'evil' })]
+  for (const end of retired) assert.equal(activeNomination(snapshot(end)), null, end.data.kind)
+})
+
+test('本席异常回执与权威成功/超时去重；同文异窗、确定拒绝及未核实操作不冒充成功', () => {
+  const window: RuleWindow = { id: 'w1', actor: 2, expiresAt: 300, input: 'speak', candidates: [] }
+  const ok = { type: 'rule.choice' as const, window, text: '同一内容', candidateId: null, at: 100 }
+  const timeout = { type: 'rule.choice' as const, window: { ...window, id: 'w3' }, candidateId: null, at: 300 }
+  const view = base({ rule: { viewer: 2, epoch: 0, cursor: 3, windows: [], events: [
+    { cursor: 1, data: ok }, { cursor: 2, data: timeout }, { cursor: 3, data: { ...timeout, window: { ...timeout.window, actor: 3 } } },
+  ] } })
+  const attempt = (key: string, windowId: string, status: TaskOutcome['status'], afterCursor = 0): TaskOutcome => ({
+    key, windowId, status, afterCursor, title: '陈述', text: '同一内容', at: 90,
+    actionKey: taskActionKey({ type: 'rule.speak', windowId, text: '同一内容' })!,
+  })
+  const different = attempt('different', 'w2', 'uncertain')
+  const attempts = [attempt('matched', 'w1', 'uncertain'), different, different, attempt('reject', 'w1', 'rejected'),
+    attempt('later', 'w1', 'uncertain', 1), attempt('expired', 'w3', 'expired')]
+  assert.deepEqual(storyOutcomeExtras(view, attempts).map(item => item.key), ['different', 'reject', 'later', 'choice-2'])
+  assert.equal(storyLines(view).filter(line => line.kind === 'action').length, 1)
+  assert.deepEqual(storyOutcomeExtras({ ...view, access: { ...view.access!, seat: null, role: 'spectator' } }, attempts), [])
 })

@@ -1546,3 +1546,12 @@ test('哲学家复制共情者：两席在夜序中都能执行并保持哲学�
   assert.equal(info[0], 1, '哲学家先按真实盘面得到 1')
   assert([0, 1, 2].includes(info[1] ?? -1), '原共情的醉酒数字来自合法值选择')
 })
+
+test('官方女巫：三人时不打开提名裁定，死亡后清理窗口仍打开；四人时保留提名裁定', () => {
+  const deal = ['3_54', '3_71', '3_60', '3_65', '3_51']
+  const atThree = fixture(sav, deal, [set('alive', [1, 2, 5]), hook('nomination', [1]), hook('afterDeath', [1]), wait()])
+  assert.equal(atThree.view().windows[0]?.adjudication?.hook, 'afterDeath')
+  assert(!atThree.effects().some(event => event.kind === 'adjudication-required' && (event.data as { hook?: string }).hook === 'nomination'))
+  const atFour = fixture(sav, deal, [set('alive', [1, 2, 3, 5]), hook('nomination', [1]), wait()])
+  assert.equal(atFour.view().windows[0]?.adjudication?.hook, 'nomination')
+})
