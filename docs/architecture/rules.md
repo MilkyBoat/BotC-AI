@@ -41,7 +41,7 @@
 
 以下能力已由规则数据或共享契约声明驱动，在线引擎不再按这些角色 ID 分支：
 
-- **通用窗口与输入**：白天主动技能用 `dayPhase`（`private`/`public`），窗口用 `input`（`choose`/`speak`/`guess`）与 `visibility` 标识输入用途；猜测窗口显式给出 `guessSeats`、`guessRoles` 和 `maxGuesses`，不再使用角色专用的 `intent` 或字符串推断。
+- **通用窗口与输入**：白天主动技能用 `dayPhase`（`private`/`public`），窗口用 `input`（`choose`/`speak`/`guess`）与 `visibility` 标识输入用途；猜测窗口显式给出 `guessSeats`、`guessRoles` 和 `maxGuesses`，不再使用角色专用的 `intent` 或字符串推断。白天主动技能插在主日流程之间，结束或退出阶段后必须恢复被暂缓的开日/提名轮次主窗口（期限由房间在进入提名时统一重算），不能因为技能消耗了时钟而让主日流程失去可提交窗口。
 - **来源效果与能力持有**：`effectRules` 声明效果的来源队伍、邻座或方向并以实时状态重算；`heldEffects` 声明按所选角色持有者重算的来源效果；`autoHooks` 声明该角色哪些阶段走自身自动步骤。亡骨魔的保留与邻座中毒、哲学家复制后的醉酒、女裁缝的自身步骤均走这些声明。
 - **触发、权限与首夜位置**：`afterAuto` 声明自动步骤完成后立即打开的一次裁定；`allowedOps`、`toolRules`、`constraints` 声明窗口允许的工具和条件并由引擎校验；`firstNightSlot`、`nightSlot`、`acquiredNightStart` 声明首夜锚点、夜晚位置和获得能力后的当夜执行。当前首夜锚点为 `beforeMinion` → 爪牙信息 → `beforeDemon` → 恶魔信息 → 其余夜序；复制能力按目标夜序原槽执行。
 - **信息与公聊取证**：`informationFalsifier` 由存活且清醒健康的声明角色实时驱动 `get('vortox')`，当前涡流声明此能力；`adjudication.publicSpeech` 声明裁定可取本席或全桌公聊及是否取前一日，复制能力不扩大取证范围。

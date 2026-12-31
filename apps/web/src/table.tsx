@@ -317,7 +317,7 @@ export function RulePanel({ view, disabled, submit }: PanelProps) {
       {view.day?.stage === 'poll' && view.day.speechTurn?.seat === view.viewer &&
         <button disabled={disabled} onClick={() => void submit({ type: 'speech.skip' })}>跳过本轮发言</button>}
       {dayStatus && lastBallot && lastBallot !== dayEvent && <p className="seat-status">上轮投票 · {ruleEventLine(lastBallot, view)}</p>}
-      {windows.length === 0 && <p className="empty">当前没有待提交的动作。</p>}
+      {windows.length === 0 && <p className="empty">{view.phase === 'ended' ? '对局已结束。' : '当前没有需要你提交的动作。'}</p>}
       {windows.map(window => <RuleWindowCard key={window.id} window={window} disabled={disabled} submit={submit} />)}
     </section>
     <details className="panel inset history">

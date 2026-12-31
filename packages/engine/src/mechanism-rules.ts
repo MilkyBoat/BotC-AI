@@ -603,12 +603,8 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
     state.inquiry = pending.suspended.inquiry
     const choice = pending.suspended.choice
     if (!choice) { state.choice = null; return }
-    // 阶段退出时若暂缓的窗口已过期，按超时结算该窗口而不是生成已过期的新窗口。
-    if (now !== undefined && choice.window.expiresAt <= now) {
-      state.variables.set(choice.save, null)
-      state.choice = null
-      return
-    }
+    // 白天主动技能只是插在主日流程之间：恢复被暂缓的开日窗口；它的期限由房间在进入提名时统一重算，
+    // 不能因为技能消耗了时钟就把主日流程的选择窗口直接丢掉（否则整日将再没有任何可提交窗口）。
     const id = `mechanism-${++state.nextWindow}`
     state.choice = { ...choice, window: { ...choice.window, id } }
   }

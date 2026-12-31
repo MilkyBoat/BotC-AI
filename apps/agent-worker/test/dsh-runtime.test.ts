@@ -917,6 +917,86 @@ test('发言机会也携带材料策略；公开会话输入包含 day 与社交
 })
 
 
+test('对话机会提示优先回话再结束私聊、公聊不重复已在公屏问过的问题，不增加任何权限或强迫行动', { timeout: 5000 }, async () => {
+  const book = {
+    format: 'table-book/1' as const, scriptName: '合成剧本', rulesVersion: 'fixture/1',
+    publicRules: ['公开规则'], winConditions: ['公开胜负'],
+    roleCards: [{ id: 'townsfolk', name: '镇民甲', team: '镇民', ability: '首夜得到一条信息。' }],
+  }
+  const requests: GenerateOptions[] = []
+  const room = fakeRoom(2)
+  room.setMaterials({
+    book, identity: { roleId: 'townsfolk', name: '镇民甲', ability: '首夜得到一条信息。' },
+    perceivedAlignment: 'good',
+  })
+  room.setMessages([
+    { kind: 'chat.private', from: 3, to: 2, at: 1, text: '你昨天的声称依据是什么？' },
+  ])
+  room.setDay({
+    day: 1, stage: 'private', publicStartsAt: Date.now() + 60_000, discussionEndsAt: Date.now() + 120_000,
+    nominationsEndsAt: Date.now() + 120_000, remainingNominators: [1, 2, 3], pendingExecution: null,
+  })
+  room.setConversation({
+    id: 'private-2', expiresAt: Date.now() + 30_000,
+    actions: [{ type: 'chat.private', seat: 3 }, { type: 'chat.private', seat: 1 }, { type: 'chat.end', stage: 'private' }],
+  })
+  const runtime = await createDshRoomRuntime({
+    model: 'fixture',
+    adapter: new DshSyntheticAdapter(options => {
+      requests.push(options)
+      return { name: 'botc_chat', args: { choice: 'chat.end' } }
+    }),
+  })
+  try {
+    const actor = runtime.bind({ port: room.port })
+    await actor.poll()
+    await actor.whenIdle()
+    const privateText = requests[0]!.messages.flatMap(message => message.content)
+      .flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
+    assert.match(privateText, /有人向你提了具体问题或正在等你回话时，先答复对方再决定是否 chat\.end/)
+    assert.match(privateText, /chat\.end 只表示你不再主动发新私聊，之后仍能收信/)
+    // 仍是模型自主选择：提示不改变工具集合，不代选，不阻止合法 chat.end。
+    assert.deepEqual(requests[0]?.tools?.map(tool => tool.name).sort(), ['botc_chat', 'botc_view'])
+    assert.deepEqual(room.social.map(({ action }) => action), [{ type: 'chat.end', stage: 'private' }])
+
+    const free = fakeRoom(2)
+    free.setMaterials({
+      book, identity: { roleId: 'townsfolk', name: '镇民甲', ability: '首夜得到一条信息。' },
+      perceivedAlignment: 'good',
+    })
+    free.setMessages([
+      { kind: 'chat.public', from: 4, at: 1, text: '5号，你的范围是技能直接给的还是推出来的？' },
+    ])
+    free.setDay({
+      day: 1, stage: 'free', publicStartsAt: Date.now() - 60_000, discussionEndsAt: Date.now() + 120_000,
+      nominationsEndsAt: Date.now() + 120_000, remainingNominators: [1, 2], pendingExecution: null,
+    })
+    free.setConversation({ id: 'free-2', expiresAt: Date.now() + 30_000, actions: [{ type: 'chat.public' }, { type: 'chat.end', stage: 'public' }] })
+    const freeRequests: GenerateOptions[] = []
+    const freeRuntime = await createDshRoomRuntime({
+      model: 'fixture',
+      adapter: new DshSyntheticAdapter(options => {
+        freeRequests.push(options)
+        return { name: 'botc_chat', args: { choice: 'chat.public', text: '我要补充一个别人没问的角度。' } }
+      }),
+    })
+    try {
+      const actor2 = freeRuntime.bind({ port: free.port })
+      await actor2.poll()
+      await actor2.whenIdle()
+      const freeText = freeRequests[0]!.messages.flatMap(message => message.content)
+        .flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
+      assert.match(freeText, /同一问题已经有其他席位在公屏问过时，不要重复提问/)
+      assert.deepEqual(freeRequests[0]?.tools?.map(tool => tool.name).sort(), ['botc_chat', 'botc_view'])
+      assert.deepEqual(free.social.map(({ action }) => action), [{ type: 'chat.public', text: '我要补充一个别人没问的角度。' }])
+    } finally {
+      await freeRuntime.close()
+    }
+  } finally {
+    await runtime.close()
+  }
+})
+
 test('同决策无结果只短补问，合法回执后立即推进且不再补问', { timeout: 5000 }, async () => {
   const player = fakeRoom(2, playerWindow())
   const requests: GenerateOptions[] = []

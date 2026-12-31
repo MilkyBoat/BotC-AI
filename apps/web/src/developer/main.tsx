@@ -4,7 +4,7 @@ import type { DeveloperEvent, DeveloperRoomView } from '../../../../packages/con
 import type { RuleViewer } from '../../../../packages/contracts/src/rules.ts'
 import { mergeDeveloperViews } from './timeline.ts'
 import {
-  actorLabel, chatGroups, collectRuleFacts, roleNamesOf, roleText, seatLabel, sessionDecisions, timeText,
+  actorLabel, chatGroups, collectRuleFacts, roleNamesOf, roleText, roomGameState, seatLabel, sessionDecisions, timeText,
 } from './model.ts'
 import type { ChatGroup, SessionAttempt, SessionDecision } from './model.ts'
 import {
@@ -555,6 +555,7 @@ function DeveloperWindow() {
 
   const names = useMemo(() => view ? roleNamesOf(view) : {}, [view])
   const facts = useMemo(() => view ? collectRuleFacts(view, null) : [], [view])
+  const gameState = view ? roomGameState(view) : 'lobby'
   const discarded = view?.agents.reduce((sum, agent) => sum + agent.discarded, 0) ?? 0
   const [openActorState, setOpenActorState] = useState<RuleViewer | ''>('')
   const openActor: Jump['openActor'] = (actor, decisionId) => { setTab('chat'); setDecision(decisionId ?? ''); setOpenActorState(actor) }
@@ -570,7 +571,8 @@ function DeveloperWindow() {
         setEndIssue(body.message)
         return
       }
-      setView(current => current?.roomId === roomId ? { ...current, phase: 'ended', worker: 'stopped' } : current)
+      // 不根据按钮点击自行推断终局；等下一次只读刷新读到 game-stopped 记录再显示对局已结束。
+      setView(current => current?.roomId === roomId ? { ...current, worker: 'stopped' } : current)
     } catch {
       setEndIssue('结束请求未收到回执，请查看房间状态。')
     } finally {
@@ -590,8 +592,9 @@ function DeveloperWindow() {
             {view && <span className="pill gold">{view.title} · {view.roomId}</span>}
             {view && <span className="pill">打磨试局（本地）</span>}
             {connectedRoom && <span role="status" className="pill">{issue || (view ? `已更新 ${clock(view.capturedAt)}` : '连接中')}</span>}
-            {view?.phase === 'playing' && <button className="error" disabled={ending} onClick={() => void endGame(view.roomId)}>强制结束对局</button>}
-            {view?.phase === 'ended' && <span role="status" className="pill no">对局已结束</span>}
+            {view && gameState === 'playing' && <button className="error" disabled={ending} onClick={() => void endGame(view.roomId)}>强制结束对局</button>}
+            {view && gameState === 'ended' && <span role="status" className="pill no">对局已结束</span>}
+            {view && gameState === 'unknown' && <span className="pill">对局状态待核对</span>}
             {connectedRoom && <button disabled={ending} onClick={() => { setConnectedRoom(''); setView(null); setIssue(''); setEndIssue(''); setOpenActorState('') }}>断开</button>}
           </div>
         </div>

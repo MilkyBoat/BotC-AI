@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { DeveloperEvent, DeveloperRoomView } from '../../../../packages/contracts/src/developer.ts'
 import type { RuleViewer } from '../../../../packages/contracts/src/rules.ts'
-import { chatGroups, collectRuleFacts, roleNamesOf, sessionDecisions } from './model.ts'
+import { chatGroups, collectRuleFacts, roleNamesOf, roomGameState, sessionDecisions } from './model.ts'
 import { buildExecutions, buildNominations, buildRuleEffects, buildStorytellerItems, grimoireSeats, yesSeatsOf } from './views.ts'
 
 const ev = (actor: RuleViewer, event: string, at: string, details: Record<string, unknown> = {},
@@ -223,4 +223,23 @@ test('魔典角色名来自角色表与剧本卡，缺名不伪装成已知', ()
   assert.equal(data.players[0]?.roleName, '贤者')
   assert.equal(data.players[1]?.roleName, undefined)
   assert.equal(data.players[1]?.alive, false)
+})
+
+
+test('开发者页对局状态只认真实结束记录：没有待办或阶段字段为 ended 但没有结束记录时不算局已结束', () => {
+  const active = baseView([], { phase: 'playing', roomEvents: [], ruleEvents: [] })
+  assert.equal(roomGameState(active), 'playing')
+  // 类似试局中等待提名或暂时没有待办的情形：接口把 phase 误标 ended，但规则事件没有任何结束记录。
+  assert.equal(roomGameState({ ...active, phase: 'ended' }), 'playing', '没有 game-over/game-stopped 记录不能显示局已结束')
+  const done = baseView([], { phase: 'ended', roomEvents: [], ruleEvents: [
+    { cursor: 1, audience: 'public', data: { type: 'rule.effect', kind: 'phase', data: { phase: 'day', day: 1 } } },
+    { cursor: 2, audience: 'public', data: { type: 'rule.effect', kind: 'game-over', data: { winner: 'good' } } },
+  ] })
+  assert.equal(roomGameState(done), 'ended')
+  const stopped = baseView([], { phase: 'ended', roomEvents: [], ruleEvents: [
+    { cursor: 1, audience: 'public', data: { type: 'rule.effect', kind: 'game-stopped', data: null } },
+  ] })
+  assert.equal(roomGameState(stopped), 'ended', '强制结束有明确的 game-stopped 记录')
+  assert.equal(roomGameState({ ...active, phase: 'lobby' }), 'lobby')
+  assert.equal(roomGameState(baseView([{ actor: 2, discarded: 0, active: false, events: [] }], { phase: 'ended' })), 'unknown', '缺少权威规则记录时不猜测真实结束')
 })

@@ -322,31 +322,67 @@ export interface OpeningNotice {
   seq: number
 }
 
-function openingEntries(view: TableView): { id: string; kind: 'evil-team' | 'evil-bluffs'; data: unknown; seq: number }[] {
+interface OpeningEntry {
+  id: string
+  kind: 'evil-team' | 'evil-bluffs'
+  data: unknown
+  seq: number
+}
+
+function openingBluffIds(data: unknown): string[] {
+  return Array.isArray(data) ? data.filter((id): id is string => typeof id === 'string' && id.length > 0) : []
+}
+
+function usefulOpeningData(kind: OpeningEntry['kind'], data: unknown): boolean {
+  if (kind === 'evil-bluffs') return openingBluffIds(data).length > 0
+  const record = asRecord(data)
+  return (Array.isArray(record.demons) && record.demons.length > 0) ||
+    (Array.isArray(record.minions) && record.minions.length > 0)
+}
+
+/**
+ * 首夜材料与规则事件取并集：服务端可能先下发阵营、稍后才生成伪装名单，
+ * 也可能只在材料或规则事件中的一侧更新；同一规则游标只保留一条告知。
+ */
+function openingEntries(view: TableView): OpeningEntry[] {
   if (!ownRule(view)) return []
-  const material = view.materials?.openingKnowledge ?? []
-  if (material.length) return material.map((entry, index) => {
+  const entries = new Map<string, OpeningEntry>()
+  const put = (entry: OpeningEntry) => {
+    const existing = entries.get(entry.id)
+    if (!existing) {
+      entries.set(entry.id, entry)
+      return
+    }
+    existing.seq = Math.min(existing.seq, entry.seq)
+    // 后到的有效名单覆盖先前的空值；不以空值覆盖已有内容。
+    if (usefulOpeningData(entry.kind, entry.data) || !usefulOpeningData(existing.kind, existing.data)) {
+      if (usefulOpeningData(entry.kind, entry.data)) existing.data = entry.data
+    }
+  }
+  for (const [index, entry] of (view.materials?.openingKnowledge ?? []).entries()) {
     const cursor = /:rule:(\d+)$/.exec(entry.ref)?.[1]
-    return {
-      id: cursor === undefined ? entry.ref : `rule-${cursor}`,
+    put({
+      id: cursor === undefined ? (entry.ref || `material-${entry.kind}-${index}`) : `rule-${cursor}`,
       kind: entry.kind,
       data: entry.data,
       seq: cursor === undefined ? index : Number(cursor),
-    }
-  })
-  return (view.rule?.events ?? []).flatMap(({ cursor, data }) => {
-    if (data.type !== 'rule.effect' || (data.kind !== 'evil-team' && data.kind !== 'evil-bluffs')) return []
-    return [{ id: `rule-${cursor}`, kind: data.kind, data: data.data, seq: cursor }]
-  })
+    })
+  }
+  for (const { cursor, data } of view.rule?.events ?? []) {
+    if (data.type !== 'rule.effect' || (data.kind !== 'evil-team' && data.kind !== 'evil-bluffs')) continue
+    put({ id: `rule-${cursor}`, kind: data.kind, data: data.data, seq: cursor })
+  }
+  return [...entries.values()].sort((a, b) => a.seq - b.seq || a.id.localeCompare(b.id))
 }
 
 export function openingNotices(view: TableView): OpeningNotice[] {
   const out: OpeningNotice[] = []
   for (const entry of openingEntries(view)) {
     if (entry.kind === 'evil-bluffs') {
-      if (!Array.isArray(entry.data)) continue
-      const roles = entry.data.filter((id): id is string => typeof id === 'string').map(id => roleName(view, id))
-      const details = [`可诈称角色：${roles.join('、') || '无'}`]
+      const ids = openingBluffIds(entry.data)
+      if (!ids.length) continue
+      const roles = ids.map(id => roleName(view, id))
+      const details = [`可诈称角色：${roles.join('、')}`]
       out.push({ id: entry.id, kind: entry.kind, title: '可诈称角色', details, text: details.join('；'), seq: entry.seq })
       continue
     }
@@ -366,9 +402,9 @@ export function openingNotices(view: TableView): OpeningNotice[] {
 }
 
 export function openingBluffs(view: TableView): string[] {
-  const entry = [...openingEntries(view)].reverse().find(item => item.kind === 'evil-bluffs')
-  if (!entry || !Array.isArray(entry.data)) return []
-  return entry.data.filter((id): id is string => typeof id === 'string').slice(0, 3)
+  const entry = [...openingEntries(view)].reverse().find(item => item.kind === 'evil-bluffs' && openingBluffIds(item.data).length > 0)
+  if (!entry) return []
+  return openingBluffIds(entry.data).slice(0, 3)
 }
 
 function ownRule(view: TableView) {
@@ -649,6 +685,65 @@ export function canEndStage(view: TableView): boolean {
   const day = view.day
   if (day.stage === 'private' || day.stage === 'poll' || day.stage === 'free') return !(day.passed ?? []).includes(seat)
   return false
+}
+
+/** 当前阶段的可读名称与权威截止时间；不把本地计时当作服务端阶段推进。 */
+export interface PhaseClock {
+  label: string
+  deadline: number | null
+  remainingMs: number | null
+}
+
+function gameEndedByRule(view: TableView): boolean {
+  return (view.rule?.events ?? view.publicRule?.events ?? []).some(({ data }) =>
+    data.type === 'rule.effect' && (data.kind === 'game-over' || data.kind === 'game-stopped'))
+}
+
+function phaseStageLabel(view: TableView): string {
+  if (view.phase === 'lobby') return '等候开局'
+  if (view.phase === 'ended' || gameEndedByRule(view) || phaseName(view) === '对局已结束') return '对局已结束'
+  if (executedThisDay(view) || view.day?.dayOpen === false) return phaseName(view)
+  const day = view.day
+  if (day) {
+    if (day.stage === 'private') return `第 ${day.day} 天 · 私聊`
+    if (day.stage === 'poll') return `第 ${day.day} 天 · 公聊轮询`
+    if (day.stage === 'free') return `第 ${day.day} 天 · 自由公聊`
+    if (day.stage === 'nomination') return `第 ${day.day} 天 · 提名`
+  }
+  return phaseName(view)
+}
+
+/** 展开对话时仍要显示阶段与服务端下发的时间；不从票数、窗口有无或本地状态推断结束。 */
+export function phaseClock(view: TableView, windows: readonly RuleWindow[], now = Date.now()): PhaseClock {
+  const label = phaseStageLabel(view)
+  if (view.phase !== 'playing' || view.day?.dayOpen === false || executedThisDay(view) || gameEndedByRule(view)) {
+    return { label, deadline: null, remainingMs: null }
+  }
+  // 本席有具体操作窗口时，以该窗口的服务端截止为准；没有时才显示当天阶段截止。
+  const windowDeadlines = windows.map(window => window.expiresAt).filter(value => Number.isFinite(value) && value > 0)
+  const deadlines: number[] = windowDeadlines.length ? windowDeadlines : []
+  const day = view.day
+  if (!windowDeadlines.length && day && day.dayOpen !== false) {
+    if (day.stage === 'private') deadlines.push(day.publicStartsAt)
+    else if (day.stage === 'poll') {
+      if (day.speechTurn && Number.isFinite(day.speechTurn.deadline) && day.speechTurn.deadline > 0) deadlines.push(day.speechTurn.deadline)
+      deadlines.push(day.discussionEndsAt)
+    } else if (day.stage === 'free') deadlines.push(day.discussionEndsAt)
+    else if (day.stage === 'nomination') deadlines.push(day.nominationsEndsAt)
+  }
+  const valid = deadlines.filter(value => Number.isFinite(value) && value > 0)
+  if (!valid.length) return { label, deadline: null, remainingMs: null }
+  const deadline = Math.min(...valid)
+  return { label, deadline, remainingMs: Math.max(0, deadline - now) }
+}
+
+/** 本席当前真正可操作的规则窗口；缺少表决上下文时不隐藏本席的合法意向窗。 */
+export function playerWindows(view: TableView): RuleWindow[] {
+  if (view.phase === 'lobby' || view.phase === 'ended' || view.day?.dayOpen === false || executedThisDay(view) || gameEndedByRule(view)) return []
+  const seat = view.access?.seat ?? (view.viewer > 0 ? view.viewer : null)
+  return (view.rule?.windows ?? [])
+    .filter(item => typeof item.actor !== 'number' || item.actor === seat)
+    .filter(item => !(item.intent === 'ballot-intent' && item.ballot?.phase !== undefined && item.ballot.phase !== 'think'))
 }
 
 export function guessWindowChoices(window: RuleWindow) {

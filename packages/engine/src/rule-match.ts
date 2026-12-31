@@ -166,7 +166,7 @@ export class RuleMatch<State> {
           (old ? old.actor !== window.actor ||
               (old.expiresAt > window.expiresAt && !(old.intent === 'ballot-intent' && window.intent === 'ballot-confirm' &&
                 old.ballotId !== undefined && old.ballotId === window.ballotId))
-               : this.#usedWindows.has(window.id) || window.expiresAt <= now)) {
+               : this.#usedWindows.has(window.id) || (window.expiresAt <= now && !this.#isHeld(window)))) {
         throw new Error('规则模块返回了无效或重复的行动窗口')
       }
       const candidateIds = new Set<string>()

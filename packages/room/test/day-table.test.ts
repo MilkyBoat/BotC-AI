@@ -268,6 +268,44 @@ async function savDayProfile(deal: string[], phased: boolean): Promise<TableProf
   }
 }
 
+test('白天主动技能之后仍能开启提名：技能提交或超时不会丢掉开日/提名轮次窗口', async () => {
+  // 5 席梦殒春宵，含私聊阶段技能（博学者/艺术家）和公聊阶段技能（杂耍艺人）。
+  let now = 100_000
+  const room = new TableRoom('ABCDEF', '白天技能交接', await savDayProfile(['3_61', '3_65', '3_62', '3_64', '3_51'], true), true)
+  assert(room.startAllAi(now))
+  // 私聊阶段：依次放弃两位白天技能，主日流程的开日窗口必须恢复（由房间暂缓）。
+  for (const seat of [2, 3]) {
+    const window = room.view(seat, now).rule!.windows.find(item => item.dayPhase === 'private')!
+    assert(window, `席位 ${seat} 应有私聊阶段技能窗口`)
+    const skip = window.candidates.find(item => ['今天放弃', '暂不使用'].includes(item.id))!
+    assert(room.command(seat, { requestId: `skip-private-${seat}`, epoch: 0,
+      action: { type: 'rule.choose', windowId: window.id, candidateId: skip.id } }, now).ok)
+  }
+  const day = room.view(1, now).day!
+  now = day.publicStartsAt
+  assert(room.tick(now))
+  const jugglerSeat = 1
+  const guessWindow = room.view(jugglerSeat, now).rule!.windows.find(item => item.input === 'guess')!
+  assert.equal(guessWindow.dayPhase, 'public')
+  now += 3_000
+  assert(room.aiCommand(jugglerSeat, { requestId: 'juggler-guess', epoch: 0,
+    action: { type: 'rule.guess', windowId: guessWindow.id, guesses: [] } }, now).ok)
+  now = day.discussionEndsAt
+  assert(room.tick(now))
+  const opened = room.view(1, now).day!
+  assert.equal(opened.stage, 'nomination')
+  assert(opened.nominationsEndsAt > now, '进入提名后重新计时')
+  for (const seat of [1, 2, 3, 4, 5]) {
+    const turn = room.view(seat, now).rule!.windows.find(item => item.intent === 'nomination-turn')
+    if (seat === 1) assert(turn, '进入提名后第一位仍有可提交的提名轮次')
+    else assert.equal(turn, undefined)
+  }
+  const turn = room.view(1, now).rule!.windows.find(item => item.intent === 'nomination-turn')!
+  assert(room.command(1, { requestId: 'first-nomination', epoch: 0,
+    action: { type: 'rule.choose', windowId: turn.id, candidateId: '2' } }, now).ok)
+  assert.equal(room.view(1, now).rule!.windows.find(item => item.intent === 'nomination-reason')?.actor, 1)
+})
+
 test('房间拒绝把座位、角色或占位项当成普通选择，合法杂耍猜测仍公开', async () => {
   const now = 100_000
   const room = new TableRoom('ABCDEF', '杂耍转发', await savDayProfile(['3_61', '3_52', '3_62', '3_64', '3_51'], false), true)

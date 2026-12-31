@@ -14,12 +14,16 @@ import Tools, { defineTool } from '@deepseek-ai/dsh-tools'
 import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import { isChatText } from '../../../packages/contracts/src/index.ts'
 import type { PublicHostView, TableEvent, TableMember } from '../../../packages/contracts/src/table.ts'
+import { publicHostStageFingerprint } from '../../../packages/contracts/src/public-host-stage.ts'
 import type { RuleEvent } from '../../../packages/contracts/src/rules.ts'
 import { dshContextWindow, mountDshCompaction } from './dsh-common.ts'
 import { readDshOutputBudget, readDshReasoning } from './dsh-model-budget.ts'
 import type { DshReasoning } from './dsh-model-budget.ts'
 import { createModelUsageMeter } from './dsh-model-usage.ts'
 import type { ModelUsageMeter, ModelUsageSink } from './dsh-model-usage.ts'
+
+/** 与房间校验共用同一份实现；保留此处导出供既有调用方和测试使用。 */
+export { publicHostStageFingerprint }
 
 const hostTool = 'botc_host_say'
 const keyEnv = 'BOTC_MODEL_API_KEY'
@@ -148,25 +152,6 @@ export function publicHostView(value: unknown, roomId?: string): PublicHostView 
     hostSpeech: cleanHostSpeech(value.hostSpeech),
     ...(strategy ? { strategy } : {}),
   }
-}
-
-function fingerprint(day: NonNullable<PublicHostView['day']>) {
-  return JSON.stringify({
-    day: day.day,
-    stage: day.stage,
-    publicStartsAt: day.publicStartsAt,
-    discussionEndsAt: day.discussionEndsAt,
-    speechSeat: day.speechTurn?.seat ?? null,
-    speechDeadline: day.speechTurn?.deadline ?? null,
-    remainingNominators: day.remainingNominators,
-    pendingExecution: day.pendingExecution,
-  })
-}
-
-/** 只用当日阶段字段做指纹；聊天或规则游标变化不会让同一阶段发言失效。 */
-export function publicHostStageFingerprint(view: Pick<PublicHostView, 'phase' | 'day'>): string | null {
-  if (view.phase !== 'playing' || !view.day) return null
-  return fingerprint(view.day)
 }
 
 export function createPublicHostPort({ baseUrl, roomId, readToken, writeToken }: PublicHostPortOptions): PublicHostPort {

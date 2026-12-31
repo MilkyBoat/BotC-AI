@@ -128,8 +128,9 @@ test('公开主持端口只访问公开接口，发送 host.speak 并校验响�
   const stage = {
     day: 1, stage: 'free' as const, publicStartsAt: 500, discussionEndsAt: 1000, nominationsEndsAt: 1000, remainingNominators: [1], pendingExecution: null,
   }
+  // 与服务端 table-api 的 publicHostStageFingerprint 键序完全一致；键序不同会让真实发言被 STALE_STAGE 拒绝。
   const stageFingerprint = JSON.stringify({
-    day: 1, stage: 'free', publicStartsAt: 500, discussionEndsAt: 1000, speechSeat: null, speechDeadline: null,
+    day: 1, stage: 'free', speechSeat: null, speechDeadline: null, publicStartsAt: 500, discussionEndsAt: 1000,
     remainingNominators: [1], pendingExecution: null,
   })
   const receipt = await hostPort.speak('请大家轮流发言。', stageFingerprint)
@@ -147,6 +148,20 @@ test('公开主持端口只访问公开接口，发送 host.speak 并校验响�
   assert.equal(publicHostStageFingerprint({ phase: 'playing', day: stage }), stageFingerprint)
   assert.equal(publicHostStageFingerprint({ phase: 'playing', day: { ...stage, stage: 'poll' } }) !== stageFingerprint, true)
   assert.equal(publicHostStageFingerprint({ phase: 'playing' }), null)
+})
+
+test('公开阶段指纹的线上格式固定：Worker 与房间共用同一份实现，重排字段会让真实发言被拒', () => {
+  const day = {
+    day: 1, stage: 'poll' as const, publicStartsAt: 1798654145524, discussionEndsAt: 1798654445524,
+    nominationsEndsAt: 1798655045524, speechTurn: { seat: 1, deadline: 1798654265525 },
+    remainingNominators: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], pendingExecution: null,
+  }
+  assert.equal(publicHostStageFingerprint({ phase: 'playing', day }),
+    '{"day":1,"stage":"poll","speechSeat":1,"speechDeadline":1798654265525,"publicStartsAt":1798654145524,' +
+    '"discussionEndsAt":1798654445524,"remainingNominators":[1,2,3,4,5,6,7,8,9,10],"pendingExecution":null}')
+  // 这是协议格式的金丝雀：两端共用 packages/contracts/src/public-host-stage.ts，改字段或串顺序会在这里立刻失败。
+  const keys = Object.keys(JSON.parse(publicHostStageFingerprint({ phase: 'playing', day })!) as Record<string, unknown>)
+  assert.deepEqual(keys, ['day', 'stage', 'speechSeat', 'speechDeadline', 'publicStartsAt', 'discussionEndsAt', 'remainingNominators', 'pendingExecution'])
 })
 
 test('夜间或没有白天进度不唤醒公开主持模型，终局后停止轮询', { timeout: 5000 }, async () => {

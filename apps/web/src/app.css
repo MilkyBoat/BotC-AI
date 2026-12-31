@@ -170,3 +170,13 @@
 .st-notice-card{overflow-y:auto}
 .st-notice-block p,.st-task-receipt p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
 .st-task-receipt{width:min(360px,calc(100vw - 24px));max-height:22vh;overflow:auto}
+
+/* 对话展开时仍显示服务端阶段与权威剩余时间；窄窗优先保留阶段名与时间，不挤占关闭按钮。 */
+.chat-head{gap:8px;min-width:0}
+.chat-head .chat-title{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.chat-head .chat-title .ct-sub{flex:none}
+.chat-phase{flex:0 1 auto;min-width:0;display:inline-flex;align-items:baseline;justify-content:flex-end;gap:6px;margin-left:auto;padding:3px 8px;border:1px solid rgba(201,162,102,.38);border-radius:12px;background:linear-gradient(180deg,rgba(52,36,25,.82),rgba(24,17,12,.9));color:#ead6b0;font-size:11px;line-height:1.25;white-space:nowrap;letter-spacing:.03em;font-variant-numeric:tabular-nums}
+.chat-phase .cp-lbl{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.chat-phase .cp-time{flex:none;color:#f6dca6;font-weight:700;letter-spacing:.02em}
+@media(max-width:760px){.chat-head{gap:5px}.chat-phase{font-size:10px;gap:4px;padding:2px 6px}.chat-phase .cp-lbl{max-width:9.5em}}
+@media(max-width:560px){.chat-phase .cp-lbl{max-width:5.5em}}

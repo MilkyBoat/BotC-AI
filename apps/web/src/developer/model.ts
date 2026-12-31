@@ -164,6 +164,25 @@ export interface DeveloperAuthority {
   ruleEvents: readonly AuthorityRule[]
 }
 
+export type RoomGameState = 'lobby' | 'playing' | 'ended' | 'unknown'
+
+/**
+ * 开发者页的对局状态只看真实结束记录：引擎的 game-over 或强制结束的 game-stopped。
+ * 仅因暂时没有待办窗口、等待数秒或某次接口未下发规则记录时，不得标成「对局已结束」。
+ */
+export function roomGameState(view: DeveloperRoomView): RoomGameState {
+  const events = view.ruleEvents
+  if (events !== undefined) {
+    if (events.some(item => item.data.type === 'rule.effect' &&
+      (item.data.kind === 'game-over' || item.data.kind === 'game-stopped'))) return 'ended'
+    if (view.phase === 'lobby' && events.length === 0 && (view.roomEvents?.length ?? 0) === 0) return 'lobby'
+    return 'playing'
+  }
+  if (view.phase === 'lobby') return 'lobby'
+  if (view.agents.length === 0 && view.roomEvents === undefined) return 'unknown'
+  return view.phase === 'ended' ? 'unknown' : 'playing'
+}
+
 const byCursor = <T extends { cursor: number }>(items: readonly T[]): T[] =>
   [...items].sort((a, b) => a.cursor - b.cursor)
 

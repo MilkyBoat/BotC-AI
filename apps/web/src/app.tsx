@@ -12,7 +12,7 @@ import { roleImages } from './role-images.ts'
 import { defsSvg, sceneSvg } from './demo-assets.ts'
 import {
   activeNomination, canEndStage, canSendPrivate, currentTallySeat, executedThisDay, isPublicSpeechAllowed, newStoryDeliveries, openingBluffs,
-  ownIdentity, phaseName, privatePeers, publicDeathSeats, publicTimeline, roleCountsForStandard, roleName, seatName, storyLines, teamLabel,
+  ownIdentity, phaseClock, phaseName, playerWindows, privatePeers, publicDeathSeats, publicTimeline, roleCountsForStandard, roleName, seatName, storyLines, teamLabel,
 } from './present.ts'
 import type { PublicEventLine, PublicNomination, StoryLine } from './present.ts'
 import { createRoom, joinRoom, loadScripts, request, RoomApiError, roomPath, useRoom } from './transport.ts'
@@ -871,7 +871,7 @@ function phaseLabel(view: TableView, day: NonNullable<TableView['day']>, now = D
 
 type ChatMessage = { id: string; who: string; text: string; mine: boolean; at: number | null; kind?: StoryLine['kind']; title?: string }
 
-function ChatShell({ view, narratorLines, windows, drafts: taskDrafts, updateTask, submitTask, now, submit, disabled, notes, open, onOpen, onClose, onScrimClick }: {
+function ChatShell({ view, narratorLines, windows, drafts: taskDrafts, updateTask, submitTask, now, submit, disabled, notes, open, onOpen, onClose, onScrimClick, clock }: {
   view: TableView
   narratorLines: readonly StoryLine[]
   windows: readonly RuleWindow[]
@@ -886,6 +886,7 @@ function ChatShell({ view, narratorLines, windows, drafts: taskDrafts, updateTas
   onOpen: () => void
   onClose: () => void
   onScrimClick: () => void
+  clock: { label: string; remainingMs: number | null }
 }) {
   const [active, setActive] = useState<'public' | 'story' | number>('public')
   const [drafts, setDrafts] = useState<Record<string, string>>({})
@@ -1025,6 +1026,7 @@ function ChatShell({ view, narratorLines, windows, drafts: taskDrafts, updateTas
         </div>
         <div className="chat-main">
           <div className="chat-head"><span className="chat-title" id="chatTitle">{active === 'public' ? '公聊' : active === 'story' ? <><span>说书人</span><span className="ct-sub">待办与回看</span></> : <><span>{channelLabel}</span><span className="ct-sub">私聊</span></>}</span>
+            <span className="chat-phase" id="chatPhase" aria-label="当前阶段与剩余时间"><span className="cp-lbl">{clock.label}</span>{clock.remainingMs !== null && <span className="cp-time">{mmss(clock.remainingMs)}</span>}</span>
             <button type="button" className="close-btn" id="chatClose" aria-label="收起对话" onClick={onClose}>×</button></div>
           <div className="chat-msgs" id="chatMsgs" ref={wrapRef} tabIndex={0} role="region" aria-label="会话历史，上下滚动" aria-live="polite"
             onScroll={event => {
@@ -1393,9 +1395,8 @@ function TableScreen({ view, link, problem, catalogs, onHome }: {
   const taskTabRef = useRef<HTMLButtonElement | null>(null)
   const now = useNow(view.phase === 'playing')
   const seat = view.access?.seat ?? (view.viewer > 0 ? view.viewer : null)
-  const myWindows = (view.rule?.windows ?? []).filter(item => typeof item.actor !== 'number' || item.actor === seat)
-  const remainingWindows = executedThisDay(view) ? [] : myWindows
-  const visibleWindows = remainingWindows.filter(item => !(item.intent === 'ballot-intent' && item.ballot?.phase !== 'think') && !(item.intent === 'nomination-turn' && executedThisDay(view)))
+  const visibleWindows = playerWindows(view)
+  const clock = phaseClock(view, visibleWindows, now)
   const taskWindows = visibleWindows.filter(item => !isVoteWindow(item))
   const voting = visibleWindows.length > taskWindows.length
   const activeVoteSeat = currentTallySeat(view, visibleWindows, now)
@@ -1415,6 +1416,7 @@ function TableScreen({ view, link, problem, catalogs, onHome }: {
   useEffect(() => {
     const fresh = newStoryDeliveries(narratorLines, seenDeliveries.current)
     if (!fresh.length) return
+    // 同一时间段内后到的首夜告知或回复与尚未收起的卡片合并展示，不能把先到的阵营信息替换掉。
     setDeliveryIds(previous => [...previous, ...fresh.map(line => line.id)])
     setChatOpen(false)
     setMenu(null)
@@ -1534,7 +1536,7 @@ function TableScreen({ view, link, problem, catalogs, onHome }: {
       </>}
       <EventRecap view={view} />
       <ChatShell view={view} narratorLines={narratorLines} windows={visibleWindows} drafts={taskDrafts} updateTask={updateTask} submitTask={submitTask} now={now}
-        submit={submit} disabled={busy || view.phase === 'ended'} notes={notes} open={chatOpen} onOpen={openChat} onClose={() => closeChat()} onScrimClick={() => closeChat()} />
+        submit={submit} disabled={busy || view.phase === 'ended'} notes={notes} open={chatOpen} onOpen={openChat} onClose={() => closeChat()} onScrimClick={() => closeChat()} clock={clock} />
       <PlayLayer view={view} windows={visibleWindows} drafts={taskDrafts} updateTask={updateTask} submitTask={submitTask}
         submit={submit} disabled={busy || view.phase === 'ended'} now={now}
         chatOpen={chatOpen} menuOpen={menu !== null} noteOpen={noteSeat !== null}

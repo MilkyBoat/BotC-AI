@@ -7,6 +7,8 @@ import { RuleMatch } from '../../../packages/engine/src/rule-match.ts'
 import type { RuleModule, RuleTransition } from '../../../packages/engine/src/rule-module.ts'
 import { parseScriptJson } from '../../../packages/script-format/src/index.ts'
 import { createTableApi } from '../src/table-api.ts'
+import { createPublicHostPort } from '../../agent-worker/src/dsh-public-host.ts'
+import { publicHostStageFingerprint } from '../../agent-worker/src/dsh-public-host.ts'
 import { createFixtureProfile } from './fixture.ts'
 import type { TableProfile } from '../../../packages/room/src/table.ts'
 
@@ -39,17 +41,11 @@ function dayProfile(): TableProfile {
   }
 }
 
+/** 复用生产 Worker 侧导出的同一份指纹，不再手写期望串。 */
 function stageFingerprint(day: NonNullable<TableView['day']>): string {
-  return JSON.stringify({
-    day: day.day,
-    stage: day.stage,
-    speechSeat: day.speechTurn?.seat ?? null,
-    speechDeadline: day.speechTurn?.deadline ?? null,
-    publicStartsAt: day.publicStartsAt,
-    discussionEndsAt: day.discussionEndsAt,
-    remainingNominators: day.remainingNominators,
-    pendingExecution: day.pendingExecution,
-  })
+  const value = publicHostStageFingerprint({ phase: 'playing', day })
+  assert(value, '白天阶段必须产出指纹')
+  return value
 }
 
 async function openRoom(api: ReturnType<typeof createTableApi>, base: string) {
@@ -251,4 +247,41 @@ setInterval(() => {}, 1000)
   assert.equal(privateRecord.hasJudgeToken, true)
   trial.onRoomEnded('0ABC12')
   await waitFor(text => text.includes('stopped'))
+})
+
+test('生产 Worker 的公开主持端口对真实房间路由发言成功：Worker 从路由读回公开视图算出的指纹必须被服务端接受', async t => {
+  const readToken = 'fixture-real-worker-read'
+  const writeToken = 'fixture-real-worker-write'
+  let time = 10_000
+  const api = createTableApi({
+    profile: dayProfile(), publicHostToken: readToken, publicHostWriteToken: writeToken,
+    now: () => time, schedule: () => () => {},
+  })
+  api.server.listen(0, '127.0.0.1')
+  t.after(api.close)
+  await once(api.server, 'listening')
+  const base = `http://127.0.0.1:${(api.server.address() as { port: number }).port}`
+  const { roomId } = await openRoom(api, base)
+  // 走生产 Worker 的端口与公开视图清洗，不手写期望字符串。
+  const hostPort = createPublicHostPort({ baseUrl: base, roomId, readToken, writeToken })
+  const view = await hostPort.read()
+  assert(view)
+  assert.equal('grimoire' in view, false, '从真实路由读回的公开视图不带魔典')
+  const stage = publicHostStageFingerprint(view)
+  assert(stage, '真实白天阶段必须可生成指纹')
+  const receipt = await hostPort.speak('请各位按顺序发言。', stage)
+  assert.equal(receipt.ok, true, 'Worker 指纹必须被真实服务端路由接受；漂移不能再表现为静默 STALE_STAGE')
+  const accepted = await hostPort.read()
+  assert(accepted)
+  assert.equal(accepted.hostSpeech?.filter(speech => speech.text === '请各位按顺序发言。').length, 1, '接受后必须真的进入公开投影')
+  // 阶段推进后旧指纹仍须被拒，证明接受不是因为放宽或关闭了校验。
+  time += 90_000
+  const next = await hostPort.read()
+  assert(next)
+  assert.notEqual(publicHostStageFingerprint(next), stage, '阶段字段变化必须改变指纹')
+  // Worker 端口把 409 视为失败并抛错；这里确认旧指纹确实被拒而不是被接受。
+  await assert.rejects(() => hostPort.speak('旧阶段的播报。', stage), /HTTP 409/)
+  const nextStage = publicHostStageFingerprint(next)
+  assert(nextStage)
+  assert.equal((await hostPort.speak('新阶段可以发言。', nextStage)).ok, true, '新阶段指纹必须可用')
 })

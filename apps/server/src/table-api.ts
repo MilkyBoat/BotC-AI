@@ -6,6 +6,7 @@ import type { Receipt } from '../../../packages/contracts/src/index.ts'
 import type { RuleCommand, RuleView } from '../../../packages/contracts/src/rules.ts'
 import type { ConfigureTableCommand, PublicHostCommand, PublicHostView, TableView } from '../../../packages/contracts/src/table.ts'
 import { parsePublicHostCommand, parseTableCommand } from '../../../packages/contracts/src/table.ts'
+import { publicHostStageFingerprint } from '../../../packages/contracts/src/public-host-stage.ts'
 import { TableRoom } from '../../../packages/room/src/table.ts'
 import type { TableProfile } from '../../../packages/room/src/table.ts'
 import { parseCreateRoomRequest, parseJoinRoomRequest } from '../../../packages/contracts/src/table.ts'
@@ -161,21 +162,6 @@ function parseLocalPublicHostCommand(value: unknown): LocalPublicHostCommand | n
   if (typeof record.stage !== 'string' || !record.stage.trim() || record.stage.length > 1024) return null
   const command = parsePublicHostCommand({ requestId: record.requestId, action: record.action })
   return command ? { ...command, stage: record.stage } : null
-}
-
-function publicHostStageFingerprint(view: { phase: string; day?: PublicHostView['day'] }): string | null {
-  if (view.phase !== 'playing' || !view.day) return null
-  const day = view.day
-  return JSON.stringify({
-    day: day.day,
-    stage: day.stage,
-    speechSeat: day.speechTurn?.seat ?? null,
-    speechDeadline: day.speechTurn?.deadline ?? null,
-    publicStartsAt: day.publicStartsAt,
-    discussionEndsAt: day.discussionEndsAt,
-    remainingNominators: day.remainingNominators,
-    pendingExecution: day.pendingExecution,
-  })
 }
 
 export function createTableApi({
@@ -388,7 +374,8 @@ export function createTableApi({
       const actor = new URL(request.url ?? '/', 'http://localhost').searchParams.get('actor') ?? 'moderator'
       send(response, 200, {
         roomId, title: entry.room.title, capturedAt: now(), worker: observation?.worker ?? 'waiting',
-        phase: entry.room.playing && entry.room.deadline === null ? 'ended' : entry.room.phase,
+        // 是否结束只看房间/引擎的权威终局，不把“暂无截止”当成已结束：等待 AI、裁定或提名交接都可能是暂时没有截止。
+        phase: entry.room.phase,
         ...(entry.room.roleNames ? { roleNames: entry.room.roleNames } : {}),
         agents: observation?.agents.map(agent => ({
           ...agent, events: String(agent.actor) === actor ? agent.events : [],
