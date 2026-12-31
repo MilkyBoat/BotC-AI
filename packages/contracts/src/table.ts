@@ -4,12 +4,16 @@ import type { ScriptCatalogResponse } from './catalog.ts'
 import type { RuleGuess, RuleView } from './rules.ts'
 import { isRuleId, parseRuleCommand } from './rules.ts'
 
-/** 公聊轮询单席上限：AI 20 秒，真人 120 秒；提名陈述与回应另按规则窗口各 30 秒。 */
+/** 公聊轮询单席上限：AI 20 秒，真人 120 秒。提名陈述与回应：AI 30 秒，真人 120 秒。 */
 export const aiTurnDuration = 20_000
 export const humanTurnDuration = 120_000
 export const nominationSpeechDuration = 30_000
+export const humanNominationSpeechDuration = 120_000
 export function turnDuration(controller: 'human' | 'ai'): number {
   return controller === 'ai' ? aiTurnDuration : humanTurnDuration
+}
+export function nominationSpeechDurationFor(controller: 'human' | 'ai'): number {
+  return controller === 'ai' ? nominationSpeechDuration : humanNominationSpeechDuration
 }
 
 export type TableAction =

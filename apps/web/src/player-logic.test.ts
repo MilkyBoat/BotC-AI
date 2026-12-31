@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { activeNomination, canSendPrivate, currentTallySeat, executedThisDay, executionNoticeText, finalResult, isPublicSpeechAllowed, newStoryDeliveries, nonVoteTaskOutcomes, openingBluffs, openingNotices, phaseClock, playerTurn, playerWindows, publicDeathSeats, publicTimeline, stageReadiness, storyActionText, storyLines, voteCandidateLabel, voteChoiceLabel } from './present.ts'
+import { activeNomination, canSendPrivate, currentTallySeat, currentVoteDeadline, executedThisDay, executionNoticeText, finalResult, isPublicSpeechAllowed, newStoryDeliveries, nonVoteTaskOutcomes, openingBluffs, openingNotices, ownPublicVote, phaseClock, playerTurn, playerWindows, publicDeathSeats, publicTimeline, publicVoteSeats, stageReadiness, storyActionText, storyLines, voteCandidateLabel, voteChoiceLabel, voteSamplingPhase } from './present.ts'
 import type { TableView } from '../../../packages/contracts/src/table.ts'
 import type { Json, RuleWindow } from '../../../packages/contracts/src/rules.ts'
 
@@ -117,32 +117,111 @@ test('本人实际提交成功的待办写入说书人会话，按规则游标�
     '你已提交：3 号位',
     '你已提交公开陈述：我选择相信 2 号位。',
     '你已跳过提名陈述',
-    '你已提交表决意向：赞成（尚未确认）',
+    '你已提交投票意向：赞成（未计票，可改票）',
   ])
   const again = new Set(storyLines(view).map(line => line.id))
   assert.equal(again.size, storyLines(view).length, '按稳定游标去重')
 })
 
-test('计票指针只按服务端窗口或公开确认进度，意向围观用户不看到预投票或指针', () => {
+test('计票指针只读服务端当前采样席；公开提前票可改票，锁定票不再算提前票', () => {
   const opened = base({
     day: { day: 1, stage: 'nomination', publicStartsAt: 1, discussionEndsAt: 2, nominationsEndsAt: 3000, remainingNominators: [1], pendingExecution: null },
     rule: { viewer: 2, epoch: 0, cursor: 4, windows: [], events: [
-      ev(1, 'phase', { phase: 'day', day: 1 }), ev(2, 'nomination', { actor: 2, target: 3 }), ev(3, 'ballot-opened', { player: 3, ballotId: 'b1', voters: [1, 2], thinkUntil: 250 }),
+      ev(1, 'phase', { phase: 'day', day: 1 }), ev(2, 'nomination', { actor: 2, target: 3 }),
+      ev(3, 'ballot-opened', { player: 3, ballotId: 'b1', voters: [1, 2], state: 'statements' }),
+      ev(4, 'ballot-intent', { seat: 1, target: 3, choice: '赞成', ballotId: 'b1' }),
+      ev(5, 'ballot-intent', { seat: 1, target: 3, choice: '反对', ballotId: 'b1' }),
+      ev(6, 'ballot-sampling', { ballotId: 'b1', player: 3, phase: 'buffer', startsAt: 300, currentSeat: null, currentDeadline: null, order: [1, 2, 3], skipped: [] }),
     ] },
   })
-  const view = opened
-  assert.equal(currentTallySeat(view, [], 100), null, '服务端意向阶段截止前不显示计票指针')
-  assert.equal(currentTallySeat(view, [], 300), 1)
-  const intentWindow: RuleWindow = { id: 'w-intent', actor: 2, expiresAt: 100, intent: 'ballot-intent', ballotId: 'b1', ballot: { ballotId: 'b1', target: 3, voter: 2, order: [1, 2], position: 1, votes: 0, threshold: 1, pendingSeats: [1, 2], pendingExecution: null, phase: 'think' }, candidates: [{ id: '赞成', label: '赞成' }] }
-  assert.equal(currentTallySeat(view, [intentWindow], 100), null, '预投意向阶段不显示计票指针')
-  assert.equal(currentTallySeat(view, [], 100), null, '没有服务端确认进度时不凭本地计算显示指针')
-  assert.equal(activeNomination(view)?.pendingSeat, 1, '仅指向公开顺序的当前席')
-  assert.deepEqual(activeNomination(view)?.yesSeats, [], '预投意向不计入有效赞成票')
-  const afterConfirm = base({ ...view, rule: { ...view.rule!, events: [...view.rule!.events, ev(4, 'ballot-confirm', { seat: 1, target: 3, choice: '赞成', status: 'chosen', ballotId: 'b1' })] } })
-  assert.equal(activeNomination(afterConfirm)?.pendingSeat, 2)
-  assert.deepEqual(activeNomination(afterConfirm)?.yesSeats, [1])
-  const confirmWindow: RuleWindow = { ...intentWindow, id: 'w-confirm', intent: 'ballot-confirm', ballot: { ...intentWindow.ballot!, voter: 2, phase: 'confirm' } }
-  assert.equal(currentTallySeat(afterConfirm, [confirmWindow]), 2, '只跟随服务端当前确认席')
+  const sampling = (currentSeat: number | null, currentDeadline: number | null) => base({
+    ...opened,
+    rule: { ...opened.rule!, events: [...opened.rule!.events, ev(7, 'ballot-sampling', { ballotId: 'b1', player: 3, phase: currentSeat === null ? 'finished' : 'sampling', startsAt: 300, currentSeat, currentDeadline, order: [1, 2, 3], skipped: [] })] },
+  })
+  // 兼容旧 fixture：没有新 state 字段时不再根据 thinkUntil/本地时间推断指针。
+  assert.equal(currentTallySeat(base({ rule: { viewer: 2, epoch: 0, cursor: 4, windows: [], events: [ev(1, 'phase', { phase: 'day', day: 1 }), ev(2, 'nomination', { actor: 2, target: 3 }), ev(3, 'ballot-opened', { player: 3, ballotId: 'b1', voters: [1, 2], thinkUntil: 250 })] } }), [], 300), null)
+  const intentWindow: RuleWindow = { id: 'w-intent', actor: 2, expiresAt: 100, intent: 'ballot-intent', ballotId: 'b1', ballot: { ballotId: 'b1', target: 3, voter: 2, order: [1, 2, 3], position: 1, votes: 0, threshold: 2, pendingSeats: [1, 2, 3], pendingExecution: null, phase: 'think', state: 'statements', samplingStartsAt: null, currentSeat: null, currentDeadline: null, skipped: [], intents: [{ seat: 1, choice: '反对' }], samples: [] }, candidates: [{ id: '赞成', label: '赞成' }, { id: '反对', label: '反对' }] }
+  assert.equal(currentTallySeat(opened, [intentWindow], 100), null, '发言阶段不显示计票指针')
+  assert.equal(voteSamplingPhase(opened, [intentWindow]), 'buffer', '缓冲阶段只按服务端阶段展示')
+  assert.equal(currentVoteDeadline(opened, [intentWindow]), null, '尚未采样没有当前截止，不用本地时间制造')
+  assert.deepEqual(publicVoteSeats(opened, [intentWindow]), [{ seat: 1, choice: '反对' }], '公开提前票以最新意向覆盖，未锁票不显示已计票')
+  const samplingView = sampling(1, 700)
+  assert.equal(currentTallySeat(samplingView, [], 100), 1, '指针只跟随服务端当前计票席')
+  assert.equal(currentVoteDeadline(samplingView, []), 700, '截止只读服务端权威字段')
+  const locked = base({ ...samplingView, rule: { ...samplingView.rule!, events: [...samplingView.rule!.events, ev(8, 'ballot-confirm', { ballotId: 'b1', seat: 1, target: 3, choice: '反对', status: 'chosen' })] } })
+  assert.deepEqual(publicVoteSeats(locked, []), [], '锁定后圆环不再显示提前票图标')
+  assert.equal(activeNomination(locked)?.samples?.[0]?.choice, '反对')
+  const lockedYes = base({ ...samplingView, rule: { ...samplingView.rule!, events: [...samplingView.rule!.events, ev(8, 'ballot-confirm', { ballotId: 'b1', seat: 1, target: 3, choice: '赞成', status: 'chosen' })] } })
+  assert.deepEqual(activeNomination(lockedYes)?.yesSeats, [1], '只有锁定的赞成才计入有效赞成')
+  assert.equal(activeNomination(lockedYes)?.samples?.[0]?.choice, '赞成')
+})
+
+test('投票按钮只认权威提前票；发言阶段无投票截止，拒收改票不覆盖旧票', () => {
+  const ballot = { ballotId: 'b1', target: 3, voter: 2, order: [2, 1], position: 0, votes: 0, threshold: 2, pendingSeats: [2, 1], pendingExecution: null, phase: 'think' as const, state: 'statements' as const, startsAt: null, samplingStartsAt: null, currentSeat: null, currentDeadline: null, skipped: [], intents: [{ seat: 2, choice: '赞成' as const }], samples: [] }
+  const window: RuleWindow = { id: 'intent-2', actor: 2, expiresAt: 86_400_000, intent: 'ballot-intent', ballotId: 'b1', ballot, candidates: [{ id: '赞成', label: '赞成' }, { id: '反对', label: '反对' }] }
+  const view = base({
+    day: { day: 1, stage: 'nomination', publicStartsAt: 1, discussionEndsAt: 2, nominationsEndsAt: 86_400_000, remainingNominators: [1], pendingExecution: null },
+    rule: { viewer: 2, epoch: 0, cursor: 3, windows: [window], events: [ev(1, 'nomination', { actor: 2, target: 3 }), ev(2, 'ballot-opened', { player: 3, ballotId: 'b1', voters: [2, 1], state: 'statements' }), ev(3, 'ballot-intent', { seat: 2, target: 3, choice: '赞成', ballotId: 'b1' })] },
+  })
+  assert.equal(voteSamplingPhase(view, [window]), 'statements')
+  assert.equal(currentVoteDeadline(view, [window]), null, '正式陈述阶段没有服务端公开的投票截止')
+  assert.equal(ownPublicVote(view, [window]), '赞成')
+  // 拒收的改票不会产生新的公开提前票事件，按钮仍保持之前的权威票。
+  assert.equal(ownPublicVote(view, [window]), '赞成', '拒收改票不覆盖之前的权威票')
+  assert.equal(ownPublicVote(base({ ...view, rule: { ...view.rule!, windows: [] } }), []), '赞成', '发言阶段也读已公开的权威提前票')
+})
+
+test('同局恢复：服务端重新下发的公开提前票与稳定窗口可继续显示和改票', () => {
+  const snapshot = base({
+    day: { day: 1, stage: 'nomination', publicStartsAt: 1, discussionEndsAt: 2, nominationsEndsAt: 900, remainingNominators: [1], pendingExecution: null },
+    rule: { viewer: 2, epoch: 0, cursor: 5, windows: [{
+      id: 'intent-2', actor: 2, expiresAt: 900, intent: 'ballot-intent', ballotId: 'b1',
+      ballot: { ballotId: 'b1', target: 3, voter: 2, order: [2, 3, 1], position: 0, votes: 0, threshold: 2, pendingSeats: [2, 3, 1], pendingExecution: null, phase: 'think', state: 'statements', samplingStartsAt: null, currentSeat: null, currentDeadline: null, skipped: [], intents: [{ seat: 2, choice: '赞成' }], samples: [] },
+      candidates: [{ id: '赞成', label: '赞成' }, { id: '反对', label: '反对' }],
+    }], events: [
+      ev(1, 'phase', { phase: 'day', day: 1 }), ev(2, 'nomination', { actor: 2, target: 3 }),
+      ev(3, 'ballot-opened', { player: 3, ballotId: 'b1', voters: [2, 3, 1], state: 'statements' }),
+      ev(4, 'ballot-intent', { seat: 2, target: 3, choice: '赞成', ballotId: 'b1' }),
+    ] },
+  })
+  assert.deepEqual(playerWindows(snapshot).map(item => item.id), ['intent-2'], '恢复后稳定窗口仍在，可继续改票')
+  assert.deepEqual(publicVoteSeats(snapshot, playerWindows(snapshot)), [{ seat: 2, choice: '赞成' }], '恢复后公开提前票仍从权威快照恢复')
+  assert.equal(currentTallySeat(snapshot, playerWindows(snapshot), 999), null, '未到服务端采样时不能本地推进指针')
+})
+
+test('指针只跟随服务端事件序列：缓冲 5 秒、每席 2 秒、服务端跳过无资格席，不在本地推进', () => {
+  const events = (phase: 'buffer' | 'sampling' | 'finished', seat: number | null, deadline: number | null) => base({
+    day: { day: 1, stage: 'nomination', publicStartsAt: 1, discussionEndsAt: 2, nominationsEndsAt: 5000, remainingNominators: [1], pendingExecution: null },
+    rule: { viewer: 2, epoch: 0, cursor: 3, windows: [], events: [
+      ev(1, 'phase', { phase: 'day', day: 1 }),
+      ev(2, 'nomination', { actor: 2, target: 3 }),
+      ev(3, 'ballot-opened', { player: 3, ballotId: 'b1', voters: [2, 3], state: 'statements' }),
+      ev(4, 'ballot-sampling', { ballotId: 'b1', player: 3, phase, startsAt: 1000, currentSeat: seat, currentDeadline: deadline, order: [2, 3], skipped: [1] }),
+    ] },
+  })
+  const buffer = events('buffer', null, null)
+  assert.equal(currentTallySeat(buffer, [], 1000), null, '缓冲阶段没有指针')
+  assert.equal(currentVoteDeadline(buffer, []), null, '缓冲阶段不拿本地时间生成采样截止')
+  const first = events('sampling', 2, 7000)
+  assert.equal(currentTallySeat(first, [], 5000), 2, '进入采样后只跟当前席')
+  assert.equal(currentVoteDeadline(first, []), 7000, '每席截止由服务端给出')
+  const target = events('sampling', 3, 9000)
+  assert.equal(currentTallySeat(target, [], 7000), 3, '下一席由服务端切换，且跳过的席位不显示')
+  assert.equal(currentVoteDeadline(target, []), 9000)
+  assert.equal(currentTallySeat(events('finished', null, null), [], 9000), null, '完成阶段撤下指针')
+  assert.equal(currentTallySeat(first, [], 999999), 2, '本地时间前进不会自己换指针')
+})
+
+test('本席窗口始终可改票；提交成功不等于锁票，服务端移除窗口才算锁定', () => {
+  const ballot = { ballotId: 'b1', target: 3, voter: 2, order: [2, 1], position: 0, votes: 0, threshold: 2, pendingSeats: [2, 1], pendingExecution: null, phase: 'think' as const, state: 'statements' as const, samplingStartsAt: null, currentSeat: null, currentDeadline: null, skipped: [], intents: [], samples: [] }
+  const window: RuleWindow = { id: 'intent-2', actor: 2, expiresAt: 900, intent: 'ballot-intent', ballotId: 'b1', ballot, candidates: [{ id: '赞成', label: '赞成' }, { id: '反对', label: '反对' }] }
+  const day = { day: 1, stage: 'nomination' as const, publicStartsAt: 1, discussionEndsAt: 2, nominationsEndsAt: 900, remainingNominators: [1], pendingExecution: null }
+  const view = base({ day, rule: { viewer: 2, epoch: 0, cursor: 2, windows: [window], events: [] } })
+  assert.deepEqual(playerWindows(view).map(item => item.id), ['intent-2'], '正式提名起本席可投/改票')
+  const whileSpeaking = { ...view, rule: { ...view.rule!, windows: [window, { id: 'reason', actor: 2, expiresAt: 500, intent: 'nomination-reason' as const, input: 'speak' as const, candidates: [{ id: '跳过陈述', label: '跳过陈述' }] }] } }
+  assert.deepEqual(playerWindows(whileSpeaking).map(item => item.id), ['intent-2', 'reason'], '本人仍要发言时投票和发言能同屏')
+  const finished = { ...view, rule: { ...view.rule!, windows: [], events: [ev(1, 'nomination', { actor: 2, target: 3 }), ev(2, 'ballot-confirm', { ballotId: 'b1', seat: 2, target: 3, choice: '赞成', status: 'chosen', sampledAt: 900 })] } }
+  assert.equal(playerWindows(finished).length, 0, '被采样后窗口消失，不能继续改票')
 })
 
 
@@ -228,6 +307,14 @@ test('阶段与权威剩余时间：展开对话期间仍能读到阶段，只�
   // 服务端仍给窗口时取窗口与阶段中更早的权威截止。
   const window: RuleWindow = { id: 'w1', actor: 2, intent: 'nomination-turn', expiresAt: 30_000, candidates: [] }
   assert.equal(phaseClock(view, [window], now).remainingMs, 20_000)
+  // 正式陈述阶段只有投票意向窗时，不把占位有效期当成发言倒计时；仍可显示当天阶段截止。
+  const placeholderVote: RuleWindow = { id: 'intent-placeholder', actor: 2, intent: 'ballot-intent', expiresAt: 86_400_000,
+    ballot: { ballotId: 'b1', target: 3, voter: 2, order: [2, 3], position: 0, votes: 0, threshold: 2, pendingSeats: [2, 3], pendingExecution: null, phase: 'think', state: 'statements', samplingStartsAt: null, currentSeat: null, currentDeadline: null, skipped: [], intents: [], samples: [] },
+    candidates: [{ id: '赞成', label: '赞成' }, { id: '反对', label: '反对' }] }
+  assert.equal(phaseClock(view, [placeholderVote], now).remainingMs, 30_000, '只使用当天阶段真实截止')
+  const samplingVote: RuleWindow = { ...placeholderVote, expiresAt: 86_400_000,
+    ballot: { ...placeholderVote.ballot!, state: 'sampling', samplingStartsAt: 30_000, currentSeat: 2, currentDeadline: 35_000 } }
+  assert.equal(phaseClock(view, [samplingVote], now).remainingMs, 25_000, '采样阶段使用服务端当前计票截止')
   // 没有待办窗口（比如等待其他人）不等于结束，阶段时间照常显示。
   assert.equal(phaseClock(view, [], now).label, '第 2 天 · 提名')
   const ended = base({ phase: 'ended', day, rule: view.rule })
@@ -245,7 +332,7 @@ test('阶段与权威剩余时间：展开对话期间仍能读到阶段，只�
 test('本席可见待办：意向窗缺少表决上下文时不隐藏，处决公布后全部撤下', () => {
   const day = { day: 1, stage: 'nomination' as const, publicStartsAt: 1, discussionEndsAt: 2, nominationsEndsAt: 3000, remainingNominators: [1], pendingExecution: null }
   const intent: RuleWindow = { id: 'intent', actor: 2, intent: 'ballot-intent', expiresAt: 2000, candidates: [{ id: '赞成', label: '赞成' }] }
-  const confirm: RuleWindow = { ...intent, id: 'confirm', intent: 'ballot-confirm', ballot: { ballotId: 'b1', target: 3, voter: 2, order: [2], position: 0, votes: 0, threshold: 2, pendingSeats: [2], pendingExecution: null, phase: 'confirm' } }
+  const confirm: RuleWindow = { ...intent, id: 'confirm', intent: 'ballot-confirm', ballot: { ballotId: 'b1', target: 3, voter: 2, order: [2], position: 0, votes: 0, threshold: 2, pendingSeats: [2], pendingExecution: null, phase: 'confirm', state: 'sampling', samplingStartsAt: 0, currentSeat: null, currentDeadline: null, skipped: [], intents: [], samples: [] } }
   const think: RuleWindow = { ...intent, id: 'think', ballot: { ...confirm.ballot!, phase: 'think' } }
   const view = base({ day, access: { ...base().access!, seat: 2, canAct: true }, rule: { ...base().rule!, viewer: 2, windows: [intent, confirm, think], events: [] } })
   assert.deepEqual(playerWindows(view).map(w => w.id), ['intent', 'confirm', 'think'], '保留本席待办，只隐藏确认阶段的旧意向窗')
@@ -322,14 +409,14 @@ test('非投票待办只回看真实提交和超时，投票与空点击不混�
 })
 
 
-test('投票 UI 只把反对显示为本次不投，提交仍用原候选 ID，超时仍是超时', () => {
+test('投票 UI 直接显示赞成与反对，提交仍用真实候选 ID；超时与主动反对分开', () => {
   assert.equal(voteCandidateLabel({ id: '赞成', label: '赞成' }), '赞成')
-  assert.equal(voteCandidateLabel({ id: '反对', label: '反对' }), '本次不投')
-  assert.equal(voteChoiceLabel('反对'), '本次不投')
+  assert.equal(voteCandidateLabel({ id: '反对', label: '反对' }), '反对')
+  assert.equal(voteChoiceLabel('反对'), '反对')
   assert.equal(voteChoiceLabel('赞成'), '赞成')
   const window: RuleWindow = { id: 'confirm', actor: 2, expiresAt: 99, intent: 'ballot-confirm', ballotId: 'b1', candidates: [{ id: '赞成', label: '赞成' }, { id: '反对', label: '反对' }] }
-  assert.equal(storyActionText({ type: 'rule.choice', window, candidateId: '反对', at: 1 }, base()), '你已确认投票：本次不投')
-  // 空候选是超时/未提交路径，不能被显示成本次不投。
+  assert.equal(storyActionText({ type: 'rule.choice', window, candidateId: '反对', at: 1 }, base()), '你已确认投票：反对')
+  // 空候选是超时/未提交路径，不能被显示成主动反对。
   assert.equal(storyActionText({ type: 'rule.choice', window, candidateId: null, at: 1 }, base()), null)
 })
 
@@ -435,6 +522,45 @@ test('多日记录按各自实际写入时刻排序，跨夜主持与规则保�
   assert.equal(timeline[0]!.text, '第 1 天')
   assert.equal(timeline[3]!.kind, 'execution')
   assert.equal(timeline[7]!.text, '第 2 天')
+})
+
+test('多日回放中的旧处决卡只关联自己之后的阶段与胜负，不用当前终局获胜方覆盖历史卡', () => {
+  const v = base({
+    phase: 'ended',
+    rule: { viewer: 2, epoch: 0, cursor: 14, windows: [], events: [
+      ev(1, 'phase', { phase: 'day', day: 1 }, 100),
+      ev(2, 'nomination', { actor: 1, target: 2 }, 110),
+      ev(3, 'nomination-reason', { actor: 1, target: 2, text: '首日理由' }, 111),
+      ev(4, 'nomination-response', { actor: 2, target: 1, text: '首日回应' }, 112),
+      ev(5, 'ballot-opened', { player: 2, ballotId: 'b1', voters: [2, 3, 1], state: 'statements' }, 113),
+      ev(6, 'ballot-result', { player: 2, votes: 2, threshold: 2, qualifies: true, status: 'highest', ballotId: 'b1' }, 114),
+      ev(7, 'player-executed', { player: 2 }, 120),
+      ev(8, 'player-died', { player: 2, cause: 'execution' }, 121),
+      ev(9, 'phase', { phase: 'night', day: 2 }, 200),
+      ev(10, 'phase', { phase: 'day', day: 2 }, 300),
+      ev(11, 'nomination', { actor: 2, target: 3 }, 310),
+      ev(12, 'player-executed', { player: 3 }, 320),
+      ev(13, 'player-died', { player: 3, cause: 'execution' }, 321),
+      ev(14, 'game-over', { winner: 'good' }, 330),
+    ] },
+  })
+  assert.deepEqual(finalResult(v), { title: '对局结束', result: '善良阵营获胜', winner: 'good', stopped: false })
+  const timeline = publicTimeline(v)
+  const nominations = timeline.filter(item => item.kind === 'nom' && item.nomination).map(item => item.nomination!)
+  assert.equal(nominations.length, 2)
+  assert.equal(nominations[0]!.day, 1)
+  assert.equal(nominations[0]!.executed, true)
+  assert.deepEqual(nominations[0]!.executionOutcome, { kind: 'continued' })
+  assert.equal(executionNoticeText(v, true, nominations[0]!.executionOutcome), '已处决')
+  assert.equal(nominations[1]!.day, 2)
+  assert.equal(nominations[1]!.executed, true)
+  assert.equal(nominations[1]!.executionOutcome?.kind, 'final')
+  assert.equal(nominations[1]!.executionOutcome?.final?.winner, 'good')
+  assert.equal(executionNoticeText(v, true, nominations[1]!.executionOutcome), '已处决 · 善良阵营获胜')
+  const executionLines = timeline.filter(item => item.kind === 'execution')
+  assert.equal(executionLines.length, 2)
+  assert.deepEqual(executionLines.map(item => item.executionOutcome?.kind), ['continued', 'final'])
+  assert.equal(timeline.at(-1)?.text, '善良阵营获胜', '中央/顶部仍保留真正终局事件')
 })
 
 test('不在场角色替换首夜告知文案，仍只给获授权本席', () => {

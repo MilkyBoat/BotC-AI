@@ -44,6 +44,7 @@ export interface BallotResultRecord {
   qualifies?: boolean
   status?: string
   yesSeats?: number[]
+  rawYesSeats?: number[]
   topTarget?: number
   tied?: boolean
   observedAt: number
@@ -59,6 +60,7 @@ export interface NominationView {
   response?: StatementRecord
   intents: { seat: number; choice: string; observedAt: number }[]
   confirms: ConfirmRecord[]
+  sampling?: { phase: string; currentSeat?: number | null; currentDeadline?: number | null; observedAt: number }
   opened?: { voters?: number[]; observedAt: number }
   result?: BallotResultRecord
   timeAuthoritative?: boolean
@@ -156,7 +158,23 @@ export function buildNominations(view: DeveloperRoomView, facts: ReturnType<type
         const choice = textOf(data.choice)
         if (seat === undefined || choice === undefined) break
         const entry = pick(ballotId, undefined, seatNumber(data.target))
-        entry.intents.push({ seat, choice, observedAt: factTime(fact) ?? 0 })
+        // 提前票可改票：开发者页只保留该席最新公开提前票，避免同一席重复铺开。
+        const prior = entry.intents.filter(item => item.seat !== seat)
+        prior.push({ seat, choice, observedAt: factTime(fact) ?? 0 })
+        entry.intents.splice(0, entry.intents.length, ...prior)
+        break
+      }
+      case 'ballot-sampling': {
+        const target = seatNumber(data.player)
+        const entry = pick(ballotId, undefined, target)
+        if (ballotId && !entry.ballotId) { entry.ballotId = ballotId; byBallot.set(ballotId, entry) }
+        if (target !== undefined) entry.target = target
+        const phase = textOf(data.phase)
+        if (phase) entry.sampling = {
+          ...(entry.sampling ?? {}), phase, observedAt: factTime(fact) ?? 0,
+          ...(typeof data.currentSeat === 'number' || data.currentSeat === null ? { currentSeat: data.currentSeat as number | null } : {}),
+          ...(typeof data.currentDeadline === 'number' || data.currentDeadline === null ? { currentDeadline: data.currentDeadline as number | null } : {}),
+        }
         break
       }
       case 'ballot-confirm':
@@ -178,7 +196,10 @@ export function buildNominations(view: DeveloperRoomView, facts: ReturnType<type
           ...(typeof data.threshold === 'number' ? { threshold: data.threshold } : {}),
           ...(typeof data.qualifies === 'boolean' ? { qualifies: data.qualifies } : {}),
           ...(textOf(data.status) ? { status: textOf(data.status)! } : {}),
-          ...(Array.isArray(data.yesVotes) ? { yesSeats: data.yesVotes.map(seatNumber).filter((n): n is number => n !== undefined) } : {}),
+          ...(Array.isArray(data.yesSeats)
+            ? { yesSeats: data.yesSeats.map(seatNumber).filter((n): n is number => n !== undefined) }
+            : Array.isArray(data.yesVotes) ? { yesSeats: data.yesVotes.map(seatNumber).filter((n): n is number => n !== undefined) } : {}),
+          ...(Array.isArray(data.rawYesSeats) ? { rawYesSeats: data.rawYesSeats.map(seatNumber).filter((n): n is number => n !== undefined) } : {}),
           ...(seatNumber(data.topTarget) === undefined ? {} : { topTarget: seatNumber(data.topTarget)! }),
           ...(typeof data.tied === 'boolean' ? { tied: data.tied } : {}),
           observedAt: factTime(fact) ?? 0,

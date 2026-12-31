@@ -1,0 +1,26 @@
+/* 保持原展开尺寸；调整值只作用于展开态，窄视口优先于最小值。 */
+.recap.open { --panel-height-default: clamp(248px, 37dvh, 333px); }
+.chat-shell.open { --panel-height-default: 60dvh; }
+.recap.open[data-height-panel], .chat-shell.open[data-height-panel] {
+  --panel-height-max: max(0px, calc(100dvh - var(--panel-height-gap)));
+  height: clamp(min(var(--panel-height-min), var(--panel-height-max)), var(--panel-height-preferred, var(--panel-height-default)), var(--panel-height-max));
+}
+[data-height-panel][data-resizing] { transition: none; }
+.panel-height-grip {
+  position: absolute;
+  z-index: 2;
+  left: 50%;
+  width: 84px;
+  height: 12px;
+  transform: translateX(-50%);
+  display: grid;
+  place-items: center;
+  cursor: ns-resize;
+  touch-action: none;
+  user-select: none;
+}
+.panel-height-grip[aria-hidden='true'] { visibility: hidden; }
+.panel-height-grip--bottom { bottom: 0; }
+.panel-height-grip--top { top: 0; }
+.panel-height-grip::after { content: ''; width: 32px; height: 3px; border-radius: 3px; background: rgba(205, 168, 108, .54); }
+.panel-height-grip:is(:hover, :focus-visible)::after, [data-resizing] > .panel-height-grip::after { background: #d8b779; }

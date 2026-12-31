@@ -47,13 +47,28 @@ export interface BallotContext {
   ballotId: string
   target: number
   voter: number
+  /** 本次有投票资格的席位，按目标下一席起顺时针排列，目标最后。 */
   order: readonly number[]
   position: number
   votes: number
   threshold: number
   pendingSeats: readonly number[]
   pendingExecution: number | null
+  /** 旧字段兼容：采样前为 think，进入逐席采样后为 confirm。优先读取 state。 */
   phase?: 'think' | 'confirm'
+  /** 正式提名后的发言、5 秒缓冲、逐席采样和结束阶段。 */
+  state: 'statements' | 'buffer' | 'sampling' | 'finished'
+  /** 被提名方回应结束后的权威采样开始时间；尚未进入缓冲时为 null。 */
+  samplingStartsAt: number | null
+  /** 当前正在计票的席位及该席截止时间；未进入采样为 null。 */
+  currentSeat: number | null
+  currentDeadline: number | null
+  /** 因无投票资格被跳过的席位。 */
+  skipped: readonly number[]
+  /** 已公开的当前提前票（每席最多一项）；隐藏票不进入此投影。 */
+  intents: readonly { seat: number; choice: '赞成' | '反对' }[]
+  /** 已到点采样并锁定的席位结果；choice 为 null 表示未提交或超时，不等于主动反对。 */
+  samples: readonly { seat: number; choice: '赞成' | '反对' | null; status: 'chosen' | 'timeout' | 'unsubmitted' }[]
 }
 
 export interface NominationContext {

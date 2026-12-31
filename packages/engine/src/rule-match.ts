@@ -55,15 +55,15 @@ export class RuleMatch<State> {
     this.#daySummary = module.daySummary?.bind(module)
     this.#reanchorDay = module.reanchorDay?.bind(module)
     this.#beginDayPhase = module.beginDayPhase?.bind(module)
-    const initial = structuredClone(module.initialize(structuredClone({ script, seats }), now))
+    const initial = structuredClone(module.initialize(structuredClone({ script, seats, ...(config.controllers ? { controllers: config.controllers } : {}) }), now))
     this.#state = initial.state
     this.#lastTime = now
     this.#commit(initial, now)
   }
 
   static start<State>(config: RuleMatchConfig<State>, now: number): RuleMatchStart<State> {
-    const { binding, module, script, seats } = config
-    const setup = structuredClone({ script, seats })
+    const { binding, module, script, seats, controllers } = config
+    const setup = structuredClone({ script, seats, ...(controllers ? { controllers } : {}) })
     const coverage = assessRuleCoverage({ ...setup, module, binding })
     if ((!coverage.automatic && !coverage.playable) || !module) return { ok: false, coverage }
     if (!Number.isSafeInteger(now) || now < 0) throw new Error('规则对局的开始时间无效')
@@ -98,6 +98,7 @@ export class RuleMatch<State> {
   #eligibleWindow(): RuleWindow | undefined {
     let earliest: RuleWindow | undefined
     for (const window of this.#windows.values()) {
+      if (window.intent === 'ballot-intent') continue
       if (this.#expiryHold?.(window)) continue
       if (!earliest || window.expiresAt < earliest.expiresAt) earliest = window
     }
@@ -107,6 +108,7 @@ export class RuleMatch<State> {
   #earliestWindow(): RuleWindow | undefined {
     let earliest: RuleWindow | undefined
     for (const window of this.#windows.values()) {
+      if (window.intent === 'ballot-intent') continue
       if (!earliest || window.expiresAt < earliest.expiresAt) earliest = window
     }
     return earliest
@@ -119,7 +121,7 @@ export class RuleMatch<State> {
 
   /** 服务端调度器读取最早到期窗口，用于区分提名超时与其他行动窗口。 */
   get pendingWindow(): RuleWindow | null {
-    const window = [...this.#windows.values()].filter(item => !item.timer).sort((a, b) => a.expiresAt - b.expiresAt)[0]
+    const window = [...this.#windows.values()].filter(item => !item.timer && item.intent !== 'ballot-intent').sort((a, b) => a.expiresAt - b.expiresAt)[0]
     return window ? structuredClone(window) : null
   }
 
@@ -142,9 +144,9 @@ export class RuleMatch<State> {
     return true
   }
 
-  #resolveWindow(resolution: RuleResolution, now: number) {
+  #resolveWindow(resolution: RuleResolution, now: number, close = true) {
     const transition = structuredClone(this.#resolve(structuredClone(this.#state), structuredClone(resolution), now))
-    this.#commit(transition, now, resolution)
+    this.#commit(transition, now, resolution, close ? resolution.window.id : '')
   }
 
   #advanceExpired(now: number) {
@@ -178,7 +180,7 @@ export class RuleMatch<State> {
           (window.ballotId !== undefined && !isRuleId(window.ballotId)) ||
           windows.has(window.id) || window.id === closedWindowId ||
           (old ? old.actor !== window.actor ||
-              (old.expiresAt > window.expiresAt && !(old.intent === 'ballot-intent' && window.intent === 'ballot-confirm' &&
+              (old.expiresAt > window.expiresAt && !(old.intent === 'ballot-intent' && window.intent === 'ballot-intent' &&
                 old.ballotId !== undefined && old.ballotId === window.ballotId))
                : this.#usedWindows.has(window.id) || (window.expiresAt <= now && !this.#isHeld(window)))) {
         throw new Error('规则模块返回了无效或重复的行动窗口')
@@ -233,7 +235,7 @@ export class RuleMatch<State> {
         },
       })
     }
-    for (const event of transition.events) this.#events.push({ ...event, at: now })
+    for (const event of transition.events) this.#events.push({ audience: event.audience, data: event.data, at: now })
   }
 
   dispatch(actor: RuleActor, input: unknown, now: number): Receipt {
@@ -271,12 +273,14 @@ export class RuleMatch<State> {
       const { windowId, candidateId } = command.action
       const window = this.#windows.get(windowId)
       if (!window || window.timer || window.actor !== actor || window.adjudication) return reject('NOT_ALLOWED')
-      if (now >= window.expiresAt && !this.#isHeld(window)) return reject('EXPIRED')
+      const mutableBallot = window.intent === 'ballot-intent'
+      if (!mutableBallot && now >= window.expiresAt && !this.#isHeld(window)) return reject('EXPIRED')
       this.#advanceExpired(now)
       const activeWindow = this.#windows.get(windowId)
       if (!activeWindow || activeWindow.actor !== actor || activeWindow.adjudication ||
           !ruleWindowChoices(activeWindow).some(candidate => candidate.id === candidateId)) return reject('NOT_ALLOWED')
-      this.#resolveWindow({ type: 'choice', window: activeWindow, candidateId }, now)
+      if (mutableBallot && now >= activeWindow.expiresAt) return reject('EXPIRED')
+      this.#resolveWindow({ type: 'choice', window: activeWindow, candidateId }, now, activeWindow.intent !== 'ballot-intent')
     } else if (command.action.type === 'rule.speak') {
       const { windowId, text } = command.action
       const window = this.#windows.get(windowId)
@@ -334,8 +338,9 @@ export class RuleMatch<State> {
     if (!window || window.actor !== actor) return false
     if (actor !== 'moderator' && window.adjudication) return false
     if (actor === 'moderator' && !window.adjudication) return false
+    const mutableBallot = window.intent === 'ballot-intent'
     if (now >= window.expiresAt && !this.#isHeld(window)) return false
-    this.#resolveWindow({ type: 'timeout', window, unsubmitted: true }, now)
+    this.#resolveWindow({ type: 'timeout', window, unsubmitted: true }, now, !mutableBallot)
     return true
   }
 
@@ -397,7 +402,7 @@ export class RuleMatch<State> {
     this.#advanceExpired(now)
     const projection = projectRuleEvents(this.#events, viewer)
     const validAfter = Number.isSafeInteger(after) && after >= 0 && after <= projection.cursor ? after : 0
-    const windows = [...this.#windows.values()].filter(window => !window.timer && window.actor === viewer && (now < window.expiresAt || this.#isHeld(window)))
+    const windows = [...this.#windows.values()].filter(window => !window.timer && window.actor === viewer && (window.intent === 'ballot-intent' || now < window.expiresAt || this.#isHeld(window)))
     const grimoire = viewer === 'moderator' ? this.grimoireSnapshot() : undefined
     return {
       viewer, epoch: this.#epoch(viewer), windows: structuredClone(windows), cursor: projection.cursor,

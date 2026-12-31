@@ -85,10 +85,10 @@ const ruleEventTitles: Record<string, string> = {
   'adjudicated-message': '说书人告知',
   sagePlayers: '贤者信息', 'twin-identity': '双子身份信息', roleChanged: '角色变化',
   'player-died': '玩家死亡', 'player-executed': '玩家被处决', 'player-revived': '玩家复活',
-  'game-over': '对局结束', nomination: '玩家提名', 'ballot-opened': '开始投票',
+  'game-over': '对局结束', nomination: '玩家提名', 'ballot-opened': '开始投票', 'ballot-sampling': '逐席计票',
   'ballot-result': '投票结果', 'nomination-turn': '提名回合', execution: '处决结果',
   'nomination-reason': '提名理由陈述', 'nomination-response': '被提名者回应',
-  'ballot-intent': '公开意向投票', 'ballot-confirm': '选票确认', 'ballot-confirmed': '选票确认',
+  'ballot-intent': '公开提前票', 'ballot-confirm': '采样锁定', 'ballot-confirmed': '采样锁定',
   'nomination.unsubmitted': '未提交提名环节', 'speech.unsubmitted': '未提交发言', 'chat.pass': '放弃私聊',
   'ability-question': '技能询问', 'ability-answer': '技能回答', 'ability-choice': '技能选择',
   privateQuestion: '私下询问', publicClaim: '公开发言', publicGuess: '公开猜测',
@@ -98,7 +98,7 @@ const ruleEventTitles: Record<string, string> = {
 }
 const systemFactKinds = new Set([
   'player-died', 'player-executed', 'player-revived', 'game-over', 'nomination',
-  'ballot-opened', 'ballot-result', 'nomination-turn', 'execution',
+  'ballot-opened', 'ballot-sampling', 'ballot-result', 'nomination-turn', 'execution',
   'nomination-reason', 'nomination-response', 'ballot-intent', 'ballot-confirm', 'ballot-confirmed',
   'nomination.unsubmitted', 'speech.unsubmitted', 'chat.pass', 'nomination.skip', 'nomination.timeout', 'speech.skip',
   'speech.timeout',
@@ -648,7 +648,7 @@ export function ruleEventText(kind: string, payload: unknown, view: DeveloperRoo
       const target = seatNumber(payload.target)
       const choice = textOf(payload.choice)
       if (seat !== undefined) {
-        return `${seatLabel(seat)}公开意向${target === undefined ? '' : `对 ${seatLabel(target)}`}：${choice ?? '无'}（不等于有效票）`
+        return `${seatLabel(seat)}公开提前票${target === undefined ? '' : `对 ${seatLabel(target)}`}：${choice ?? '无'}（未计票，可改票）`
       }
       break
     }
@@ -658,10 +658,10 @@ export function ruleEventText(kind: string, payload: unknown, view: DeveloperRoo
       const target = seatNumber(payload.target)
       const choice = textOf(payload.choice)
       if (seat !== undefined) {
-        if (payload.status === 'unsubmitted' || payload.choice === null) {
-          return `${seatLabel(seat)}${target === undefined ? '' : `对 ${seatLabel(target)}`}的选票确认未提交`
+        if (payload.choice === null || payload.status === 'unsubmitted' || payload.status === 'timeout') {
+          return `${seatLabel(seat)}${target === undefined ? '' : `对 ${seatLabel(target)}`}的提前票未计票（${payload.status === 'unsubmitted' ? '未提交' : '到点无有效票'}）`
         }
-        return `${seatLabel(seat)}确认${target === undefined ? '' : `对 ${seatLabel(target)}`}的有效票：${choice ?? '无'}`
+        return `${seatLabel(seat)}锁定${target === undefined ? '' : `对 ${seatLabel(target)}`}的票：${choice ?? '无'}`
       }
       break
     }
@@ -678,6 +678,15 @@ export function ruleEventText(kind: string, payload: unknown, view: DeveloperRoo
     case 'ballot-opened': {
       const player = seatNumber(payload.player)
       if (player !== undefined) return `开始对 ${seatLabel(player)} 投票`
+      break
+    }
+    case 'ballot-sampling': {
+      const player = seatNumber(payload.player)
+      const phase = textOf(payload.phase)
+      const current = seatNumber(payload.currentSeat)
+      if (phase === 'buffer') return `回应结束，等待 5 秒后开始逐席计票`
+      if (phase === 'sampling' && current !== undefined) return `正在计票：${seatLabel(current)}`
+      if (phase === 'finished') return `逐席计票完成${player === undefined ? '' : `（${seatLabel(player)}）`}`
       break
     }
     case 'nomination-reason':
@@ -697,7 +706,7 @@ export function ruleEventText(kind: string, payload: unknown, view: DeveloperRoo
       const target = seatNumber(payload.target)
       const choice = textOf(payload.choice)
       if (seat !== undefined) {
-        return `${seatLabel(seat)}公开意向${target === undefined ? '' : `对 ${seatLabel(target)}`}：${choice ?? '无'}（不等于有效票）`
+        return `${seatLabel(seat)}公开提前票${target === undefined ? '' : `对 ${seatLabel(target)}`}：${choice ?? '无'}（未计票，可改票）`
       }
       break
     }
@@ -707,10 +716,10 @@ export function ruleEventText(kind: string, payload: unknown, view: DeveloperRoo
       const target = seatNumber(payload.target)
       const choice = textOf(payload.choice)
       if (seat !== undefined) {
-        if (payload.status === 'unsubmitted' || payload.choice === null) {
-          return `${seatLabel(seat)}${target === undefined ? '' : `对 ${seatLabel(target)}`}的选票确认未提交`
+        if (payload.choice === null || payload.status === 'unsubmitted' || payload.status === 'timeout') {
+          return `${seatLabel(seat)}${target === undefined ? '' : `对 ${seatLabel(target)}`}的提前票未计票（${payload.status === 'unsubmitted' ? '未提交' : '到点无有效票'}）`
         }
-        return `${seatLabel(seat)}确认${target === undefined ? '' : `对 ${seatLabel(target)}`}的有效票：${choice ?? '无'}`
+        return `${seatLabel(seat)}锁定${target === undefined ? '' : `对 ${seatLabel(target)}`}的票：${choice ?? '无'}`
       }
       break
     }

@@ -33,8 +33,9 @@ function profile(options: { skipNight?: boolean; dayNumber?: number } = {}) {
   const module = createMechanismModule(JSON.parse(JSON.stringify(rules)), ['a', 'b', 'demon'])
   return {
     title: '白天流程测试', seats: [1, 2, 3],
-    start(now: number) {
-      const result = RuleMatch.start({ script, seats: [1, 2, 3], binding: module.binding, module }, now)
+    start(now: number, controllers?: Readonly<Record<number, 'human' | 'ai'>>) {
+      const result = RuleMatch.start({ script, seats: [1, 2, 3], binding: module.binding, module,
+        ...(controllers ? { controllers } : {}) }, now)
       return result.ok ? result.match : null
     },
   }
@@ -114,7 +115,7 @@ test('全员分别准备私聊切公聊、全员分别准备公聊切提名，�
   assert.equal(room.command(1, { requestId: 'nom-early', epoch: 0, action: { type: 'speech.skip' } }, now).ok, false)
 })
 
-test('提名双方窗口各30秒，投票窗口保持原时长', () => {
+test('提名双方窗口各30秒，投票意向按5秒缓冲与逐席2秒采样计划', () => {
   let now = 1_000
   const room = new TableRoom('ABCDEF', '提名窗口', profile())
   assert(room.startAllAi(now))
@@ -136,10 +137,21 @@ test('提名双方窗口各30秒，投票窗口保持原时长', () => {
   assert(room.command(2, { requestId: 'response', epoch: 0, action: { type: 'rule.speak', windowId: response.id, text: '回应' } }, now).ok)
   const intent = room.view(1, now).rule!.windows.find(window => window.intent === 'ballot-intent')
   assert(intent)
-  assert.equal(intent.expiresAt, now + 120_000, '投票意向窗长不会提前过期；5秒共享思考由引擎内部计时')
+  assert.equal(intent.ballot?.state, 'buffer', '回应结束后先进入5秒公开缓冲')
+  assert.equal(intent.ballot?.samplingStartsAt, now + 5_000)
+  assert.equal(intent.ballot?.currentSeat, null)
+  assert.equal(intent.expiresAt, now + 5_000 + 4_000, '1号按目标下席起的顺时针顺序在回应结束9秒时采样')
+  assert.equal(room.view(3, now).rule!.windows.find(window => window.intent === 'ballot-intent')?.expiresAt, now + 7_000,
+    '3号是目标2号的下席，回应结束7秒时最先采样')
+  assert.equal(room.view(2, now).rule!.windows.find(window => window.intent === 'ballot-intent')?.expiresAt, now + 11_000,
+    '2号按目标下席起的顺时针顺序在回应结束11秒时最后采样')
   now += 5_000
   room.tick(now)
-  assert(room.view(3, now).rule!.windows.find(window => window.ballotId)?.expiresAt === now + 5_000, '思考结束轮到下一席时仅保留至多5秒等待且沿用原窗口')
+  const firstBallot = room.view(3, now).rule!.windows.find(window => window.ballotId)
+  assert.equal(firstBallot?.expiresAt, now + 2_000, '采样开始后首席按2秒采样截止并沿用原窗口')
+  assert.equal(firstBallot?.ballot?.state, 'sampling')
+  assert.equal(firstBallot?.ballot?.currentSeat, 3)
+  assert.equal(firstBallot?.ballot?.currentDeadline, now + 2_000)
   assert.equal(room.view(3, now).rule!.windows.some(window => window.id.includes('confirm')), false, '不给AI另开确认ID')
   assert.equal(room.view(1, now).rule!.windows.some(window => window.intent === 'ballot-confirm'), false, '未轮到近期席不抢占其他席的确认窗口')
 })
@@ -339,8 +351,9 @@ async function savDayProfile(deal: string[], phased: boolean): Promise<TableProf
   const seats = deal.map((_, index) => index + 1)
   return {
     title: '白天技能回归', seats,
-    start(now) {
-      const started = RuleMatch.start({ script: sav.document, seats, binding: module.binding, module }, now)
+    start(now, controllers) {
+      const started = RuleMatch.start({ script: sav.document, seats, binding: module.binding, module,
+        ...(controllers ? { controllers } : {}) }, now)
       return started.ok ? started.match : null
     },
   }

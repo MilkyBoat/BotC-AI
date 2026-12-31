@@ -67,7 +67,7 @@ function choiceText(event: Extract<RuleEvent, { type: 'rule.choice' }>, view: Ta
   }
   if (picked) {
     if (input === 'guess') return '已跳过猜测'
-    if (intent === 'ballot-intent') return `已提交公开意向：${voteCandidateLabel(picked)}（不等于有效票）`
+    if (intent === 'ballot-intent') return `已提交提前票：${voteCandidateLabel(picked)}（未计票）`
     if (intent === 'ballot-confirm') return `已确认有效票：${voteCandidateLabel(picked)}`
     if (intent === 'nomination-reason') return '已跳过提名理由陈述'
     if (intent === 'nomination-response') return '已跳过被提名者回应'
@@ -99,21 +99,26 @@ export function ruleEventLine(event: RuleEvent, view: TableView): string {
     return `${seatName(view, data.actor)} 回应 ${seatName(view, data.target)} 的提名：${String(data.text ?? '')}`
   }
   if (event.kind === 'ballot-opened' && typeof data.player === 'number') return `开始对 ${seatName(view, data.player)} 投票`
+  if (event.kind === 'ballot-sampling') {
+    if (data.phase === 'buffer') return '回应结束，等待开始逐席计票'
+    if (data.phase === 'sampling' && typeof data.currentSeat === 'number') return `正在计票：${seatName(view, data.currentSeat)}`
+    if (data.phase === 'finished') return '逐席计票完成'
+  }
   if (event.kind === 'ballot-intent') {
     const seat = typeof data.seat === 'number' ? data.seat : typeof data.actor === 'number' ? data.actor : undefined
     const target = typeof data.target === 'number' ? data.target : undefined
     if (seat !== undefined) {
-      return `${seatName(view, seat)} 公开意向${target === undefined ? '' : `：对 ${seatName(view, target)}`} ${voteChoiceLabel(String(data.choice ?? ''))}（仅意向，未计票）`
+      return `${seatName(view, seat)} 公开提前票${target === undefined ? '' : `：对 ${seatName(view, target)}`} ${voteChoiceLabel(String(data.choice ?? ''))}（未计票）`
     }
   }
   if (event.kind === 'ballot-confirm' || event.kind === 'ballot-confirmed') {
     const seat = typeof data.seat === 'number' ? data.seat : typeof data.actor === 'number' ? data.actor : undefined
     const target = typeof data.target === 'number' ? data.target : undefined
     if (seat !== undefined) {
-      if (data.status === 'unsubmitted' || data.choice === null) {
-        return `${seatName(view, seat)}${target === undefined ? '' : ` 对 ${seatName(view, target)}`} 的确认未提交`
+      if (data.status === 'unsubmitted' || data.status === 'timeout' || data.choice === null) {
+        return `${seatName(view, seat)}${target === undefined ? '' : ` 对 ${seatName(view, target)}`} 的提前票未计票（${data.status === 'unsubmitted' ? '未提交' : '到点无有效票'}）`
       }
-      return `${seatName(view, seat)} 确认${target === undefined ? '' : `对 ${seatName(view, target)}`}的有效票：${voteChoiceLabel(String(data.choice ?? ''))}`
+      return `${seatName(view, seat)} 锁定${target === undefined ? '' : `对 ${seatName(view, target)}`}的有效票：${voteChoiceLabel(String(data.choice ?? ''))}`
     }
   }
   if (event.kind === 'ballot-result') {

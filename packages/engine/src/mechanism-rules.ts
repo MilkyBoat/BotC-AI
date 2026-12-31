@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { Ajv } from 'ajv'
 import type { AdjudicationRejection } from '../../contracts/src/index.ts'
 import { isRuleId } from '../../contracts/src/rules.ts'
+import { nominationSpeechDurationFor } from '../../contracts/src/table.ts'
 import type { BallotContext, EffectExpiry, EffectPolicy, GrimoireTool, Json, NominationContext, RuleAudience, RuleDayPhase, RuleEffectEvent, RuleRuling, RuleViewer, RuleWindow } from '../../contracts/src/rules.ts'
 import type { ScriptDocument } from '../../script-format/src/index.ts'
 import { readRoleTiming } from '../../script-format/src/role-timing.ts'
@@ -122,6 +123,8 @@ interface State {
   alignments: Map<number, Value>
   identitiesReady: boolean
   definitions: Map<string, { name: Value; team: Value; ability: string; firstNight: number; night: number; dayPhase?: 'private' | 'public' }>
+  /** 房主/玩家页面提交时由房间提供的席位控制者；未提供按真人处理。 */
+  controllers: Map<number, 'human' | 'ai'>
   frames: Frame[]
   nextWindow: number
   choice: { window: RuleWindow; save: string; candidates: Map<string, Value>; keepDeadline?: true; maxLength?: number; maxGuesses?: number; guessSeats?: number[]; guessRoles?: string[] } | null
@@ -129,18 +132,16 @@ interface State {
   ballot: {
     id: string
     target: number
-    voters: number[]
+    order: number[]
     cursor: number
     intents: Map<number, '赞成' | '反对'>
-    confirmed: Map<number, '赞成' | '反对' | null>
-    unsubmitted: Map<number, 'timeout' | 'unsubmitted'>
+    unsubmitted: Set<number>
     intentWindows: Map<number, RuleWindow>
-    announced?: boolean
-    started?: boolean
-    confirmStarted?: boolean
     thinkMs: number
-    thinkUntil?: number
-    timeoutMs: number
+    samplingStartsAt: number | null
+    skipped: number[]
+    phase: BallotContext['state']
+    samples: BallotContext['samples'][number][]
   } | null
   /** 状态变化序号与最近完整核验序号；用于跳过同状态重复无影响的 check-win，不缓存结论。 */
   mutationSerial: number
@@ -573,18 +574,38 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
     return { ...window, nomination: nominationContext(state,
       window.intent === 'nomination-turn' ? actor : state.variables.get('nominationActor') as number | null ?? actor, target) }
   }
-  function ballotContext(state: State, ballot: NonNullable<State['ballot']>, seat: number, phase: 'think' | 'confirm'): BallotContext {
-    const confirmedCount = [...ballot.confirmed.values()].filter(choice => choice === '赞成').length
+  function ballotDeadline(startsAt: number, position: number): number {
+    return startsAt + (position + 1) * 2_000
+  }
+  function ballotProgress(ballot: NonNullable<State['ballot']>) {
+    const { phase, samplingStartsAt, order, skipped, cursor } = ballot
     return {
-      ballotId: ballot.id, target: ballot.target, voter: seat, order: [...ballot.voters],
-      position: ballot.voters.indexOf(seat), votes: confirmedCount, threshold: Number(state.variables.get('ballotThreshold') ?? 0),
-      pendingSeats: ballot.voters.filter(candidate => !ballot.confirmed.has(candidate)),
-      pendingExecution: nominationContext(state).pendingExecution, phase,
+      currentSeat: phase === 'sampling' ? order[cursor]! : null,
+      currentDeadline: phase === 'sampling' ? ballotDeadline(samplingStartsAt!, cursor) : null,
+      order, skipped,
     }
   }
-  function attachBallot(window: RuleWindow, state: State, ballot: NonNullable<State['ballot']>, phase: 'think' | 'confirm'): RuleWindow {
-    const seat = window.actor === 'moderator' ? 0 : window.actor as number
-    return { ...attachNomination(window, state), ballot: ballotContext(state, ballot, seat, phase) }
+  function syncBallotWindows(state: State, ballot: NonNullable<State['ballot']>, statementDeadline?: number) {
+    const progress = ballotProgress(ballot)
+    const pendingSeats = ballot.order.slice(ballot.cursor)
+    const intents = pendingSeats.flatMap(seat => {
+      const choice = ballot.intents.get(seat)
+      return choice === undefined ? [] : [{ seat, choice }]
+    })
+    const votes = ballot.samples.filter(sample => sample.choice === '赞成').length
+    const pendingExecution = nominationContext(state).pendingExecution
+    for (const [seat, window] of ballot.intentWindows) {
+      const position = ballot.order.indexOf(seat)
+      const expiresAt = ballot.phase === 'statements'
+        ? statementDeadline ?? window.expiresAt : ballotDeadline(ballot.samplingStartsAt!, position)
+      const context: BallotContext = {
+        ballotId: ballot.id, target: ballot.target, voter: seat, position, votes, pendingSeats, pendingExecution,
+        threshold: Number(state.variables.get('ballotThreshold') ?? 0),
+        state: ballot.phase, samplingStartsAt: ballot.phase === 'statements' ? null : ballot.samplingStartsAt, ...progress,
+        intents, samples: [...ballot.samples],
+      }
+      ballot.intentWindows.set(seat, { ...attachNomination(window, state), expiresAt, ballot: context })
+    }
   }
   function phaseEnd(state: State, phase: 'private' | 'public'): number | null {
     const value = phase === 'private' ? state.variables.get('discussionEndsAt') : state.variables.get('nominationsEndAt')
@@ -687,6 +708,35 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
     if (state.phaseSkill) for (const job of state.phaseSkill.jobs) add(job.choice.window)
     if (state.ballot) for (const window of state.ballot.intentWindows.values()) add(window)
     return windows
+  }
+  function ballotTimer(id: string, expiresAt: number): RuleWindow {
+    return { id, actor: 'moderator', expiresAt, timer: true, candidates: [{ id: '计时', label: '计票计时' }] }
+  }
+  function ballotIntentWindow(state: State, ballot: NonNullable<State['ballot']>, seat: number, expiresAt: number): RuleWindow {
+    return { id: `ballot-${String(state.variables.get('ballotSerial'))}-intent-${seat}`, actor: seat, expiresAt, intent: 'ballot-intent', ballotId: ballot.id,
+      prompt: `为 ${ballot.target} 号玩家投票，可在采样前改票`,
+      candidates: [{ id: '赞成', label: '赞成' }, { id: '反对', label: '反对' }] }
+  }
+  function ballotEvent(ballot: NonNullable<State['ballot']>): RuleTransition<State>['events'][number] {
+    return { audience: 'public', data: { type: 'rule.effect', kind: 'ballot-sampling', data: {
+      ballotId: ballot.id, player: ballot.target, phase: ballot.phase, startsAt: ballot.samplingStartsAt,
+      ...ballotProgress(ballot),
+    } } }
+  }
+  function sampleBallotSeat(state: State, ballot: NonNullable<State['ballot']>, seat: number, sampledAt: number,
+    events: RuleTransition<State>['events'][number][]) {
+    const choice = ballot.intents.get(seat) ?? null
+    const status = choice !== null ? 'chosen' : ballot.unsubmitted.has(seat) ? 'unsubmitted' : 'timeout'
+    const sample = { seat, choice, status } as const
+    // sampledAt 是逻辑截止；事件信封的 at 由 RuleMatch 写入实际推进时刻。
+    ballot.samples.push(sample)
+    if (choice === '赞成') recordYes(state, seat)
+    ballot.intentWindows.delete(seat)
+    ballot.intents.delete(seat)
+    ballot.unsubmitted.delete(seat)
+    events.push({ audience: 'public', data: { type: 'rule.effect', kind: 'ballot-confirm', data: {
+      ballotId: ballot.id, target: ballot.target, ...sample, sampledAt,
+    } } })
   }
   function freshBallotId(state: State): string {
     state.variables.set('ballotSerial', number(state.variables.get('ballotSerial') ?? 0) + 1)
@@ -1222,9 +1272,11 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
           }
           const intent = step.intent ?? (step.save === 'nominationReason' ? 'nomination-reason' as const
             : step.save === 'nominationResponse' ? 'nomination-response' as const : undefined)
+          const speechDuration = (intent === 'nomination-reason' || intent === 'nomination-response') && typeof actor === 'number'
+            ? nominationSpeechDurationFor(state.controllers.get(actor) ?? 'human') : timeout
           const skipId = intent === 'nomination-reason' ? '跳过陈述' : intent === 'nomination-response' ? '跳过回应' : '跳过'
           const rawWindow: RuleWindow = { id: `mechanism-${++state.nextWindow}`, actor: actor as RuleViewer,
-            expiresAt: now + timeout, input: 'speak', visibility: step.visibility ?? 'public', maxLength,
+            expiresAt: now + speechDuration, input: 'speak', visibility: step.visibility ?? 'public', maxLength,
             ...(intent ? { intent } : {}),
             ...(typeof step.ballotId === 'string' ? { ballotId: step.ballotId }
               : typeof state.variables.get('ballotId') === 'string' && (intent === 'nomination-reason' || intent === 'nomination-response')
@@ -1234,6 +1286,9 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
           const window = attachNomination(annotateDayPhase(state, rawWindow), state)
           state.choice = { window, save: step.save, candidates: new Map([[skipId, null]]), maxLength,
             ...(typeof step.timeoutMs === 'object' ? { keepDeadline: true } : {}) }
+          if (state.ballot && window.ballotId === state.ballot.id && state.ballot.phase === 'statements') {
+            syncBallotWindows(state, state.ballot, window.expiresAt)
+          }
           break
         }
         case 'guesses': {
@@ -1275,8 +1330,16 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
           if (state.ballot && state.ballot.target === target) break
           const id = freshBallotId(state)
           const order = orderedVoters(state, target, voters)
-          state.ballot = { id, target, voters: order, cursor: 0, intents: new Map(), confirmed: new Map(),
-            unsubmitted: new Map(), intentWindows: new Map(), thinkMs, timeoutMs: timeout }
+          const skipped = [...state.roster.keys()].filter(seat => !order.includes(seat))
+          const ballot: NonNullable<State['ballot']> = {
+            id, target, order, cursor: 0, intents: new Map(), unsubmitted: new Set(), intentWindows: new Map(),
+            thinkMs, phase: 'statements', skipped, samplingStartsAt: null, samples: [],
+          }
+          // 正式提名后真人即可投；AI 在回应完成后再获窗口。
+          for (const seat of order) {
+            if (state.controllers.get(seat) !== 'ai') ballot.intentWindows.set(seat, ballotIntentWindow(state, ballot, seat, now + timeout))
+          }
+          state.ballot = ballot
           state.variables.set('ballotId', id)
           state.variables.set('ballotTarget', target)
           state.variables.set('yesVotes', [])
@@ -1284,94 +1347,59 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
           state.variables.set('voteCount', 0)
           state.variables.set('ballotRawYes', [])
           state.variables.set('ballotEffectiveYes', [])
-          const publicAliveCount = list(state.variables.get('alive') ?? []).filter(item => !statuses(state, 'apparentDead').includes(item)).length
-          state.variables.set('ballotThreshold', Math.ceil(publicAliveCount / 2))
+          const publicAlive = list(state.variables.get('alive') ?? []).filter(item => !statuses(state, 'apparentDead').includes(item))
+          state.variables.set('ballotThreshold', Math.ceil(publicAlive.length / 2))
+          syncBallotWindows(state, ballot)
+          events.push({ audience: 'public', data: { type: 'rule.effect', kind: 'ballot-opened', data: {
+            player: target, ballotId: id, voters: order, order, skipped, state: 'statements',
+          } } })
           break
         }
         case 'vote': {
           const ballot = state.ballot
           if (!ballot) break
-          if (!ballot.started) {
-            ballot.started = true
-            ballot.announced = true
-            ballot.thinkUntil = now + ballot.thinkMs
-            ballot.intentWindows = new Map()
-            for (const seat of ballot.voters) {
-              ballot.intentWindows.set(seat, attachBallot({ id: `ballot-${String(state.variables.get('ballotSerial'))}-intent-${seat}`,
-                actor: seat, expiresAt: now + ballot.timeoutMs, intent: 'ballot-intent', ballotId: ballot.id,
-                prompt: `为 ${ballot.target} 号玩家投票（先公开意向，按座次确认后才有效）`,
-                candidates: [{ id: '赞成', label: '赞成' }, { id: '反对', label: '反对' }] }, state, ballot, 'think'))
+          if (ballot.phase === 'statements') {
+            const voters = list(evaluate(step.voters)).map(number)
+            if (!voters.length || new Set(voters).size !== voters.length || voters.some(seat => !state.roster.has(seat))) {
+              throw new Error('规则投票的合法席位无效')
             }
-            events.push({ audience: 'public', data: { type: 'rule.effect', kind: 'ballot-opened',
-              data: { player: ballot.target, ballotId: ballot.id, voters: [...ballot.voters], thinkUntil: ballot.thinkUntil } } })
+            ballot.order = orderedVoters(state, ballot.target, voters)
+            ballot.skipped = [...state.roster.keys()].filter(seat => !ballot.order.includes(seat))
+            for (const seat of ballot.intentWindows.keys()) if (!ballot.order.includes(seat)) ballot.intentWindows.delete(seat)
+            ballot.samplingStartsAt ??= now + ballot.thinkMs
+            ballot.phase = 'buffer'
+            events.push(ballotEvent(ballot))
           }
-          if (!ballot.confirmStarted) {
-            if (ballot.thinkMs > 0 && now < (ballot.thinkUntil ?? now)) {
-              const timer: RuleWindow = { id: `ballot-${String(state.variables.get('ballotSerial'))}-think`, actor: 'moderator',
-                expiresAt: ballot.thinkUntil!, timer: true, candidates: [{ id: '计时', label: '等待投票思考' }] }
-              state.choice = { window: timer, save: '', candidates: new Map() }
-              frame.at--
-              break
-            }
-            ballot.confirmStarted = true
-            state.choice = null
+          const startsAt = ballot.samplingStartsAt!
+          if (ballot.phase === 'buffer' && now >= startsAt) {
+            ballot.phase = 'sampling'
+            events.push(ballotEvent(ballot))
           }
-          // 每次进入倒计时检查：判断窗口只走内部计时，不对玩家开放。
-          const timeout = ballot.timeoutMs
-          while (ballot.cursor < ballot.voters.length) {
-            const seat = ballot.voters[ballot.cursor]!
-            if (ballot.confirmed.has(seat)) { ballot.cursor++; continue }
-            const noSubmit = ballot.unsubmitted.get(seat)
-            if (noSubmit !== undefined) {
-              ballot.unsubmitted.delete(seat)
-              ballot.confirmed.set(seat, null)
-              events.push({ audience: 'public', data: { type: 'rule.effect', kind: 'ballot-confirm', data: {
-                ballotId: ballot.id, seat, target: ballot.target, choice: null, status: noSubmit,
-              } } })
-              ballot.cursor++
-              // 确认按座次推进：下一席没有待提交候选则继续记录，不再现在就向后客户端暴露本轮确认窗。
-              continue
-            }
-            const intent = ballot.intents.get(seat)
-            if (intent !== undefined) {
-              ballot.intents.delete(seat)
-              ballot.intentWindows.delete(seat)
-              ballot.confirmed.set(seat, intent)
-              if (intent === '赞成') recordYes(state, seat)
-              events.push({ audience: 'public', data: { type: 'rule.effect', kind: 'ballot-confirm', data: {
-                ballotId: ballot.id, seat, target: ballot.target, choice: intent, status: 'chosen',
-                source: 'ballot-intent',
-              } } })
-              ballot.cursor++
-              continue
-            }
-            // 只保留本轮已启动且仍在有效期内的原意向窗；轮到本席最多再等 5 秒，不新开确认 ID 请求模型。
-            const prior = ballot.intentWindows.get(seat)
-            ballot.intentWindows.delete(seat)
-            if (!prior || prior.expiresAt <= now) {
-              ballot.confirmed.set(seat, null)
-              events.push({ audience: 'public', data: { type: 'rule.effect', kind: 'ballot-confirm', data: {
-                ballotId: ballot.id, seat, target: ballot.target, choice: null, status: 'timeout',
-              } } })
-              ballot.cursor++
-              continue
-            }
-            const window: RuleWindow = attachBallot({ ...prior,
-              expiresAt: Math.min(prior.expiresAt, now + 5000), intent: 'ballot-confirm',
-              prompt: `按座次确认对 ${ballot.target} 号玩家的投票（剩 ${Math.max(0, Math.min(5, Math.ceil((prior.expiresAt - now) / 1000)))} 秒）` },
-              state, ballot, 'confirm')
-            // 同一 ID 继续在途思考；到期走既有 timeout 分支记不投票并推进下一席。
-            state.choice = { window, save: '', candidates: new Map([['赞成', '赞成'], ['反对', '反对']]) }
-            frame.at--
-            break
+          // 追赶时按固定截止锁票；只对尚未轮到的席位发放意向窗。
+          while (ballot.phase === 'sampling' && ballot.cursor < ballot.order.length) {
+            const deadline = ballotDeadline(startsAt, ballot.cursor)
+            if (now < deadline) break
+            sampleBallotSeat(state, ballot, ballot.order[ballot.cursor++]!, deadline, events)
+            if (ballot.cursor === ballot.order.length) ballot.phase = 'finished'
+            events.push(ballotEvent(ballot))
           }
-          if (ballot.cursor >= ballot.voters.length) {
-            ballot.intentWindows.clear()
+          if (ballot.phase === 'finished') {
             state.variables.set('ballotRawYes', [...list(state.variables.get('yesVotes') ?? [])])
             const publicAlive = list(state.variables.get('alive') ?? []).filter(item => !statuses(state, 'apparentDead').includes(item))
             state.variables.set('ballotThreshold', Math.ceil(publicAlive.length / 2))
             state.ballot = null
+            break
           }
+          for (let index = ballot.cursor; index < ballot.order.length; index++) {
+            const seat = ballot.order[index]!
+            if (!ballot.intentWindows.has(seat)) {
+              ballot.intentWindows.set(seat, ballotIntentWindow(state, ballot, seat, ballotDeadline(startsAt, index)))
+            }
+          }
+          syncBallotWindows(state, ballot)
+          if (ballot.phase === 'buffer') pause(state, ballotTimer(`${ballot.id}-buffer`, startsAt))
+          else pause(state, ballotTimer(`${ballot.id}-sample-${ballot.cursor}`, ballotDeadline(startsAt, ballot.cursor)))
+          frame.at--
           break
         }
         case 'if':
@@ -1637,7 +1665,7 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
       }
       return issues.length ? { outcome: 'incomplete', issues } : { outcome: 'covered' }
     },
-    initialize({ script, seats }, now) {
+    initialize({ script, seats, controllers }, now) {
       const definitions: State['definitions'] = new Map()
       for (const { id, source } of script.roles) {
         if (typeof source === 'string') throw new Error(`缺少角色 ${id} 的剧本定义`)
@@ -1666,6 +1694,7 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
       for (const seat of seats) variables.set(`roleDay:${seat}`, 1)
       const state: State = {
         variables, roster, alignments, identitiesReady: false, definitions,
+        controllers: new Map(seats.map(seat => [seat, controllers?.[seat] === 'ai' ? 'ai' : 'human'])),
         frames: [
           { steps: flows.get('start')!, at: 0, actor: null },
           { steps: [{ op: 'hook', hook: 'setup', players: { fn: 'players', args: [] }, track: null }],
@@ -1820,25 +1849,12 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
         state.choice = null
         return advance(state, now, [])
       }
-      if (state.ballot && resolutionWindow.ballotId === state.ballot.id &&
-          resolutionWindow.intent === 'ballot-confirm' && resolution.type === 'timeout' &&
-          state.choice?.window.id === resolutionWindow.id) {
-        const seat = resolutionWindow.actor
-        if (typeof seat !== 'number' || !state.ballot.voters.includes(seat)) throw new Error('规则确认投票席位无效')
-        state.ballot.confirmed.set(seat, null)
-        state.choice = null
-        return advance(state, now, [{ audience: 'public', data: { type: 'rule.effect', kind: 'ballot-confirm', data: {
-          ballotId: state.ballot.id, seat, target: state.ballot.target, choice: null,
-          status: resolution.unsubmitted ? 'unsubmitted' : 'timeout',
-        } } }])
-      }
       if (state.ballot && resolutionWindow.ballotId === state.ballot.id && resolutionWindow.intent === 'ballot-intent') {
         const seat = resolutionWindow.actor
-        if (typeof seat !== 'number' || state.ballot.intentWindows.get(seat)?.id !== resolutionWindow.id) {
+        const current = typeof seat === 'number' ? state.ballot.intentWindows.get(seat) : undefined
+        if (typeof seat !== 'number' || current?.id !== resolutionWindow.id) {
           throw new Error('规则投票意向窗口无效')
         }
-        state.ballot.intentWindows.delete(seat)
-        state.ballot.intents.delete(seat)
         const value = resolution.type === 'choice' ? resolution.candidateId : null
         const events: RuleTransition<State>['events'][number][] = []
         if (value === '赞成' || value === '反对') {
@@ -1846,34 +1862,12 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
           events.push({ audience: 'public', data: { type: 'rule.effect', kind: 'ballot-intent', data: {
             ballotId: state.ballot.id, seat, target: state.ballot.target, choice: value,
           } } })
-        } else {
-          // 未提交或超时先内部记录；到座次顺时针确认时再向公屏写确认，不重新请求模型。
-          state.ballot.unsubmitted.set(seat, resolution.type === 'timeout' && resolution.unsubmitted ? 'unsubmitted' : 'timeout')
+        } else if (!state.ballot.intents.has(seat)) {
+          // 未提交不等于主动反对，也不覆盖已有有效票。
+          if (resolution.type === 'timeout' && resolution.unsubmitted) state.ballot.unsubmitted.add(seat)
         }
-        // 若正在顺时针等这一席，失败/超时立即推进；否则继续等待共享思考窗结束。
-        if (state.choice?.window.id === resolutionWindow.id) {
-          state.choice = null
-          state.ballot.intentWindows.delete(seat)
-          return advance(state, now, events)
-        }
+        syncBallotWindows(state, state.ballot)
         return { state, windows: currentWindows(state), events }
-      }
-      if (state.ballot && state.choice && resolutionWindow.id === state.choice.window.id &&
-          resolutionWindow.ballotId === state.ballot.id && resolutionWindow.intent === 'ballot-confirm') {
-        const seat = resolutionWindow.actor
-        if (typeof seat !== 'number' || !state.ballot.voters.includes(seat)) throw new Error('规则确认投票席位无效')
-        const value = resolution.type === 'choice' ? resolution.candidateId : null
-        if (value !== null && value !== '赞成' && value !== '反对') throw new Error('规则确认投票候选无效')
-        state.ballot.confirmed.set(seat, value)
-        if (value === '赞成') recordYes(state, seat)
-        state.choice = null
-        const events: RuleTransition<State>['events'][number][] = [{ audience: 'public', data: {
-          type: 'rule.effect', kind: 'ballot-confirm', data: {
-            ballotId: state.ballot.id, seat, target: state.ballot.target, choice: value,
-            status: resolution.type === 'choice' ? 'chosen' : resolution.type === 'timeout' ? 'timeout' : 'unsubmitted',
-          },
-        } }]
-        return advance(state, now, events)
       }
       const choice = state.choice!
       if (!choice) throw new Error('规则没有待解决窗口')
@@ -1921,6 +1915,12 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
         } else {
           state.variables.set(choice.save, null)
           state.variables.set(`${choice.save}Status`, 'unsubmitted')
+        }
+        const ballot = state.ballot
+        if (ballot && choice.window.intent === 'nomination-response' && choice.window.ballotId === ballot.id) {
+          // 自然超时以回应窗口截止为准；主动提交、跳过或未提交报告以处理时刻为准。
+          const endedAt = resolution.type === 'timeout' && !resolution.unsubmitted ? choice.window.expiresAt : now
+          ballot.samplingStartsAt = endedAt + ballot.thinkMs
         }
         state.choice = null
         return advance(state, now, [])

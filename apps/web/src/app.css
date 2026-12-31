@@ -140,7 +140,8 @@
 .vp-timer{font-size:12px;color:#e8cc9c}
 .vp-timer svg{width:15px;height:15px}
 #voteDial{position:absolute;left:var(--table-x,50%);top:var(--table-y,50%);width:0;height:0;pointer-events:none}
-#voteNeedle{position:absolute;width:0;height:0;transform:rotate(var(--angle,0deg));transition:transform .46s cubic-bezier(.24,.64,.27,1)}
+#voteNeedle{position:absolute;width:0;height:0;transform:rotate(var(--angle,0deg));transition:transform 2s linear}
+#voteNeedle[data-snap]{transition:none}
 #voteNeedle svg{position:absolute;left:-10px;top:calc(-1 * var(--needle-length,140px));width:20px;height:var(--needle-length,140px);overflow:visible;filter:drop-shadow(0 0 6px #d39a54b0)}
 #app.v4m-reduce-motion #voteNeedle{transition:none}
 .ring .seat.tally-seat .token-btn{outline:2px solid #f7cd86;outline-offset:3px;box-shadow:0 0 14px #e4aa56aa}
@@ -208,3 +209,26 @@
 .task-outcome .to-body span{font-size:12px;line-height:1.4;color:#f0e2c8;overflow-wrap:anywhere}
 .task-outcome.expired .to-body span,.task-outcome.rejected .to-body span,.task-outcome.uncertain .to-body span{color:#e2c5ad}
 @media(max-width:760px){.your-turn{top:40px;max-width:calc(100vw - 28px)}.pc-ready{font-size:10.5px}.pc-final-result{font-size:18px}}
+
+
+/* 提名投票：中心投票区与双方陈述同屏；圆环内侧显示服务端已公开的提前票。 */
+.vote-panel{max-height:min(calc(100vh - 96px), calc(100dvh - 96px));overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.vote-panel .vp-words{max-height:min(34vh,320px);overflow-y:auto}
+.vote-panel .nom-task{text-align:left}
+.seat-vote{position:absolute;z-index:6;left:50%;top:50%;transform:translate(-50%,-50%) translate(var(--vote-x,0px),var(--vote-y,0px));display:grid;place-items:center;width:clamp(18px,calc(var(--ring-token,92px)*.3),26px);height:clamp(18px,calc(var(--ring-token,92px)*.3),26px);border-radius:50%;border:1px solid rgba(255,232,190,.72);font:700 12px/1 Georgia,serif;pointer-events:none;box-shadow:0 2px 7px rgba(0,0,0,.7);user-select:none}
+.seat-vote.yes{background:linear-gradient(180deg,#6d8b58,#3b5533);color:#fff4d8}
+.seat-vote.no{background:linear-gradient(180deg,#9c4b3d,#5c241e);color:#ffe9d8}
+.vote-panel .vp-timer{font-variant-numeric:tabular-nums}
+.vote-panel .vp-btn:not(:disabled){cursor:pointer}
+.vote-panel .vp-btn.on{border-color:#f0c888;background:linear-gradient(180deg,#754129,#4c251c)}
+@media(max-height:700px){.vote-panel{max-height:calc(100vh - 72px);padding:9px 11px 10px;gap:5px}.vote-panel .vp-words{max-height:24vh}.vp-num{font-size:21px}}
+@media(max-width:760px){.vote-panel{max-height:calc(100vh - 84px)}}
+#app.v4m-reduce-motion .seat-vote{transition:none!important}
+#app.v4m-reduce-motion #voteNeedle{transition:none!important}
+
+/* 提名投票细节：沿用 demo 纸牌色彩，只补同屏滚动和圆环内侧提前票图标。 */
+.vote-panel .vp-words{overflow-y:auto}
+.vote-panel .nom-task{margin-top:2px;padding-top:8px}
+.vote-panel .nom-task:first-of-type{margin-top:4px}
+.seat-vote{font-size:clamp(10px,calc(var(--ring-token,92px)*.115),12px);border-width:1.5px}
+@media(prefers-reduced-motion:reduce){#voteNeedle,#voteNeedle[data-snap]{transition:none!important}}

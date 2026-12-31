@@ -8,7 +8,12 @@ import { createDshRoomRuntime } from '../src/dsh-runtime.ts'
 import { createDshPublicHostRuntime, type PublicHostPort } from '../src/dsh-public-host.ts'
 import { DshSyntheticAdapter } from '../src/dsh-stub.ts'
 import { selectDiscussionLeaders } from '../src/discussion-leaders.ts'
-import { dailySpeechGuidance, followUpGuidance, privateFollowUpGuidance } from '../src/speech-style.ts'
+import { dailySpeechGuidance, demonLowProfileGuidance, followUpGuidance, privateFollowUpGuidance } from '../src/speech-style.ts'
+import { readStrategyLibrary, selectPlayerStrategy } from '../../../packages/agent-player/src/strategy-library.ts'
+import { readFileSync } from 'node:fs'
+
+const strategyLibrary = readStrategyLibrary(JSON.parse(readFileSync(new URL('../../../data/rule/strategies.json', import.meta.url), 'utf8')))
+const playerStrategy = selectPlayerStrategy(strategyLibrary)
 
 function userText(options: GenerateOptions): string {
   return options.messages.filter(message => message.role === 'user').at(-1)?.content
@@ -221,6 +226,92 @@ test('讨论引导倾向只出现在自由公聊提示，不增加工具、候�
     assert.deepEqual(requests[2]![0]?.tools?.map(tool => tool.name).sort(), ['botc_chat', 'botc_view'])
     assert.deepEqual(requests[3]![0]?.tools?.map(tool => tool.name).sort(), ['botc_chat', 'botc_view'])
     assert.match(otherText, /日常中文和短句/)
+  } finally {
+    await runtime.close()
+  }
+})
+
+
+test('恶魔低调提示仅本席感知为恶魔时附加，善良/爪牙/无身份与公开视角都不获得', { timeout: 8000 }, async () => {
+  const book = {
+    format: 'table-book/1' as const, scriptName: '合成剧本', rulesVersion: 'fixture/1',
+    publicRules: ['公开规则'], winConditions: ['公开胜负'],
+    roleCards: [
+      { id: 'demon', name: '恶魔甲', team: '恶魔', ability: '恶魔技能' },
+      { id: 'minion', name: '爪牙甲', team: '爪牙', ability: '爪牙技能' },
+      { id: 'townsfolk', name: '镇民甲', team: '镇民', ability: '首夜得到一条信息。' },
+    ],
+  }
+  const requests: GenerateOptions[] = []
+  const runtime = await createDshRoomRuntime({
+    model: 'fixture',
+    adapter: new DshSyntheticAdapter(options => {
+      requests.push(options)
+      return { name: 'botc_choose', args: { candidateId: 'valid' } }
+    }),
+  })
+  try {
+    const make = async (identity: string, alignment: 'evil' | 'good') => {
+      const w = { id: `w-${identity}`, actor: 2, expiresAt: Date.now() + 30_000, candidates: [{ id: 'valid', label: '合法选项' }] }
+      const port: RoomAgentPort = {
+        viewer: 2,
+        async read() {
+          return {
+            rule: { viewer: 2, epoch: 1, cursor: 0, events: [], windows: [w] },
+            messages: [],
+            materials: {
+              book,
+              identity: { roleId: identity, name: identity, ability: '技能' },
+              perceivedAlignment: alignment,
+              strategy: playerStrategy,
+            },
+          }
+        },
+        async submit(command) { return { ok: true, requestId: command.requestId, replayed: false } },
+      }
+      const before = requests.length
+      const actor = runtime.bind({ port })
+      await actor.poll(); await actor.whenIdle()
+      return userText(requests[before]!)
+    }
+    const demonText = await make('demon', 'evil')
+    const minionText = await make('minion', 'evil')
+    const goodText = await make('townsfolk', 'good')
+    assert.match(demonText, /优先保命、控制暴露/)
+    assert.match(demonText, /嫌疑低于爪牙/)
+    assert.match(demonText, /仍可正常公聊、合法提名和投票/)
+    assert.match(demonText, /不向其他玩家透露/)
+    assert.doesNotMatch(minionText, /优先保命、控制暴露/)
+    assert.doesNotMatch(goodText, /优先保命、控制暴露/)
+    assert.equal(demonLowProfileGuidance.includes('授予额外信息、权限'), true)
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('公共与公开主持输入不包含恶魔低调策略，仅本席材料生效', async () => {
+  // demonLowProfileGuidance 是静态 Worker 提示，不应出现在公开主持或普通谈话的中性输入里
+  const { createDshPublicHostRuntime } = await import('../src/dsh-public-host.ts')
+  const requests: GenerateOptions[] = []
+  const port: PublicHostPort = {
+    roomId: '0ABC12',
+    async read() {
+      return {
+        roomId: '0ABC12', title: '公开桌', phase: 'playing',
+        members: [{ seat: 1, name: '甲', controller: 'human', ready: true }],
+        rule: { cursor: 2, events: [] },
+        day: { day: 1, stage: 'free', publicStartsAt: 500, discussionEndsAt: 1000, nominationsEndsAt: 1000, remainingNominators: [1], pendingExecution: null },
+        messages: [{ kind: 'chat.public', from: 1, at: 10, text: '公开讨论' }],
+        hostSpeech: [],
+      }
+    },
+    async speak() { return { ok: true, requestId: 'x', replayed: false } },
+  }
+  const runtime = await createDshPublicHostRuntime({ model: 'fixture', adapter: new DshSyntheticAdapter(options => { requests.push(options); return undefined }) })
+  try {
+    const actor = runtime.bind({ port, cooldownMs: 0 })
+    await actor.poll(); await actor.whenIdle()
+    assert.doesNotMatch(JSON.stringify(requests[0]?.messages), /优先保命、控制暴露/)
   } finally {
     await runtime.close()
   }

@@ -11,6 +11,8 @@ export interface RuleBinding {
 export interface RuleSetup {
   script: ScriptDocument
   seats: readonly number[]
+  /** 大厅席位控制者；影响仅限公开计时（真人 120 秒 / AI 30 秒）与 AI 投票窗口发放时机。 */
+  controllers?: Readonly<Record<number, 'human' | 'ai'>>
 }
 
 export interface ModuleCoverageIssue {

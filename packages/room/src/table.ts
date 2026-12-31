@@ -32,7 +32,7 @@ export interface TableProfile {
   adjudicatorStrategy?: AdjudicatorStrategy
   publicHostStrategy?: PublicHostStrategy
   seats: readonly number[]
-  start(now: number): TableMatch | null
+  start(now: number, controllers?: Readonly<Record<number, 'human' | 'ai'>>): TableMatch | null
 }
 
 type StoredEvent = { audience: 'public' | readonly number[]; data: TableEvent; day?: number | null }
@@ -281,7 +281,8 @@ export class TableRoom {
   /** 本机试局入口：整桌席位都交给外部 AI，由服务端直接开局。 */
   startAllAi(now: number): boolean {
     if (this.playing) return false
-    const match = this.#profile.start(now)
+    const controllers = Object.fromEntries(this.#profile.seats.map(seat => [seat, 'ai' as const]))
+    const match = this.#profile.start(now, controllers)
     if (!match) return false
     for (const seat of this.#profile.seats) {
       const member = this.#members.get(seat)
@@ -1024,9 +1025,12 @@ export class TableRoom {
       if ([...this.#humanSeats].some(seat => !this.#members.has(seat))) return 'NOT_READY'
     }
     if (this.#readyRequired().some(player => player.controller === 'human' && !player.ready)) return 'NOT_READY'
-    const match = this.#profile.start(now)
-    if (!match) return 'NOT_ALLOWED'
     const aiSeats = this.#configuredAiSeats ?? new Set(this.#profile.seats.filter(id => !this.#members.has(id)))
+    const controllers = Object.fromEntries(this.#profile.seats.map(id => [
+      id, aiSeats.has(id) ? 'ai' as const : (this.#members.get(id)?.controller ?? 'human'),
+    ]))
+    const match = this.#profile.start(now, controllers)
+    if (!match) return 'NOT_ALLOWED'
     for (const id of aiSeats) {
       if (!this.#profile.seats.includes(id)) return 'NOT_ALLOWED'
       const existing = this.#members.get(id)

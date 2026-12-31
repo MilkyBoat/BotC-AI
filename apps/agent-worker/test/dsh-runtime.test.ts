@@ -1432,9 +1432,12 @@ test('投票窗口提示只投/不投，附带本席可见的公开投票与跳�
     await actor.poll()
     await actor.whenIdle()
     const text = JSON.stringify(requests[0]?.messages)
-    assert.match(text, /对本次提名投票/)
-    assert.match(text, /候选 id 固定为这两个/)
-    assert.match(text, /“反对”表示本次不投，只对本次提名不投，不消耗死票/)
+    assert.match(text, /提交本次提名的真实表决意向/)
+    assert.match(text, /“反对”是主动反对本次提名，不消耗死票/)
+    assert.match(text, /不是已经计票/)
+    assert.match(text, /只需提交一次即可结束本窗口，不用再次确认或重复提交/)
+    assert.match(text, /只以服务端当前输入与公开记录为准/)
+    assert.match(text, /不要自行推算或宣称通过/)
     assert.match(text, /没有全局放弃投票/)
     assert.match(text, /publicVoteHistory/)
     assert.match(text, /nomination/)
@@ -2164,4 +2167,200 @@ test('Worker 端到端：真实本地端口收到永久 400 后只向房间 deci
   assert.equal(body.epoch, 1)
   assert.equal(typeof failDecisionReceiptRequest, 'string')
   assert.equal('action' in body || 'ruling' in body, false, '未提交报告不能携带任何裁定或动作内容')
+})
+
+
+test('提交回执在连接中止后若权威规则事件已确认同一裁定，Worker 对齐为已受理而非中断', { timeout: 5000 }, async () => {
+  const bookedWindow: RuleWindow = moderatorWindow()
+  const referee = fakeRoom('moderator', bookedWindow, 'GM_ONLY')
+  const requests: GenerateOptions[] = []
+  referee.port.submit = async command => {
+    referee.commands.push(command)
+    // 模拟房间已受理裁定后连接被中止；权威事件随后可见。
+    referee.setProjection({
+      cursor: 1,
+      events: [{ cursor: 1, data: { type: 'rule.effect', kind: 'adjudication-applied',
+        data: { windowId: 'private-window', sourceSeat: 3, roleId: 'fixture', hook: 'setup', mode: 'normal' } } }],
+    })
+    throw new Error('请求连接中止')
+  }
+  const runtime = await createDshRoomRuntime({
+    model: 'fixture',
+    adapter: new DshSyntheticAdapter(options => {
+      requests.push(options)
+      return { name: 'botc_rule', args: { mode: 'normal', reason: '合成裁定', tools: [] } }
+    }),
+  })
+  try {
+    const traces: Record<string, unknown>[] = []
+    const actor = runtime.bind({ port: referee.port, onTrace: event => traces.push(event) })
+    await actor.poll()
+    await actor.whenIdle()
+    assert.equal(referee.commands.length, 1)
+    assert.ok(traces.some(event => event.event === 'engine_receipt' && event.reconciled === true))
+    assert.equal(traces.some(event => event.event === 'submission_error'), false)
+    assert.equal(traces.some(event => event.event === 'decision_unsubmitted'), false)
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('提交回执在连接中止且权威事件没有确认时仍记失败/结果不确定，不猜已受理', { timeout: 5000 }, async () => {
+  const referee = fakeRoom('moderator', moderatorWindow(), 'GM_ONLY')
+  referee.port.submit = async command => {
+    referee.commands.push(command)
+    throw new Error('请求连接中止')
+  }
+  const runtime = await createDshRoomRuntime({
+    model: 'fixture',
+    adapter: new DshSyntheticAdapter(() => ({ name: 'botc_rule', args: { mode: 'normal', reason: '合成裁定', tools: [] } })),
+  })
+  try {
+    const traces: Record<string, unknown>[] = []
+    const actor = runtime.bind({ port: referee.port, onTrace: event => traces.push(event) })
+    await actor.poll()
+    await actor.whenIdle()
+    assert.equal(traces.some(event => event.event === 'submission_error'), true)
+    assert.equal(traces.some(event => event.event === 'engine_receipt' && event.reconciled === true), false)
+    assert.equal(traces.some(event => event.event === 'decision_unsubmitted'), false)
+  } finally {
+    await runtime.close()
+  }
+})
+
+
+test('投票窗口原样透传权威 BallotContext 的采样进度与提前票，Worker 不补造或提前宣布结果', { timeout: 5000 }, async () => {
+  const ballot = {
+    ballotId: 'b-live', target: 2, voter: 3, order: [3, 4, 2], position: 0,
+    votes: 1, threshold: 2, pendingSeats: [4, 2], pendingExecution: null,
+    state: 'sampling', samplingStartsAt: 1000, currentSeat: 3, currentDeadline: 2000,
+    skipped: [], intents: [{ seat: 3, choice: '赞成' }, { seat: 4, choice: '反对' }],
+    samples: [{ seat: 3, choice: null, status: 'timeout' }],
+  }
+  const window = { id: 'ballot-live-3', actor: 3, expiresAt: Date.now() + 30_000, intent: 'ballot-intent',
+    ballotId: 'b-live', ballot, candidates: [{ id: '赞成', label: '赞成' }, { id: '反对', label: '反对' }] } as unknown as RuleWindow
+  const player = fakeRoom(3, window)
+  const requests: GenerateOptions[] = []
+  const runtime = await createDshRoomRuntime({ model: 'fixture', adapter: new DshSyntheticAdapter(options => {
+    requests.push(options)
+    return { name: 'botc_choose', args: { candidateId: '反对' } }
+  }) })
+  try {
+    const actor = runtime.bind({ port: player.port })
+    await actor.poll()
+    await actor.whenIdle()
+    const text = userText(requests[0]!)
+    const payload = JSON.parse(text.slice(text.indexOf('\n{') + 1)) as {
+      ballot?: Record<string, unknown>
+    }
+    assert.equal(payload.ballot?.state, 'sampling')
+    assert.equal(payload.ballot?.currentSeat, 3)
+    assert.equal(payload.ballot?.currentDeadline, 2000)
+    assert.deepEqual(payload.ballot?.intents, [{ seat: 3, choice: '赞成' }, { seat: 4, choice: '反对' }])
+    assert.deepEqual(payload.ballot?.samples, [{ seat: 3, choice: null, status: 'timeout' }])
+    assert.match(text, /不是已经计票/)
+    assert.match(text, /只以服务端当前输入与公开记录为准/)
+    assert.deepEqual(player.commands.map(({ action }) => action), [{
+      type: 'rule.choose', windowId: 'ballot-live-3', candidateId: '反对',
+    }])
+  } finally {
+    await runtime.close()
+  }
+})
+
+
+test('同一投票 windowId 选后仍保留并更新提前票时，本席只提交一次，不重复唤醒或覆盖', { timeout: 5000 }, async () => {
+  const ballot = {
+    ballotId: 'b-same', target: 2, voter: 3, order: [3, 4, 2], position: 0,
+    votes: 0, threshold: 2, pendingSeats: [3, 4, 2], pendingExecution: null,
+    state: 'statements' as const, samplingStartsAt: null, currentSeat: null, currentDeadline: null,
+    skipped: [], intents: [], samples: [],
+  }
+  const window: RuleWindow = {
+    id: 'ballot-same-3', actor: 3, expiresAt: Date.now() + 30_000, intent: 'ballot-intent',
+    ballotId: 'b-same', ballot, candidates: [{ id: '赞成', label: '赞成' }, { id: '反对', label: '反对' }],
+  }
+  const player = fakeRoom(3, window)
+  const requests: GenerateOptions[] = []
+  let submits = 0
+  const runtime = await createDshRoomRuntime({ model: 'fixture', adapter: new DshSyntheticAdapter(options => {
+    requests.push(options)
+    return { name: 'botc_choose', args: { candidateId: '反对' } }
+  }) })
+  const originalSubmit = player.port.submit.bind(player.port)
+  player.port.submit = async command => {
+    submits += 1
+    return originalSubmit(command)
+  }
+  try {
+    const actor = runtime.bind({ port: player.port })
+    await actor.poll()
+    await actor.whenIdle()
+    assert.equal(requests.length, 1)
+    assert.equal(submits, 1)
+    assert.deepEqual(player.commands.map(({ action }) => action), [{
+      type: 'rule.choose', windowId: 'ballot-same-3', candidateId: '反对',
+    }])
+    // 服务端推进提前票、采样席和样本后，同一 windowId 仍可能存在；Worker 不得再唤醒或覆盖。
+    const advanced = {
+      ...window,
+      ballot: {
+        ...ballot,
+        state: 'sampling' as const,
+        samplingStartsAt: Date.now() - 1000,
+        currentSeat: 4,
+        currentDeadline: Date.now() + 1000,
+        votes: 0,
+        pendingSeats: [3, 4, 2],
+        intents: [{ seat: 4, choice: '赞成' as const }],
+        samples: [{ seat: 3, choice: '反对' as const, status: 'chosen' as const }],
+      },
+    }
+    player.setWindow(advanced)
+    await actor.poll()
+    await actor.whenIdle()
+    await actor.poll()
+    await actor.whenIdle()
+    assert.equal(requests.length, 1, '同一 windowId 不再唤醒模型')
+    assert.equal(submits, 1, '不重复提交或覆盖本席已提交的意向')
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('投票窗口不给 Worker 缓存冒充事实：服务端未公开的 intents 不补造，当前状态仍直传', { timeout: 5000 }, async () => {
+  const ballot = {
+    ballotId: 'b-fact', target: 2, voter: 3, order: [3, 4, 2], position: 0,
+    votes: 0, threshold: 2, pendingSeats: [3, 4, 2], pendingExecution: null,
+    state: 'statements' as const, samplingStartsAt: null, currentSeat: null, currentDeadline: null,
+    skipped: [4],
+    // 服务端只投影已公开提前票；本席提交也不会由 Worker 自行写入此列表。
+    intents: [{ seat: 3, choice: '反对' as const }],
+    samples: [],
+  }
+  const window: RuleWindow = {
+    id: 'ballot-fact-3', actor: 3, expiresAt: Date.now() + 30_000, intent: 'ballot-intent',
+    ballotId: 'b-fact', ballot, candidates: [{ id: '赞成', label: '赞成' }, { id: '反对', label: '反对' }],
+  }
+  const player = fakeRoom(3, window)
+  const requests: GenerateOptions[] = []
+  const runtime = await createDshRoomRuntime({ model: 'fixture', adapter: new DshSyntheticAdapter(options => {
+    requests.push(options)
+    return { name: 'botc_choose', args: { candidateId: '赞成' } }
+  }) })
+  try {
+    const actor = runtime.bind({ port: player.port })
+    await actor.poll()
+    await actor.whenIdle()
+    const text = userText(requests[0]!)
+    const payload = JSON.parse(text.slice(text.indexOf('\n{') + 1)) as { ballot?: Record<string, unknown> }
+    assert.deepEqual(payload.ballot?.intents, [{ seat: 3, choice: '反对' }], '输入只反映服务端已公开提前票，不提前写入本席新票')
+    assert.deepEqual(payload.ballot?.skipped, [4])
+    assert.equal(payload.ballot?.state, 'statements')
+    assert.deepEqual(player.commands.map(({ action }) => action), [{
+      type: 'rule.choose', windowId: 'ballot-fact-3', candidateId: '赞成',
+    }])
+  } finally {
+    await runtime.close()
+  }
 })

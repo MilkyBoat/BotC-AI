@@ -37,7 +37,7 @@ export const actorLabel = (actor: DeveloperActor) =>
 
 const intentText: Record<string, string> = {
   'open-nominations': '开启提名', 'nomination-turn': '提名选择（提名或跳过）', 'nomination-reason': '提名陈述',
-  'nomination-response': '被提名者回应', 'ballot-intent': '表决意向（不计票）', 'ballot-confirm': '选票确认',
+  'nomination-response': '被提名者回应', 'ballot-intent': '公开提前票（不计票）', 'ballot-confirm': '采样锁定',
 }
 const stageText: Record<string, string> = { private: '私聊', poll: '公聊轮询', free: '自由公聊', nomination: '提名' }
 const hookText: Record<string, string> = {
@@ -841,11 +841,11 @@ function effectTitle(kind: string): string {
     'adjudicated-message': '说书人告知', sagePlayers: '贤者信息', 'twin-identity': '双子身份信息',
     roleChanged: '角色变化', 'player-died': '玩家死亡', 'player-executed': '玩家被处决',
     'player-revived': '玩家复活', 'game-over': '对局结束', nomination: '玩家提名',
-    'ballot-opened': '开始投票', 'ballot-result': '投票结果', 'nomination-turn': '提名回合',
+    'ballot-opened': '开始投票', 'ballot-sampling': '逐席计票', 'ballot-result': '投票结果', 'nomination-turn': '提名回合',
     execution: '处决执行', 'nomination-reason': '提名陈述', 'nomination-response': '被提名者回应',
     'nomination-reason-skipped': '提名人跳过陈述', 'nomination-response-skipped': '被提名人跳过回应',
     'nomination-reason-unsubmitted': '提名人未提交陈述', 'nomination-response-unsubmitted': '被提名人未提交回应',
-    'ballot-intent': '公开表决意向', 'ballot-confirm': '选票确认', 'ballot-confirmed': '选票确认',
+    'ballot-intent': '公开提前票', 'ballot-confirm': '采样锁定', 'ballot-confirmed': '采样锁定',
     'ability-question': '技能询问', 'ability-answer': '技能回答', 'ability-choice': '技能选择',
     privateQuestion: '私下询问', publicClaim: '公开发言', publicGuess: '公开猜测', publicChoice: '公开选择',
     verdictDeclared: '公开宣布', clockmaker: '钟表匠信息', flowergirl: '卖花女信息',

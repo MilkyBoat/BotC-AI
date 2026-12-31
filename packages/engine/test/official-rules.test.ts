@@ -249,18 +249,21 @@ test('official gunslinger 首个完整计票（不足半数）后可放弃，第
     skipSpeech(actor, 'nomination-reason')
     skipSpeech(Number(target), 'nomination-response')
   }
-  const confirmAll = (target: number, yesSeats: number[]) => {
-    const sorted = [...Array.from({ length: 5 - target }, (_, i) => target + 1 + i),
-      ...Array.from({ length: target }, (_, i) => i + 1)]
-    clock += 5_000
-    for (const seat of sorted) {
-      const window = windowFor(seat, 'ballot-confirm')
+  const confirmAll = (yesSeats: number[]) => {
+    const ballot = match.view(1, clock).windows.find(window => window.intent === 'ballot-intent')?.ballot
+    assert(ballot, '回应结束后应有公开投票窗口')
+    assert.equal(ballot.state, 'buffer')
+    // 每个合格席位都在公开缓冲窗口内先提交意向；采样按 order 逐席 2 秒推进。
+    for (const seat of ballot.order) {
+      const window = windowFor(seat, 'ballot-intent')
       dispatch(seat, { type: 'rule.choose', windowId: window.id, candidateId: yesSeats.includes(seat) ? '赞成' : '反对' })
     }
+    clock = ballot.samplingStartsAt! + ballot.order.length * 2_000
+    match.view(1, clock)
   }
   dispatch(1, { type: 'rule.choose', windowId: windowFor(1, 'open-nominations').id, candidateId: '开始提名' })
   nominate(1, '3')
-  confirmAll(3, [4])
+  confirmAll([4])
   const gunWindow = windowFor(1)
   assert(gunWindow.candidates.some(candidate => candidate.id === '4'), '枪手候选是首个完整计票的原始赞成者')
   dispatch(1, { type: 'rule.choose', windowId: gunWindow.id, candidateId: '放弃' })
@@ -271,7 +274,7 @@ test('official gunslinger 首个完整计票（不足半数）后可放弃，第
   assert.equal(firstData?.qualifies, false, '1 票不足 5 人的半数门槛')
   assert.equal(firstData?.votes, 1)
   nominate(2, '4')
-  confirmAll(4, [])
+  confirmAll([])
   assert.equal(match.publicView(clock).events.filter(event =>
     event.data.type === 'rule.effect' && event.data.kind === 'ballot-result').length, 2)
   assert(!match.view(1, clock).windows.some(window => !window.intent && !window.speech &&

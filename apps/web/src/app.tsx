@@ -11,14 +11,19 @@ import { emblemMarkup, fallbackDisc, icon, quickIconUrls } from './icons.ts'
 import { roleImages } from './role-images.ts'
 import { defsSvg, sceneSvg } from './demo-assets.ts'
 import {
-  activeNomination, canSendPrivate, currentTallySeat, executedThisDay, executionNoticeText, finalResult, isPublicSpeechAllowed, newStoryDeliveries,
-  nonVoteTaskOutcomes, openingBluffs, ownIdentity, phaseClock, phaseName, playerTurn, playerWindows, privatePeers, publicDeathSeats, publicTimeline,
+  activeNomination, canSendPrivate, currentTallySeat, currentVoteDeadline, executedThisDay, executionNoticeText, finalResult, isPublicSpeechAllowed, newStoryDeliveries,
+  nonVoteTaskOutcomes, openingBluffs, ownIdentity, ownPublicVote, phaseClock, phaseName, playerTurn, playerWindows, privatePeers, publicDeathSeats, publicTimeline, publicVoteSeats, voteSamplingPhase,
   roleCountsForStandard, roleName, seatName, stageReadiness, storyLines, teamLabel, voteCandidateLabel,
 } from './present.ts'
-import type { PlayerTurn, PublicEventLine, PublicNomination, StoryLine, TaskOutcome } from './present.ts'
+import type { PlayerTurn, PublicEventLine, PublicNomination, StoryLine, TaskOutcome, VoteBoardSeat } from './present.ts'
 import { createRoom, joinRoom, loadScripts, request, RoomApiError, roomPath, useRoom } from './transport.ts'
 import './demo.css'
+import { TaskPanel } from './task-panel.tsx'
+import { taskPanelKey } from './task-panel-layout.ts'
 import './app.css'
+import './panel-height.css'
+import { usePanelHeight } from './panel-height.ts'
+import './task-panels.css'
 
 const rejection: Record<string, string> = {
   WRONG_PHASE: '当前阶段不能执行这个操作。', NOT_READY: '请等所有玩家准备就绪。', EXPIRED: '操作已过期，未生效。',
@@ -323,12 +328,13 @@ function NotesPanel({ seat, name, roles, note, onChange, onClose }: {
   </div>
 }
 
-function MarkerLayer({ view, notes, roleDocs, tokenScale = 1, tallySeat = null, onChangeNote, onOpenNote }: {
+function MarkerLayer({ view, notes, roleDocs, tokenScale = 1, tallySeat = null, voteMarks = [], onChangeNote, onOpenNote }: {
   view: TableView
   notes: Notes
   roleDocs: readonly RoleDoc[]
   tokenScale?: number
   tallySeat?: number | null
+  voteMarks?: readonly VoteBoardSeat[]
   onChangeNote: (seat: number, note: NoteState) => void
   onOpenNote: (seat: number) => void
 }) {
@@ -367,6 +373,7 @@ function MarkerLayer({ view, notes, roleDocs, tokenScale = 1, tallySeat = null, 
   })
   const layout = layoutRing(window.innerWidth, window.innerHeight, Math.min(108, Math.max(70, window.innerHeight * 0.112)) * tokenScale, roles)
   const deadSeats = publicDeathSeats(view)
+  const voteMarkBySeat = new Map(voteMarks.map(mark => [mark.seat, mark]))
   useEffect(() => {
     const root = document.getElementById('playRoot')
     if (!root) return
@@ -403,12 +410,19 @@ function MarkerLayer({ view, notes, roleDocs, tokenScale = 1, tallySeat = null, 
       const shownRole = guessed?.name ?? own?.name ?? member.name
       const image = guessed ? (guessed.image ?? roleImages[guessed.name]) : undefined
       const dead = deadSeats.has(member.seat)
+      const voteMark = voteMarkBySeat.get(member.seat)
       return <div key={member.seat} className={`seat ${isYou ? 'self' : 'guess'} ${guessed ? 'has-guess' : ''}${dead ? ' dead' : ''}${tallySeat === member.seat ? ' tally-seat' : ''}`} data-seat={member.seat} style={{ left: p.sx, top: p.sy }}>
         <button type="button" className="token-btn" aria-label={`${shownRole}${isYou ? '，本席' : '，标记身份'}${dead ? '，已死亡' : ''}，打开标记面板`} title="点击添加标记" aria-haspopup="dialog" onClick={() => onOpenNote(member.seat)}>
           {guessed ? <><svg viewBox="0 0 120 120" aria-hidden="true"><use href="#disc" /></svg><img src={image ?? fallbackDisc} alt={guessed.name} data-official-role={guessed.name} onError={event => { event.currentTarget.src = fallbackDisc }} /></> : <span className="token-art" dangerouslySetInnerHTML={{ __html: emblemMarkup(own?.name ?? member.name) }} />}
           {isYou && <span className="self-seal" aria-hidden="true" />}
           {dead && <span className="death-shroud" aria-hidden="true" />}
         </button>
+        {voteMark && <span className={`seat-vote ${voteMark.choice === '赞成' ? 'yes' : 'no'}`} role="img"
+          style={{ ['--vote-x' as string]: `${-Math.cos(p.theta) * layout.T * 0.34}px`, ['--vote-y' as string]: `${-Math.sin(p.theta) * layout.T * 0.34}px` }}
+          aria-label={`${member.seat} 号${shownRole} 提前票：${voteMark.choice}`}
+          title={`提前票：${voteMark.choice}`}>
+          <span aria-hidden="true">{voteMark.choice === '赞成' ? '✓' : '✕'}</span>
+        </span>}
         <div className="nameplate" title={guessed ? '标记身份' : '玩家'}>{shownRole}</div>
         {dead && <span className="death-label" role="img" aria-label="已死亡">已死亡</span>}
       </div>
@@ -504,6 +518,7 @@ function taskTitle(item: RuleWindow) {
   if (item.intent === 'nomination-reason') return '说明提名理由'
   if (item.intent === 'nomination-response') return '回应提名'
   if (item.intent === 'nomination-turn') return '选择是否提名'
+  if (item.intent === 'ballot-intent') return '投票：赞成或反对'
   return '当前待办'
 }
 
@@ -695,21 +710,33 @@ function NominationPanel({ view, nomination, voteWindow, draft, submitTask, disa
   updateTask: (windowId: string, patch: Partial<TaskDraft>) => void
   submitWindowTask: (windowId: string, action: TableAction, patch?: Partial<TaskDraft>) => Promise<SubmitResult>
 }) {
-  const [startedAt, setStartedAt] = useState(now)
-  useEffect(() => { setStartedAt(now) }, [voteWindow?.id, voteWindow?.intent])
   const ballot = voteWindow?.ballot
   const target = nomination?.target ?? ballot?.target ?? voteWindow?.nomination?.target ?? null
   const nominator = nomination?.actor ?? voteWindow?.nomination?.actor ?? (voteWindow && !isVoteWindow(voteWindow) && typeof voteWindow.actor === 'number' ? voteWindow.actor : null)
-  const duration = Math.max(1000, (voteWindow?.expiresAt ?? now) - startedAt)
-  const left = Math.max(0, (voteWindow?.expiresAt ?? now) - now)
-  const pct = Math.max(0, Math.min(100, left / duration * 100))
-  const settled = draft.status === 'done'
+  const sampling = voteSamplingPhase(view, voteWindow ? [voteWindow] : [])
+  const samplingDeadline = currentVoteDeadline(view, voteWindow ? [voteWindow] : [])
+  const ownSeat = view.access?.seat ?? (view.viewer > 0 ? view.viewer : null)
+  const ownSample = ownSeat === null ? undefined : nomination?.samples?.find(item => item.seat === ownSeat)
+  const ownIntent = ownPublicVote(view, voteWindow ? [voteWindow] : [], ownSeat) ?? undefined
+  // 只显示服务端公开的缓冲/逐席采样截止；正式发言阶段的意向窗 expiresAt 是引擎长有效期占位，不是陈述倒计时。
+  const bufferStartsAt = nomination?.sampling?.startsAt ?? voteWindow?.ballot?.samplingStartsAt
+  const bufferLeft = sampling === 'buffer' && typeof bufferStartsAt === 'number' ? Math.max(0, bufferStartsAt - now) : null
+  const deadlineLeft = sampling === 'sampling' && samplingDeadline !== null ? Math.max(0, samplingDeadline - now) : null
+  const shownLeft = sampling === 'buffer' ? bufferLeft : sampling === 'sampling' ? deadlineLeft : null
+  const tickDuration = sampling === 'buffer' ? 5000 : sampling === 'sampling' ? 2000 : 0
+  const pct = shownLeft !== null && tickDuration > 0 ? Math.max(0, Math.min(100, shownLeft / tickDuration * 100)) : null
+  // 只有服务端收回本席窗口（或被采样记为无有效票）时，才不能再改票；提交成功只是一张新的公开提前票。
+  const locked = !voteWindow && Boolean(ownSample)
+  const submitting = draft.status === 'sending'
+  // 本席按钮只反映服务端已公开的提前票；点击中的新选择不覆盖权威票，拒收后仍保留原票。
+  const choice = ownIntent
   const yes = nomination?.yesSeats ?? []
   const words: Array<[string, string]> = []
   if (nomination?.statement) words.push(['陈述', nomination.statement])
   if (nomination?.response) words.push(['回应', nomination.response])
+  const currentSeat = nomination?.sampling?.currentSeat ?? voteWindow?.ballot?.currentSeat ?? null
   let stage = ''
-  if (nomination?.executed) stage = executionNoticeText(view, true)
+  if (nomination?.executed) stage = executionNoticeText(view, true, nomination.executionOutcome)
   else if (nomination?.result) {
     if (nomination.result.status === 'highest') stage = '当前最高票 · 尚未执行处决'
     else if (nomination.result.status === 'tied' || nomination.result.tied) stage = '最高票并列 · 尚未处决'
@@ -717,11 +744,14 @@ function NominationPanel({ view, nomination, voteWindow, draft, submitTask, disa
     else if (nomination.result.status === 'below-threshold') stage = '未过门槛 · 未通过'
     else if (nomination.result.qualifies === true) stage = '已计票 · 等待说书人宣布'
     else stage = '未通过'
-  } else if (nomination?.confirmedSeats.length) stage = `正在计票：${nomination.pendingSeat ? `${nomination.pendingSeat} 号 ${seatName(view, nomination.pendingSeat)}` : '等待结果'}`
+  } else if (sampling === 'buffer') stage = bufferLeft !== null ? `回应结束 · ${mmss(bufferLeft)} 后开始计票` : '回应结束 · 即将开始计票'
+  else if (sampling === 'sampling') stage = currentSeat ? `正在计票：${currentSeat} 号 ${seatName(view, currentSeat)}` : '正在逐席计票'
+  else if (nomination?.confirmedSeats.length) stage = `已锁定 ${nomination.confirmedSeats.length} 席`
   else if (nomination?.response || nomination?.responseState === 'skipped' || nomination?.responseState === 'unsubmitted') stage = '等待开始计票'
   else if (nomination?.statement || nomination?.statementState === 'skipped' || nomination?.statementState === 'unsubmitted') stage = '等待被提名方回应'
   else if (nomination) stage = '等待提名方陈述'
   const intent = voteWindow?.intent === 'ballot-intent'
+  const confirm = voteWindow?.intent === 'ballot-confirm'
   return <section className="vote-panel" role="group" aria-label="公开提名" aria-live="polite">
     <div className="vp-line">
       <span className="vp-seat">{nominator === null ? '提名' : `${nominator} 号 ${seatName(view, nominator)}`}</span>
@@ -732,28 +762,32 @@ function NominationPanel({ view, nomination, voteWindow, draft, submitTask, disa
       {words.map(([label, text]) => <div key={label}><dt>{label}</dt><dd>{text}</dd></div>)}
     </dl>}
     {yes.length > 0 && <div className="vp-votes"><span>公开赞成</span><span className="vp-vote-list">{yes.map(seat => `${seat} 号`).join(' · ')}</span><b>{yes.length} 票</b></div>}
-    {voteWindow && <>
-      <div className="vp-timer"><span className="vp-clock" dangerouslySetInnerHTML={{ __html: icon('clock') }} /><span className="vp-num">{mmss(left)}</span></div>
+    {shownLeft !== null && pct !== null && <>
+      <div className="vp-timer"><span className="vp-clock" dangerouslySetInnerHTML={{ __html: icon('clock') }} /><span className="vp-num">{mmss(shownLeft)}</span></div>
       <div className="vp-bar" aria-hidden="true"><i style={{ width: `${pct.toFixed(1)}%` }} /></div>
-      <div className="vp-actions">
+    </>}
+    {voteWindow && <>
+      <div className={`vp-actions${intent || confirm ? ' vote-kit' : ''}`}>
         {voteWindow.candidates.map(candidate => {
-          const on = draft.chosen === candidate.id
+          const on = choice === candidate.id
           const label = voteCandidateLabel(candidate)
           return <button key={candidate.id} type="button" className={`vp-btn ${candidate.id === '赞成' ? 'yes' : 'no'}${on ? ' on' : ''}`}
-            aria-pressed={on} disabled={disabled || settled || draft.status === 'sending'} onClick={() => {
-              updateTask(voteWindow.id, { chosen: candidate.id, submitted: undefined, status: 'sending', error: undefined, signature: windowSignature(voteWindow) })
-              void submitTask({ type: 'rule.choose', windowId: voteWindow.id, candidateId: candidate.id }, { submitted: label, chosen: candidate.id })
+            aria-pressed={on} aria-label={`${label}${on ? '（已选，可改票）' : ''}`} disabled={disabled || locked || submitting} onClick={() => {
+              // 只提交新票；提交中不把点击当权威票，服务端公开后再更新选中态与圆环标记。
+              void submitTask({ type: 'rule.choose', windowId: voteWindow.id, candidateId: candidate.id }, { submitted: label })
             }}>
             {label}{on ? <span className="vp-tick" aria-hidden="true">✓</span> : null}
           </button>
         })}
       </div>
     </>}
-    {voteWindow && (settled
-      ? <div className="vp-stage">{intent ? `已提交意向：${draft.submitted}（未计票）` : `本席已确认：${draft.submitted} ✓`}</div>
-      : draft.status === 'sending' ? <div className="vp-stage" role="status">提交中…</div>
+    {voteWindow && (submitting
+      ? <div className="vp-stage" role="status">提交中…</div>
       : draft.error ? <div className="vp-stage st-error" role="alert">{draft.error}</div>
-      : <div className="vp-stage">{intent ? '公开意向不计票，按座次确认后生效' : '顺时针确认有效票'}</div>)}
+      : locked ? <div className="vp-stage">本席已锁定：{ownSample?.choice ?? '未提交'}</div>
+      : intent ? <div className="vp-stage">{choice ? `已公开提前票：${choice}（未计票，可改票）` : '公开提前票不计票，被采样后锁定'}</div>
+      : <div className="vp-stage">{choice ? `本席已确认：${choice} ✓` : '顺时针确认有效票'}</div>)}
+    {!voteWindow && locked && <div className="vp-stage">本席已锁定：{ownSample?.choice ?? '未提交'}</div>}
     {tasks.map(item => <section key={item.id} className="nom-task" aria-label={taskTitle(item)}>
       <div className="stc-title">{taskTitle(item)}</div>
       {taskPrompt(item) && <p className="stc-ability">{taskPrompt(item)}</p>}
@@ -821,6 +855,20 @@ function StoryDeliveryCard({ lines, onDismiss }: { lines: readonly StoryLine[]; 
   </section>
 }
 
+function VoteNeedle({ angle, resetKey }: { angle: number; resetKey: string }) {
+  const [animated, setAnimated] = useState(false)
+  useEffect(() => {
+    setAnimated(false)
+    const frame = requestAnimationFrame(() => setAnimated(true))
+    return () => cancelAnimationFrame(frame)
+  }, [resetKey])
+  return <div id="voteDial" aria-hidden="true">
+    <div id="voteNeedle" data-snap={animated ? undefined : 'true'} style={{ ['--angle' as string]: `${angle}deg` }}>
+      <svg viewBox="0 0 20 100" preserveAspectRatio="none"><path d="M10 0 18 9H12L10 100 8 9H2Z" fill="#d5a260" stroke="#fae0a4" strokeWidth=".65" vectorEffect="non-scaling-stroke" /></svg>
+    </div>
+  </div>
+}
+
 function PlayLayer({ view, windows, drafts, updateTask, submitTask, submit, disabled, now, chatOpen, menuOpen, noteOpen, deliveries, outcomes, turn, taskCollapsed, collapseTask, expandTask, dismissDelivery, openTurn, taskCardRef, taskTabRef }: {
   view: TableView
   windows: readonly RuleWindow[]
@@ -849,8 +897,8 @@ function PlayLayer({ view, windows, drafts, updateTask, submitTask, submit, disa
   const hidden = chatOpen || menuOpen || noteOpen
   const nomination = activeNomination(view)
   const voteWindow = voteWindows[0] ?? null
-  const noticeVisible = deliveries.length > 0 && !hidden
   const final = finalResult(view)
+  const noticeVisible = deliveries.length > 0 && !hidden && !final
   const voting = !hidden && !final && !executedThisDay(view) && (nomination !== null || voteWindow !== null)
   const hasTodo = !voting && taskWindows.length > 0 && !hidden
   const todoExpanded = hasTodo && !noticeVisible && !taskCollapsed
@@ -859,11 +907,22 @@ function PlayLayer({ view, windows, drafts, updateTask, submitTask, submit, disa
   const primaryDraft = taskWindows[0] ? draftForTask(drafts, taskWindows[0]) : EMPTY_TASK
   const dial = currentTallySeat(view, windows, now)
   const showTurn = turn !== null && !final && !menuOpen && !noteOpen
+  const panelKey = taskPanelKey(view.roomId, view.access?.role ?? 'player', view.access ? view.access.seat : view.viewer, view.epoch)
+  const panelVersion = useMemo(() => ({}), [view, drafts, deliveries.length])
+  const liveVotePanel = voting && (!nomination?.result || voteWindow !== null || taskWindows.length > 0)
+  const nominationPanel = !noticeVisible && voting && <NominationPanel view={view} nomination={nomination} voteWindow={voteWindow} draft={voteWindow ? draftForTask(drafts, voteWindow) : EMPTY_TASK}
+    disabled={disabled} now={now}
+    tasks={taskWindows}
+    drafts={drafts} updateTask={updateTask} submitWindowTask={submitTask}
+    submitTask={(action, patch) => voteWindow ? submitTask(windowSignature(voteWindow), action, patch) : Promise.resolve({ ok: false, error: '当前没有可提交的投票窗口。' })} />
+  const panelKind = noticeVisible ? 'notice' : liveVotePanel ? 'vote' : todoExpanded ? 'todo' : null
+  const panelContent = panelKind === 'notice' ? (deliveries[0]?.id ?? '')
+    : panelKind === 'vote' ? (nomination?.key ?? voteWindow?.id ?? '') : taskWindows.map(windowSignature).join('|')
   return <div id="playRoot" className={`${voting && !noticeVisible ? 'play-voting' : ''} ${todoExpanded ? 'play-todo' : ''} ${noticeVisible ? 'play-notice' : ''}`.trim()}>
     {dial !== null && !hidden && !noticeVisible && (() => {
       const index = Math.max(0, view.members.findIndex(member => member.seat === dial))
       const angle = (index * 360) / Math.max(1, view.members.length)
-      return <div id="voteDial" aria-hidden="true"><div id="voteNeedle" key={nomination?.key ?? voteWindow?.id ?? 'dial'} style={{ ['--angle' as string]: `${angle}deg` }}><svg viewBox="0 0 20 100" preserveAspectRatio="none"><path d="M10 0 18 9H12L10 100 8 9H2Z" fill="#d5a260" stroke="#fae0a4" strokeWidth=".65" vectorEffect="non-scaling-stroke" /></svg></div></div>
+      return <VoteNeedle key={nomination?.key ?? voteWindow?.id ?? 'dial'} angle={angle} resetKey={nomination?.key ?? voteWindow?.id ?? 'dial'} />
     })()}
     <div id="playCenter" className={`${showRest ? 'center-rest' : ''} ${showRest && chatOpen ? 'chat-open' : ''}`.trim()}>
       {final && !hidden && <div className="pc-final-card" role="status">
@@ -872,24 +931,23 @@ function PlayLayer({ view, windows, drafts, updateTask, submitTask, submit, disa
         {final.note && <span className="pc-final-note">{final.note}</span>}
         {!final.note && !final.result && final.stopped && <span className="pc-final-note">本局不计胜负</span>}
       </div>}
-      {noticeVisible && <StoryDeliveryCard lines={deliveries} onDismiss={dismissDelivery} />}
       {!hidden && !noticeVisible && !voting && !todoExpanded && !final && outcomes.length > 0 && <section className="st-task-receipt stt-reply" role="status" aria-label="说书人待办结果">
         {outcomes.map(outcome => <div key={outcome.key} className={`task-outcome ${outcome.status}`}>
           <span className="to-mark" aria-hidden="true">{outcome.status === 'confirmed' ? '✓' : '!'}</span>
           <span className="to-body"><b>{outcome.title}</b><span>{outcome.text}{outcome.reason ? ` · ${outcome.reason}` : ''}</span></span>
         </div>)}
       </section>}
-      {!noticeVisible && voting && <NominationPanel view={view} nomination={nomination} voteWindow={voteWindow} draft={voteWindow ? draftForTask(drafts, voteWindow) : EMPTY_TASK}
-        disabled={disabled} now={now}
-        tasks={taskWindows}
-        drafts={drafts} updateTask={updateTask} submitWindowTask={submitTask}
-        submitTask={(action, patch) => voteWindow ? submitTask(windowSignature(voteWindow), action, patch) : Promise.resolve({ ok: false, error: '当前没有可提交的投票窗口。' })} />}
-      {!noticeVisible && !voting && todoExpanded && taskWindows.map((item, index) => <PromptCard key={item.id} item={item} view={view}
+      {!liveVotePanel && nominationPanel}
+      {!noticeVisible && showRest && <CenterRest view={view} submit={submit} disabled={disabled} now={now} />}
+    </div>
+    <TaskPanel key={panelKey} storageKey={panelKey} kind={panelKind} contentKey={panelContent} layoutVersion={panelVersion}>
+      {panelKind === 'notice' && <StoryDeliveryCard lines={deliveries} onDismiss={dismissDelivery} />}
+      {panelKind === 'vote' && nominationPanel}
+      {panelKind === 'todo' && taskWindows.map((item, index) => <PromptCard key={item.id} item={item} view={view}
         draft={draftForTask(drafts, item)} updateTask={patch => updateTask(item.id, { ...patch, signature: windowSignature(item) })}
         submitTask={(action, patch) => submitTask(windowSignature(item), action, patch)} disabled={disabled} now={now}
         onCollapse={collapseTask} {...(index === 0 ? { cardRef: taskCardRef } : {})} />)}
-      {!noticeVisible && showRest && <CenterRest view={view} submit={submit} disabled={disabled} now={now} />}
-    </div>
+    </TaskPanel>
     {!noticeVisible && showTab && <button id="stTab" ref={taskTabRef} type="button" className={`stt-tab${showTurn ? ' with-turn' : ''}`} aria-label="展开说书人待办" aria-expanded="false" title="展开说书人" onClick={expandTask}>
       <span className="stt-tab-k">说书人</span><span className="stt-tab-dot" aria-hidden="true" hidden={primaryDraft.status === 'done'} />
     </button>}
@@ -929,6 +987,7 @@ function ChatShell({ view, narratorLines, windows, drafts: taskDrafts, updateTas
   turnRequest: { id: number; kind: PlayerTurn['kind'] } | null
   onTurn: () => void
 }) {
+  const resize = usePanelHeight(view.roomId, 'chat', open)
   const [active, setActive] = useState<'public' | 'story' | number>('public')
   const [drafts, setDrafts] = useState<Record<string, string>>({})
   const [errors, setErrors] = useState<Record<string, string>>({})
@@ -1023,6 +1082,15 @@ function ChatShell({ view, narratorLines, windows, drafts: taskDrafts, updateTas
     const pinned = previous?.pinned ?? true
     if (pinned) box.scrollTop = box.scrollHeight
   }, [open])
+  useEffect(() => {
+    const box = wrapRef.current
+    if (!open || !box) return
+    const observer = new ResizeObserver(() => {
+      if (scrollRef.current[activeKey]?.pinned) box.scrollTop = box.scrollHeight
+    })
+    observer.observe(box)
+    return () => observer.disconnect()
+  }, [open, activeKey])
   const unreadTotal = Object.values(unread).reduce((sum, n) => sum + n, 0)
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -1057,7 +1125,10 @@ function ChatShell({ view, narratorLines, windows, drafts: taskDrafts, updateTas
   }
   return <>
     <div id="chatScrim" hidden={!open} aria-hidden="true" onMouseDown={event => { event.preventDefault(); event.stopPropagation() }} onClick={event => { event.stopPropagation(); onScrimClick() }} />
-    <section id="chat" className={`chat-shell ${open ? 'open' : ''} ${hasPendingTask ? 'st-urgent' : ''}`} aria-label="对话">
+    <section id="chat" className={`chat-shell ${open ? 'open' : ''} ${hasPendingTask ? 'st-urgent' : ''}`} aria-label="对话"
+      ref={resize.panelRef} style={resize.style} data-height-panel data-resizing={resize.dragging || undefined}>
+      <div className="panel-height-grip panel-height-grip--top" role="separator" aria-label="调整会话窗高度"
+        aria-controls="chatFull" aria-hidden={!open} tabIndex={open ? 0 : -1} {...resize.handle} />
       <button type="button" className="chat-mini" aria-expanded={open} aria-controls="chatFull" tabIndex={open ? -1 : 0} onClick={onOpen} id="chatMini">
         <span className="cm-ic" dangerouslySetInnerHTML={{ __html: icon('chat') }} />
         <span className="cm-label">对话</span>
@@ -1125,9 +1196,10 @@ function ChatShell({ view, narratorLines, windows, drafts: taskDrafts, updateTas
 function EventRecap({ view }: { view: TableView }) {
   const events = publicTimeline(view)
   const [open, setOpen] = useState(false)
+  const resize = usePanelHeight(view.roomId, 'recap', open)
+  const wrapRef = resize.panelRef
   const [focusRestore, setFocusRestore] = useState(false)
   const closeTimer = useRef<number | undefined>(undefined)
-  const wrapRef = useRef<HTMLElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const thumbRef = useRef<HTMLSpanElement>(null)
   const trackRef = useRef<HTMLDivElement>(null)
@@ -1137,19 +1209,20 @@ function EventRecap({ view }: { view: TableView }) {
   useEffect(() => () => window.clearTimeout(closeTimer.current), [])
   function scheduleClose() {
     window.clearTimeout(closeTimer.current)
+    if (resize.isDragging()) return
     closeTimer.current = window.setTimeout(() => {
-      if (!hoverRef.current && !touchRef.current && !wrapRef.current?.contains(document.activeElement)) setOpen(false)
+      if (!resize.isDragging() && !hoverRef.current && !touchRef.current && !wrapRef.current?.contains(document.activeElement)) setOpen(false)
     }, 130)
   }
   function closeRestore() { setOpen(false); setFocusRestore(true) }
   useEffect(() => { if (focusRestore && !open) { miniRef.current?.focus(); setFocusRestore(false) } }, [focusRestore, open])
   useEffect(() => {
-    const outside = (event: PointerEvent) => { if (touchRef.current && !wrapRef.current?.contains(event.target as Node)) setOpen(false) }
+    const outside = (event: PointerEvent) => { if (!resize.isDragging() && touchRef.current && !wrapRef.current?.contains(event.target as Node)) setOpen(false) }
     document.addEventListener('pointerdown', outside)
     return () => document.removeEventListener('pointerdown', outside)
   }, [])
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape' && open) { event.preventDefault(); closeRestore() } }
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape' && !event.defaultPrevented && open) { event.preventDefault(); closeRestore() } }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
   }, [open])
@@ -1180,10 +1253,15 @@ function EventRecap({ view }: { view: TableView }) {
   }
   const last = events.at(-1)
   const lineText = last ? (last.kind === 'vote' ? `${last.text} · ${last.pass ? '过半处决' : '未过半'}` : last.text) : '暂无公开事件'
-  return <section id="recap" className={`recap ${open ? 'open' : ''}`} aria-label="事件回顾" ref={wrapRef}
+  return <section id="recap" className={`recap ${open ? 'open' : ''}`} aria-label="事件回顾" ref={wrapRef} style={resize.style}
+    data-height-panel data-resizing={resize.dragging || undefined}
     onPointerEnter={event => { if (event.pointerType === 'touch') return; hoverRef.current = true; setOpen(true) }}
     onPointerLeave={event => { if (event.pointerType === 'touch') return; hoverRef.current = false; scheduleClose() }}
     onFocus={() => setOpen(true)} onBlur={event => { if (!wrapRef.current?.contains(event.relatedTarget as Node)) scheduleClose() }}>
+    <div className="panel-height-grip panel-height-grip--bottom" role="separator" aria-label="调整事件历史高度"
+      aria-controls="recapFull" aria-hidden={!open} tabIndex={open ? 0 : -1} {...resize.handle}
+      onPointerUp={event => { resize.handle.onPointerUp(event); scheduleClose() }}
+      onLostPointerCapture={event => { resize.handle.onLostPointerCapture(event); scheduleClose() }} />
     <button type="button" className="recap-mini" ref={miniRef} tabIndex={open ? -1 : 0} aria-label="事件回顾" aria-controls="recapFull" aria-expanded={open}
       onPointerUp={event => { if (event.pointerType === 'touch') { touchRef.current = true; setOpen(true) } }}
       onClick={() => { if (!open) setOpen(true) }}>
@@ -1212,9 +1290,9 @@ function NominationCard({ view, nomination }: { view: TableView; nomination: Pub
   const statementState = nomination.statementState
   const responseState = nomination.responseState
   const result = nomination.result
-  const tallying = Boolean(result) || nomination.confirmedSeats.length > 0 || nomination.pendingSeat !== undefined
+  const tallying = Boolean(result) || nomination.confirmedSeats.length > 0 || nomination.pendingSeat !== undefined || nomination.sampling?.phase === 'buffer' || nomination.sampling?.phase === 'sampling' || nomination.sampling?.currentSeat != null
   let verdict = <span className="evc-verdict pending">陈述与回应完成后开始计票</span>
-  if (nomination.executed) verdict = <span className="evc-verdict pass">{executionNoticeText(view, true)}</span>
+  if (nomination.executed) verdict = <span className="evc-verdict pass">{executionNoticeText(view, true, nomination.executionOutcome)}</span>
   else if (result) {
     const status = result.status
     if (status === 'highest') verdict = <span className="evc-verdict pass">当前最高票 · 尚未执行处决</span>
@@ -1450,6 +1528,7 @@ function TableScreen({ view, link, problem, catalogs, onHome }: {
   const taskWindows = visibleWindows.filter(item => !isVoteWindow(item))
   const voting = visibleWindows.length > taskWindows.length
   const activeVoteSeat = currentTallySeat(view, visibleWindows, now)
+  const voteMarks = publicVoteSeats(view, visibleWindows)
   const taskKey = taskWindows.map(item => item.id).join('|')
   const previousTaskKey = useRef(taskKey)
   const latestWindows = useRef(visibleWindows)
@@ -1609,7 +1688,7 @@ function TableScreen({ view, link, problem, catalogs, onHome }: {
     {!inLobby && <>
       <Stats view={view} />
       {noteSeat !== null && <NotesPanel seat={noteSeat} name={view.members.find(m => m.seat === noteSeat)?.name ?? `${noteSeat} 号位`} roles={roles} note={currentNote!} onChange={note => changeNote(noteSeat, note)} onClose={() => { setNoteSeat(null); document.querySelector<HTMLButtonElement>(`.seat[data-seat="${noteSeat}"] .token-btn`)?.focus() }} />}
-      <MarkerLayer view={view} notes={notes} roleDocs={roles} tokenScale={display.token / 100} tallySeat={activeVoteSeat} onChangeNote={changeNote} onOpenNote={seatNumber => setNoteSeat(seatNumber)} />
+      <MarkerLayer view={view} notes={notes} roleDocs={roles} tokenScale={display.token / 100} tallySeat={activeVoteSeat} voteMarks={voteMarks} onChangeNote={changeNote} onOpenNote={seatNumber => setNoteSeat(seatNumber)} />
     </>}
     {inLobby && <LobbyScreen view={view} submit={submit} busy={busy} isHost={isHost()} catalogs={catalogs} onHome={onHome} onConfigured={(setup) => { setHostSetup(setup); void submit({ type: 'room.configure', setup }) }} hostSetup={hostSetup} />}
     {!inLobby && <>

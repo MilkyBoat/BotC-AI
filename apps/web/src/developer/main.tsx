@@ -265,11 +265,17 @@ function VoteTab({ view, names, facts, jump }: {
           {statement('被提名者回应', current.response, 'response')}
         </div>
         <div className="evidence">
-          <h5>公开表决意向（不计入有效票）</h5>
+          <h5>公开提前票（未计票，可改票）</h5>
           {current.intents.length === 0
-            ? <p className="muted">没有读到公开意向记录。</p>
+            ? <p className="muted">没有读到公开提前票记录。</p>
             : <p className="seat-row">{current.intents.map((intent, index) => <span key={index} className="seat-chip">{seatLabel(intent.seat)} {intent.choice}</span>)}</p>}
         </div>
+        {current.sampling && <div className="evidence">
+          <h5>逐席计票进度</h5>
+          <p className="muted">{current.sampling.phase === 'buffer' ? '回应结束，等待 5 秒后开始逐席计票'
+            : current.sampling.phase === 'sampling' ? `正在计票：${current.sampling.currentSeat === undefined || current.sampling.currentSeat === null ? '当前席位未记录' : seatLabel(current.sampling.currentSeat)}`
+              : current.sampling.phase === 'finished' ? '逐席计票完成' : current.sampling.phase}</p>
+        </div>}
         <div className="evidence">
           <h5>计票结果</h5>
           {!result && <p className="muted">尚未读到计票结果记录。已确认的有效选票见下，但未达结果前不能当作已确定处决。</p>}
@@ -285,14 +291,14 @@ function VoteTab({ view, names, facts, jump }: {
             <div className="seat-row"><span className="muted small">最终有效赞成席位：</span>
               {yes.length === 0 ? <span className="muted">无</span> : yes.map(seat => <span key={seat} className="seat-chip gold">{seatLabel(seat)}</span>)}
             </div>
-            {confirmYes.length > 0 && <details className="fold"><summary>逐席确认记录（{current.confirms.length} 条，含未投赞成）</summary>
+            {confirmYes.length > 0 && <details className="fold"><summary>逐席采样锁定（{current.confirms.length} 条，含未投赞成）</summary>
               <div className="fold-body"><ul>{current.confirms.map((confirm, index) => <li key={index}>
                 {seatLabel(confirm.seat)}：{confirm.choice === null
                   ? (confirm.status === 'timeout' ? '超时未提交' : confirm.status === 'unsubmitted' ? '未提交' : '无有效选择')
                   : confirm.choice}{confirm.target === undefined ? '' : `（对 ${seatLabel(confirm.target)}）`} · 记录时间 {timeText(confirm.observedAt)}
               </li>)}</ul></div></details>}
           </>}
-          {noSubmission.length > 0 && !result && <p className="muted small">另有 {noSubmission.length} 条未提交或超时的确认记录。</p>}
+          {noSubmission.length > 0 && !result && <p className="muted small">另有 {noSubmission.length} 条未提交或超时的采样记录。</p>}
         </div>
         {executed && <div className="event-note">
           <strong>{timeText(executed.observedAt)} · 实际处决 {name(executed.player)}</strong>

@@ -27,9 +27,9 @@ test('陈述回执不显示成超时，A/B 跳过、公开陈述与意向/确认
   assert.equal(ruleEventLine({ type: 'rule.choice', window: window('b', 'nomination-response', true),
     candidateId: '跳过', at: 1 }, view), '已跳过被提名者回应')
   assert.equal(ruleEventLine({ type: 'rule.choice', window: window('i', 'ballot-intent'), candidateId: '赞成', at: 1 }, view),
-    '已提交公开意向：赞成（不等于有效票）')
+    '已提交提前票：赞成（未计票）')
   assert.equal(ruleEventLine({ type: 'rule.choice', window: window('c', 'ballot-confirm'), candidateId: '反对', at: 1 }, view),
-    '已确认有效票：本次不投')
+    '已确认有效票：反对')
   assert.equal(ruleEventLine({ type: 'rule.choice', window: window('c', 'ballot-confirm'), candidateId: null, at: 1 }, view),
     '操作已超时')
   assert.equal(ruleEventLine({ type: 'rule.effect', kind: 'nomination-reason',
@@ -38,19 +38,37 @@ test('陈述回执不显示成超时，A/B 跳过、公开陈述与意向/确认
     data: { actor: 2, target: 1, text: '我昨晚在房间' } }, view), '乙 回应 甲 的提名：我昨晚在房间')
   assert.equal(ruleEventLine({ type: 'rule.effect', kind: 'ballot-intent',
     data: { ballotId: 'b-1', seat: 2, target: 3, choice: '赞成' } }, view),
-  '乙 公开意向：对 丙 赞成（仅意向，未计票）')
+  '乙 公开提前票：对 丙 赞成（未计票）')
   assert.equal(ruleEventLine({ type: 'rule.effect', kind: 'ballot-confirm',
     data: { ballotId: 'b-1', seat: 2, target: 3, choice: '赞成', status: 'chosen' } }, view),
-  '乙 确认对 丙的有效票：赞成')
+  '乙 锁定对 丙的有效票：赞成')
   assert.equal(ruleEventLine({ type: 'rule.effect', kind: 'ballot-confirmed',
     data: { ballotId: 'b-1', seat: 2, target: 3, choice: '反对' } }, view),
-  '乙 确认对 丙的有效票：本次不投')
+  '乙 锁定对 丙的有效票：反对')
   assert.equal(ruleEventLine({ type: 'rule.effect', kind: 'ballot-result',
     data: { player: 3, votes: 2 } }, view), '丙 获得 2 张赞成票')
   assert.equal(ruleEventLine({ type: 'rule.effect', kind: 'game-stopped',
     data: { reason: 'adjudication-blocked', seat: 2, roleId: 'imp', hook: 'day', windowId: 'w1' } }, view),
   '本局已中止 · 不计胜负')
   assert.equal(ruleEventLine({ type: 'rule.effect', kind: 'game-stopped', data: null }, view), '对局已强制结束')
+})
+
+test('逐席采样事件与提前票改票：服务端只展示公开票，锁定/超时不算主动反对', () => {
+  const sampling = ruleEventLine({ type: 'rule.effect', kind: 'ballot-sampling',
+    data: { ballotId: 'b-1', player: 3, phase: 'sampling', startsAt: 100, currentSeat: 2, currentDeadline: 700, order: [2, 3], skipped: [4] } }, view)
+  assert.equal(sampling, '正在计票：乙')
+  assert.equal(ruleEventLine({ type: 'rule.effect', kind: 'ballot-sampling',
+    data: { ballotId: 'b-1', player: 3, phase: 'buffer', startsAt: 100, currentSeat: null, currentDeadline: null, order: [2, 3], skipped: [] } }, view),
+    '回应结束，等待开始逐席计票')
+  assert.equal(ruleEventLine({ type: 'rule.effect', kind: 'ballot-confirm',
+    data: { ballotId: 'b-1', seat: 2, target: 3, choice: null, status: 'timeout' } }, view),
+    '乙 对 丙 的提前票未计票（到点无有效票）')
+  assert.equal(ruleEventLine({ type: 'rule.effect', kind: 'ballot-confirm',
+    data: { ballotId: 'b-1', seat: 2, target: 3, choice: '反对', status: 'chosen' } }, view),
+    '乙 锁定对 丙的有效票：反对')
+  assert.equal(ruleEventLine({ type: 'rule.effect', kind: 'ballot-intent',
+    data: { ballotId: 'b-1', seat: 2, target: 3, choice: '赞成' } }, view),
+    '乙 公开提前票：对 丙 赞成（未计票）')
 })
 
 test('nomination.unsubmitted 区分未提名、未陈述理由、未回应', () => {

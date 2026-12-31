@@ -37,8 +37,8 @@ export function createTableProfile(script: ScriptDocument, rules: MechanismRules
   const sample = typeof lineup === 'function' ? lineup() : lineup
   const seats = sample.map((_, index) => index + 1)
   const initialModule = createMechanismModule(rules, sample)
-  const build = (module: ReturnType<typeof createMechanismModule>, at: number) =>
-    RuleMatch.start({ script, seats, binding: module.binding, module }, at)
+  const build = (module: ReturnType<typeof createMechanismModule>, at: number, controllers?: Readonly<Record<number, 'human' | 'ai'>>) =>
+    RuleMatch.start({ script, seats, binding: module.binding, module, ...(controllers ? { controllers } : {}) }, at)
   const preflight = build(initialModule, Date.now())
   if (!preflight.ok) throw new Error(preflight.coverage.issues.map(issue => issue.message).join('，'))
   return {
@@ -52,9 +52,9 @@ export function createTableProfile(script: ScriptDocument, rules: MechanismRules
       adjudicatorStrategy: selectAdjudicatorStrategy(strategies, availableRoles),
       publicHostStrategy: selectPublicHostStrategy(strategies),
     } : {}),
-    start(at) {
+    start(at, controllers) {
       const module = typeof lineup === 'function' ? createMechanismModule(rules, lineup()) : initialModule
-      const result = build(module, at)
+      const result = build(module, at, controllers)
       return result.ok ? result.match : null
     },
   }
