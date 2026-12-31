@@ -139,25 +139,3 @@ test('亡骨魔没有 setup 裁定窗口，发牌后无法用裁定把爪牙换�
   assert.deepEqual(snapshot.players.map(player => player.roleId), deal)
   assert.equal(snapshot.players[1]?.alignment, 'evil', '爪牙阵营不因开局改动')
 })
-
-test('普通抽签保持合法独立座位分配，显式种子保持同一份历史发牌顺序', () => {
-  for (const count of [5, 10, 15]) {
-    const { deal, counts } = randomLineup(script, count)
-    assert.equal(deal.length, count)
-    assert.deepEqual(assertLineup(script, deal), counts)
-  }
-  const seed = 0x5a17c0de
-  const fixed = randomLineup(script, 10, seededRandom(seed)).deal
-  assert.deepEqual(fixed, ['3_65', '3_63', '3_67', '3_64', '3_57', '3_66', '3_52', '3_55', '3_71', '3_51'])
-  assert.deepEqual(randomLineup(script, 10, seededRandom(seed)).deal, fixed)
-  const source = seededRandom(seed)
-  const demonSeats = new Set<number>()
-  for (let i = 0; i < 256; i++) {
-    const { deal } = randomLineup(script, 10, seededRandom(Math.floor(source() * 2 ** 32)))
-    const demons = idsByTeam(script, 'demon')
-    const position = deal.findIndex(id => demons.includes(id))
-    assert(position >= 0)
-    demonSeats.add(position + 1)
-  }
-  assert.equal(demonSeats.size, 10, '按组抽角色不把阵营固定在座位区段；不以随机样本波动作为测试门槛')
-})

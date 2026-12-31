@@ -1,4 +1,3 @@
-import { randomInt } from 'node:crypto'
 import type { ScriptDocument, RoleEntry } from '../../script-format/src/index.ts'
 import type { SetupModifier, SetupTeam } from '../../script-format/src/setup-config.ts'
 
@@ -21,16 +20,10 @@ export function seededRandom(seed: number): () => number {
   let state = seed >>> 0
   return () => { state = (Math.imul(state, 1664525) + 1013904223) >>> 0; return state / 4294967296 }
 }
-type DrawIndex = (upperExclusive: number) => number
-
 export function shuffle<T>(items: readonly T[], random: () => number): T[] {
-  return shuffleByIndex(items, upper => Math.floor(random() * upper))
-}
-
-function shuffleByIndex<T>(items: readonly T[], drawIndex: DrawIndex): T[] {
   const result = [...items]
   for (let end = result.length - 1; end > 0; end--) {
-    const index = drawIndex(end + 1)
+    const index = Math.floor(random() * (end + 1))
     ;[result[end], result[index]] = [result[index]!, result[end]!]
   }
   return result
@@ -99,13 +92,11 @@ export function assertLineup(script: ScriptDocument, deal: readonly string[], co
   return actual
 }
 
-/** 显式测试/回放保留历史随机流；普通开局直接从密码学随机源取无取模偏差的整数索引。 */
-export function randomLineup(script: ScriptDocument, count: number, random?: () => number, eligible?: ReadonlySet<string>) {
-  const drawIndex: DrawIndex = random ? upper => Math.floor(random() * upper) : upper => randomInt(upper)
+export function randomLineup(script: ScriptDocument, count: number, random: () => number, eligible?: ReadonlySet<string>) {
   const base = playerCounts[count]
   if (!base) throw new Error('标准人数应在 5～15 之间')
-  const pool = (team: string) => shuffleByIndex(script.roles.filter(role => teamOf(role) === team &&
-    (!eligible || eligible.has(role.id))), drawIndex)
+  const pool = (team: string) => shuffle(script.roles.filter(role => teamOf(role) === team &&
+    (!eligible || eligible.has(role.id))), random)
   const minionPool = pool('minion'), demonPool = pool('demon')
   const townsfolkPool = pool('townsfolk'), outsiderPool = pool('outsider')
   const combinations = (items: RoleEntry[], size: number): RoleEntry[][] => size === 0 ? [[]]
@@ -114,14 +105,14 @@ export function randomLineup(script: ScriptDocument, count: number, random?: () 
     setupCountOptions(count, [...minions, demon]).flatMap(counts =>
       counts.outsider > outsiderPool.length || counts.townsfolk > townsfolkPool.length
         ? [] : [{ minions, demons: [demon], counts }])))
-  const setup = setups.length ? setups[drawIndex(setups.length)] : undefined
+  const setup = setups[Math.floor(random() * setups.length)]
   if (!setup) throw new Error('角色池不足以满足本局人数比例和角色配置调整')
   const { minions, demons, counts } = setup
   const roles = [...townsfolkPool.slice(0, counts.townsfolk), ...outsiderPool.slice(0, counts.outsider), ...minions, ...demons]
   if (roles.length !== count || minions.length !== base.minion || demons.length !== 1) {
     throw new Error('角色池不足以满足本局人数比例和角色配置调整')
   }
-  const deal = shuffleByIndex(roles.map(role => role.id), drawIndex)
+  const deal = shuffle(roles.map(role => role.id), random)
   assertLineup(script, deal, count)
   return { deal, counts }
 }

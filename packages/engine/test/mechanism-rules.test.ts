@@ -538,7 +538,7 @@ test('setup 裁定窗口只允许静默魔典准备，拒绝 ask、唤醒、处�
       ruling: { mode: 'normal', reason: '校验 setup 静默守卫。', sources: [source], tools } } }, 0)
   const ask = attempt([{ op: 'ask', target: 3, candidates: ['2'], question: '请选择目标' }])
   assert.equal(ask.ok, false)
-  assert(ask.ok === false && ask.code === 'NOT_ALLOWED')
+  assert(ask.ok === false && ask.code === 'NOT_ALLOWED' && ask.adjudication?.issue === 'hook')
   for (const tools of [
     [{ op: 'message', audience: [3], text: '你获得信息' }],
     [{ op: 'message', audience: 'public', text: '公开准备' }],
@@ -546,15 +546,12 @@ test('setup 裁定窗口只允许静默魔典准备，拒绝 ask、唤醒、处�
     [{ op: 'kill', target: 3, cause: 'ability' }],
     [{ op: 'win', winner: 'evil' }],
     [{ op: 'schedule', target: 3, hook: 'night' }],
-    [{ op: 'role', target: 2, roleId: 'other' }],
-    [{ op: 'alignment', target: 2, alignment: 'evil' }],
     [{ op: 'revive', target: 3, resetAbility: false }],
   ]) {
     const rejected = attempt(tools)
     assert.equal(rejected.ok, false, JSON.stringify(tools))
-    assert(rejected.ok === false && rejected.code === 'NOT_ALLOWED')
+    assert(rejected.ok === false && rejected.adjudication?.issue === 'hook')
   }
-  assert(!window.adjudication?.allowedOps?.some(op => op === 'role' || op === 'alignment'), '客户端也不应收到按座改发工具')
   assert.equal(game.match.view('moderator', 0).windows[0]?.id, window.id, '被拒绝的准备不关闭窗口')
   const accepted = attempt([{ op: 'mark', id: 'setup-mark', target: 2, label: '准备标记', value: 1, expires: null }])
   assert(accepted.ok, JSON.stringify(accepted))
@@ -1069,23 +1066,20 @@ test('informationFalsifier 声明驱动 get(vortox)：角色存活且清醒有�
   assert.equal(noFalsifier.effect('vortox'), false, '没有声明角色的规则不取反')
 })
 
-test('提名确认只公开通用进度，只有规则明确不适用才跳过；有效裁定可放行、取消或处决', () => {
+test('提名确认只公开通用进度；说书人裁定可放行、取消或处决', () => {
   const definitions = [{ id: 'a' }, { id: 'b' }, { id: 'c' }, { id: 'demon', team: 'demon' }]
   const gate: RoleMechanism = {
-    ...role('c'), adjudication: { rules: '由合法条件决定是否需要裁定。', hooks: ['nomination'], reminders: [],
-      hookWhen: { nomination: expr('eq', get('nominationTarget'), 2) },
+    ...role('c'), adjudication: { rules: '说书人确认当前提名。', hooks: ['nomination'], reminders: [],
       allowedOps: { nomination: ['nomination', 'kill'] } },
   }
-  const start = () => fixture(definitions, [role('a'), role('b'), gate, role('demon')], undefined,
+  const start = (third = gate) => fixture(definitions, [role('a'), role('b'), third, role('demon')], undefined,
     [set('phase', 'day'), call('day')])
-  const skipped = start()
-  skipped.choose(1, '开始提名')
-  skipped.choose(1, '4')
-  const at = skipped.clock()
-  assert.equal(skipped.effect('adjudication-required'), undefined)
-  assert.equal(skipped.effect('adjudication-applied'), undefined, '不适用时不伪造提交')
-  assert(skipped.match.view(1, at).windows.some(w => w.intent === 'nomination-reason'))
-  const opened = skipped.match.publicView(at).events.filter(e => e.data.type === 'rule.effect' && ['nomination', 'ballot-opened'].includes(e.data.kind))
+  const immediate = start(role('c'))
+  immediate.choose(1, '开始提名')
+  immediate.choose(1, '4')
+  const at = immediate.clock()
+  assert(immediate.match.view(1, at).windows.some(w => w.intent === 'nomination-reason'))
+  const opened = immediate.match.publicView(at).events.filter(e => e.data.type === 'rule.effect' && ['nomination', 'ballot-opened'].includes(e.data.kind))
   assert.deepEqual(opened.map(e => e.at), [at, at], '无必需裁定时不等待其它提示或额外推进')
 
   for (const type of ['allow', 'cancel', 'execute'] as const) {

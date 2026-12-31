@@ -1,9 +1,10 @@
 import { readFile, readdir } from 'node:fs/promises'
 import { basename, extname, join, resolve } from 'node:path'
+import { randomInt } from 'node:crypto'
 import { parseScriptJson } from '../../../packages/script-format/src/index.ts'
 import type { ScriptDocument } from '../../../packages/script-format/src/index.ts'
 import { readRoleLibrary, rulesForScript } from '../../../packages/engine/src/role-library.ts'
-import { randomLineup } from '../../../packages/engine/src/random-lineup.ts'
+import { randomLineup, seededRandom } from '../../../packages/engine/src/random-lineup.ts'
 import { buildScriptCatalog } from '../../../packages/engine/src/script-catalog.ts'
 import type { ScriptCatalogEntry } from '../../../packages/contracts/src/catalog.ts'
 import type { RoomSetupView } from '../../../packages/contracts/src/table.ts'
@@ -65,7 +66,7 @@ export async function loadScriptRegistry(scriptDir: string, ruleFile: string, de
       const rules = rulesForScript(library, document)
       const title = typeof document.metadata?.name === 'string' && document.metadata.name ? document.metadata.name : entry.name
       const profile = createTableProfile(document, rules,
-        () => randomLineup(document, playerCount).deal,
+        () => randomLineup(document, playerCount, seededRandom(randomInt(2 ** 32))).deal,
         title, publicRulesValue, strategiesValue)
       const humanSeats = Array.from({ length: playerCount }, (_, index) => index + 1).filter(seat => !aiSeats.includes(seat))
       const setup: RoomSetupView = {

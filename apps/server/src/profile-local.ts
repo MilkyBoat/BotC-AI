@@ -1,3 +1,4 @@
+import { randomInt } from 'node:crypto'
 import { assertLineup, randomLineup, seededRandom } from '../../../packages/engine/src/random-lineup.ts'
 import { readRoleLibrary, rulesForScript } from '../../../packages/engine/src/role-library.ts'
 import { createTableProfile, prepareTableProfile, readTableFiles } from './profile.ts'
@@ -34,8 +35,7 @@ export async function readLocalTableProfile(scriptFile: string, ruleFile: string
   if (!Number.isInteger(playerCount) || (seedValue !== undefined && !Number.isSafeInteger(seedValue))) {
     throw new Error('人数与随机种子需要整数')
   }
-  const lineup = seedValue === undefined
-    ? () => randomLineup(script, playerCount).deal
-    : randomLineup(script, playerCount, seededRandom(seedValue)).deal
+  const draw = (value: number) => randomLineup(script, playerCount, seededRandom(value)).deal
+  const lineup = seedValue === undefined ? () => draw(randomInt(2 ** 32)) : draw(seedValue)
   return createTableProfile(script, rules, lineup, title, publicRules, strategies)
 }

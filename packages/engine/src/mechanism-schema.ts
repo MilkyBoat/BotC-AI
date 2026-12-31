@@ -98,8 +98,6 @@ export interface RoleMechanism {
     playerFollowup?: Partial<Record<Hook, Step[]>>
     autoHooks?: Hook[]
     requiresChoice?: Hook[]
-    /** 仅当条件成立才需要该阶段裁定；无声明时照常裁定。 */
-    hookWhen?: Partial<Record<Hook, Expression>>
     /** 按裁定钩子声明当前窗口允许的工具操作；不声明表示沿用默认权限。 */
     allowedOps?: Partial<Record<Hook, ToolOp[]>>
     /** 提交时按真实工具字段校验的条件；与静态 allowedOps 分开，不做窗口权限反推。 */
@@ -194,7 +192,6 @@ const roleSchema = (id: object, source: object) => ({
         autoHooks: { ...arr(enm(hooks)), minItems: 1, uniqueItems: true },
         // 声明这些阶段的裁定结算必须先取得本角色本人的选择答案，避免无选择结算。
         requiresChoice: { ...arr(enm(hooks)), minItems: 1, uniqueItems: true },
-        hookWhen: { type: 'object', additionalProperties: false, properties: Object.fromEntries(hooks.map(hook => [hook, expression])) },
         allowedOps: { type: 'object', additionalProperties: false, properties: Object.fromEntries(hooks.map(hook => [hook, arr(toolOp)])) },
         toolRules: { type: 'object', additionalProperties: false, properties: Object.fromEntries(hooks.map(hook => [hook, arr(toolRule)])) },
         constraints: { type: 'object', additionalProperties: false, properties: Object.fromEntries(hooks.map(hook => [hook, arr(str)])) },
