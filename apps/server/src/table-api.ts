@@ -12,6 +12,7 @@ import type { TableProfile } from '../../../packages/room/src/table.ts'
 import { parseCreateRoomRequest, parseJoinRoomRequest } from '../../../packages/contracts/src/table.ts'
 import type { ScriptRegistry } from './script-registry.ts'
 import type { DeveloperRoomView } from '../../../packages/contracts/src/developer.ts'
+import { writeDeveloperExport } from './developer-export.ts'
 import type { DeveloperRooms } from './developer-room.ts'
 
 interface AiSeat {
@@ -37,6 +38,8 @@ interface ApiOptions {
   publicHostToken?: string | undefined
   publicHostWriteToken?: string | undefined
   developer?: DeveloperRooms
+  /** 仅本机测试/显式配置：开发者归档目录；默认 ~/code/.botc-archive。 */
+  developerArchiveRoot?: string
   now?(): number
   schedule?(run: () => void, delay: number): () => void
   attachAi?(seat: AiSeatInput): AiSeat
@@ -165,7 +168,7 @@ function parseLocalPublicHostCommand(value: unknown): LocalPublicHostCommand | n
 }
 
 export function createTableApi({
-  profile, scripts, adjudicatorToken, playerAgentToken, publicHostToken, publicHostWriteToken, developer,
+  profile, scripts, adjudicatorToken, playerAgentToken, publicHostToken, publicHostWriteToken, developer, developerArchiveRoot,
   now = Date.now, schedule = defaultSchedule, attachAi, onRoomStarted, onRoomEnded,
 }: ApiOptions) {
   if (playerAgentToken && playerAgentToken === adjudicatorToken) throw new Error('玩家和裁定凭据必须不同')
@@ -347,16 +350,30 @@ export function createTableApi({
   async function handle(request: IncomingMessage, response: ServerResponse) {
     if (!sameOrigin(request)) throw new RequestFailure(403, 'CROSS_ORIGIN', '请从房间页面提交')
     const path = pathOf(request)
-    const developerRoute = /^\/api\/developer\/rooms\/([0-9A-F]{6})(\/end)?$/.exec(path)
+    const developerRoute = /^\/api\/developer\/rooms\/([0-9A-F]{6})(\/end|\/export)?$/.exec(path)
     if (developerRoute) {
       if (!developer || !isLoopback(request) || !/^(127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i.test(request.headers.host ?? '')) {
         throw new RequestFailure(404, 'NOT_FOUND', '本机服务未开放开发者接口')
       }
-      const end = developerRoute[2] !== undefined
-      if (request.method !== (end ? 'POST' : 'GET')) throw new RequestFailure(405, 'METHOD_NOT_ALLOWED', '此操作不支持请求方法')
+      const end = developerRoute[2] === '/end'
+      const exporting = developerRoute[2] === '/export'
+      if (request.method !== (end || exporting ? 'POST' : 'GET')) throw new RequestFailure(405, 'METHOD_NOT_ALLOWED', '此操作不支持请求方法')
       const roomId = developerRoute[1]!
       const entry = rooms.get(roomId)
       if (!entry) throw new RequestFailure(404, 'ROOM_NOT_FOUND', '未找到房间，请检查房号')
+      if (exporting) {
+        const observation = developer.get(roomId)
+        const exported = await writeDeveloperExport({
+          roomId, title: entry.room.title, phase: entry.room.phase, capturedAt: now(),
+          roleNames: entry.room.roleNames ?? {}, members: entry.room.developerMembers(),
+          worker: observation?.worker ?? 'waiting', agents: observation?.agents ?? [],
+          grimoire: entry.room.developerGrimoire(), roomEvents: entry.room.developerEvents(),
+          ruleEvents: entry.room.developerRuleEvents(), modelUsage: observation?.modelUsage ?? [],
+          ...(developerArchiveRoot ? { archiveRoot: developerArchiveRoot } : {}),
+        })
+        send(response, 200, exported)
+        return
+      }
       if (end) {
         const alreadyEnded = entry.room.phase === 'ended'
         if (!entry.room.forceEnd(now())) throw new RequestFailure(409, 'ROOM_NOT_ACTIVE', '只能结束正在进行的对局')
@@ -381,6 +398,7 @@ export function createTableApi({
           ...agent, events: String(agent.actor) === actor ? agent.events : [],
           active: agent.events.findLast(event => event.event === 'decision_started' || event.event === 'decision_ended')?.event === 'decision_started',
         })) ?? [],
+        members: entry.room.developerMembers(),
         grimoire: entry.room.developerGrimoire(),
         roomEvents: entry.room.developerEvents(),
         ruleEvents: entry.room.developerRuleEvents(),

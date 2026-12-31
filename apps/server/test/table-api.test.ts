@@ -664,7 +664,7 @@ test('全 AI 自由阶段直达私聊：无需邀请，配额公平且旁观隔�
   assert.doesNotMatch(JSON.stringify(outsider), /约三号|回复二号/)
 })
 
-test('全 AI 先全员结束私聊进轮询，再逐个轮询并全员结束进提名；单席未提交或旧机会不冒充主动结束', async t => {
+test('全 AI 先全员准备私聊进轮询，再逐个轮询并全员准备进提名；单席未提交或旧机会不冒充主动准备', async t => {
   const playerAgentToken = 'test-ai-rotation'
   let time = 10_000
   const { RuleMatch } = await import('../../../packages/engine/src/rule-match.ts')
@@ -712,10 +712,10 @@ test('全 AI 先全员结束私聊进轮询，再逐个轮询并全员结束进�
   const initial = await Promise.all(seats.map(seat => view(seat)))
   assert(initial.every(current => current.day?.stage === 'private'))
   assert(initial.every(current => current.agentConversation?.actions.some(action => action.type === 'chat.private')))
-  assert(initial.every(current => current.agentConversation?.actions.some(action => action.type === 'chat.end' && action.stage === 'private')))
+  assert(initial.every(current => current.agentConversation?.actions.some(action => action.type === 'chat.ready' && action.stage === 'private' && action.ready)))
   for (const seat of seats) {
     const opportunity = initial[seat - 1]!.agentConversation!
-    assert((await social(seat, opportunity.id, { type: 'chat.end', stage: 'private' }, `end-private-${seat}`)).ok)
+    assert((await social(seat, opportunity.id, { type: 'chat.ready', stage: 'private', ready: true }, `ready-private-${seat}`)).ok)
   }
   assert.equal((await view(1)).day?.stage, 'poll')
 
@@ -737,14 +737,14 @@ test('全 AI 先全员结束私聊进轮询，再逐个轮询并全员结束进�
     assert(currentOpportunity)
     assert((await social(seat, currentOpportunity.id, { type: 'speech.skip' }, `skip-${seat}`)).ok)
   }
-  // 轮询结束进入自由公聊；各席都有实际公聊机会，再全员结束公聊提前进提名。
+  // 轮询结束进入自由公聊；各席都有实际公聊机会，再全员准备进入提名。
   const free = await Promise.all(seats.map(seat => view(seat)))
   assert(free.every(current => current.day?.stage === 'free'))
   assert(free.every(current => current.agentConversation?.actions.some(action => action.type === 'chat.public')))
-  assert(free.every(current => current.agentConversation?.actions.some(action => action.type === 'chat.end' && action.stage === 'public')))
+  assert(free.every(current => current.agentConversation?.actions.some(action => action.type === 'chat.ready' && action.stage === 'public' && action.ready)))
   for (const seat of seats) {
     const current = free[seat - 1]!.agentConversation!
-    assert((await social(seat, current.id, { type: 'chat.end', stage: 'public' }, `end-public-${seat}`)).ok)
+    assert((await social(seat, current.id, { type: 'chat.ready', stage: 'public', ready: true }, `ready-public-${seat}`)).ok)
   }
   assert.equal((await view(1)).day?.stage, 'nomination')
 

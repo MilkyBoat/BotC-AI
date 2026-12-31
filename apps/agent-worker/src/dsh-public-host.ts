@@ -16,11 +16,14 @@ import { isChatText } from '../../../packages/contracts/src/index.ts'
 import type { PublicHostView, TableEvent, TableMember } from '../../../packages/contracts/src/table.ts'
 import { publicHostStageFingerprint } from '../../../packages/contracts/src/public-host-stage.ts'
 import type { RuleEvent } from '../../../packages/contracts/src/rules.ts'
+import type { DeveloperContent, DeveloperEvent } from '../../../packages/contracts/src/developer.ts'
 import { dshContextWindow, mountDshCompaction } from './dsh-common.ts'
 import { readDshOutputBudget, readDshReasoning } from './dsh-model-budget.ts'
 import type { DshReasoning } from './dsh-model-budget.ts'
 import { createModelUsageMeter } from './dsh-model-usage.ts'
+import { publicHostFollowUpGuidance, publicHostLanguageGuidance } from './speech-style.ts'
 import type { ModelUsageMeter, ModelUsageSink } from './dsh-model-usage.ts'
+import { developerContent, observeDshDecision } from './dsh-trace.ts'
 
 /** 与房间校验共用同一份实现；保留此处导出供既有调用方和测试使用。 */
 export { publicHostStageFingerprint }
@@ -211,7 +214,8 @@ const publicHostFallback = '你是本桌的公开 AI 主持人，只依据公开
 
 function publicHostInstruction(view?: PublicHostView): string {
   const strategy = view?.strategy
-  return (strategy?.instructions.length ? strategy.instructions : [publicHostFallback]).join('\n')
+  const instructions = strategy?.instructions.length ? strategy.instructions : [publicHostFallback]
+  return [...instructions, publicHostLanguageGuidance, publicHostFollowUpGuidance].join('\n')
 }
 
 function memberSnapshot(member: TableMember) {
@@ -267,6 +271,8 @@ interface PublicHostActorOptions {
   turnTimeoutMs?: number
   onResult?: (result: PublicHostResult) => void
   onModelUsage?: ModelUsageSink
+  /** 仅本机开发者观察通道：只记录公开主持的实际输入、工具与结果，不进入玩家视图。 */
+  onDeveloperEvent?: (event: DeveloperEvent) => void
 }
 
 interface HostTurn {
@@ -316,6 +322,7 @@ export class DshPublicHostActor {
   #latest: PublicHostView | undefined
   #strategyKey: string | undefined
   #usageMeter: ModelUsageMeter
+  #traceDecisionId: string | undefined
 
   constructor(ctx: Context, options: PublicHostActorOptions & { model: string; reasoning?: DshReasoning }, usageMeter: ModelUsageMeter) {
     this.#ctx = ctx
@@ -360,6 +367,22 @@ export class DshPublicHostActor {
     })
   }
 
+  #trace(event: string, decisionId: string, details: Record<string, unknown> = {}, content?: DeveloperContent): void {
+    if (!this.#options.onDeveloperEvent) return
+    try {
+      this.#options.onDeveloperEvent({
+        actor: 'publicHost', at: new Date().toISOString(), event, decisionId, windowId: 'public-host', details,
+        ...(content ? { content } : {}),
+      })
+    } catch {
+      // 观察通道不可用时不能影响公开主持。
+    }
+  }
+
+  #traceCurrent(event: string, details: Record<string, unknown> = {}, content?: DeveloperContent): void {
+    if (this.#traceDecisionId) this.#trace(event, this.#traceDecisionId, details, content)
+  }
+
   #ensureHandle(view: PublicHostView): Promise<AgentHandle> {
     if (this.#handle) return Promise.resolve(this.#handle)
     if (!this.#handlePromise) {
@@ -371,7 +394,10 @@ export class DshPublicHostActor {
           provider, model: this.#model,
           ...(this.#reasoning === 'off' ? {} : { reasoningEffort: ReasoningEffortId(this.#reasoning) }),
         },
-        setup: scope => {
+        setup: (scope, agent) => {
+          if (this.#options.onDeveloperEvent) {
+            observeDshDecision(scope, agent, (event, details, content) => this.#traceCurrent(event, details ?? {}, content), true)
+          }
           scope.systemPrompt.section({
             name: 'botc:public-host',
             order: 100,
@@ -403,8 +429,12 @@ export class DshPublicHostActor {
     if (turn.spoke) return '本轮已经提交过公开发言，不再重复。'
     if (turn.controller.signal.aborted) return '本轮公开主持机会已结束。'
     turn.spoke = true
+    this.#traceCurrent('engine_submit', { action: 'host.speak' })
     try {
       const receipt = await this.#options.port.speak(text, turn.stage, turn.controller.signal)
+      this.#traceCurrent('engine_receipt', receipt.ok
+        ? { ok: true, replayed: receipt.replayed === true }
+        : { ok: false, ...(receipt.code ? { code: receipt.code } : {}) })
       if (!receipt.ok) {
         turn.result = 'rejected'
         return '公开发言未被房间接受。'
@@ -412,6 +442,7 @@ export class DshPublicHostActor {
       turn.result = 'spoken'
       return '公开发言已发布。'
     } catch {
+      this.#traceCurrent('submission_error', { dispatched: true, aborted: turn.controller.signal.aborted })
       turn.result = 'failed'
       return '公开发言没有完成。'
     }
@@ -464,13 +495,17 @@ export class DshPublicHostActor {
     const { controller } = decision
     const stage = publicHostStageFingerprint(view)
     if (!stage) return
+    const traceDecisionId = randomUUID()
+    this.#traceDecisionId = traceDecisionId
+    this.#trace('decision_started', traceDecisionId, { kind: 'public-host', stage })
+    let timedOut = false
     // 阶段指纹变化即取消当前轮次，不等 turnTimeoutMs，也不让旧播报阻塞新阶段进入下一轮。
     const fingerprintTimer = setInterval(() => {
       const latest = this.#latest
       if (latest && publicHostStageFingerprint(latest) !== stage) controller.abort()
     }, 200)
     fingerprintTimer.unref()
-    const timeout = setTimeout(() => controller.abort(), this.#options.turnTimeoutMs ?? 15_000)
+    const timeout = setTimeout(() => { timedOut = true; controller.abort() }, this.#options.turnTimeoutMs ?? 15_000)
     const turn: HostTurn = { stage, controller, spoke: false, result: 'silent' }
     let failed = false
     try {
@@ -485,13 +520,22 @@ export class DshPublicHostActor {
         const strategy = publicHostInstruction(view)
         const strategyKey = view.strategy ? `${view.strategy.rulesVersion}|${strategy}` : undefined
         const strategyDelta = strategyKey !== undefined && strategyKey !== this.#strategyKey
+        const inputText = this.#inputFor(view, delta, strategyDelta ? strategy : undefined)
         const input = createUserMessage({
-          content: [{ type: 'text', text: this.#inputFor(view, delta, strategyDelta ? strategy : undefined) }], source: { kind: 'user' },
+          content: [{ type: 'text', text: inputText }], source: { kind: 'user' },
         })
         let committed = false
+        let tracedInput = false
         const stopCommitWatch = handle.agent.ctx.on('session/event', (session, event) => {
           if (session.id === handle.agent.session.id && event.type === 'user/message' &&
-              event.data.id === input.id) committed = true
+              event.data.id === input.id) {
+            committed = true
+            if (!tracedInput) {
+              tracedInput = true
+              this.#trace('session_input', traceDecisionId, { sessionId: handle.agent.session.id, model: this.#model },
+                developerContent('input', inputText))
+            }
+          }
         })
         try {
           const { onModelUsage } = this.#options
@@ -519,6 +563,18 @@ export class DshPublicHostActor {
       clearInterval(fingerprintTimer)
       clearTimeout(timeout)
       const result = failed || (controller.signal.aborted && turn.result === 'silent') ? 'failed' : turn.result
+      const traceResult = turn.result === 'spoken' ? 'spoken'
+        : turn.result === 'rejected' ? 'rejected'
+          : controller.signal.aborted ? (timedOut ? 'timeout' : 'cancelled')
+            : failed ? 'failed' : 'silent'
+      this.#trace('public_host_result', traceDecisionId, {
+        result: traceResult, ...(timedOut ? { timeout: true } : {}),
+        aborted: controller.signal.aborted, attemptedSubmission: turn.spoke,
+      })
+      this.#trace('decision_ended', traceDecisionId, {
+        aborted: controller.signal.aborted, attemptedSubmission: turn.spoke, result: traceResult,
+      })
+      if (this.#traceDecisionId === traceDecisionId) this.#traceDecisionId = undefined
       this.#options.onResult?.(result)
     }
   }

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { DeveloperEvent, DeveloperRoomView } from '../../../../packages/contracts/src/developer.ts'
-import type { RuleViewer } from '../../../../packages/contracts/src/rules.ts'
+import type { DeveloperActor } from '../../../../packages/contracts/src/developer.ts'
 import { mergeDeveloperViews } from './timeline.ts'
 import {
   actorLabel, chatGroups, collectRuleFacts, roleNamesOf, roleText, roomGameState, seatLabel, sessionDecisions, timeText,
@@ -52,10 +52,10 @@ function AttemptLine({ attempt }: { attempt: SessionAttempt }) {
   </li>
 }
 
-function ChatTab({ view, names, jump, openActor, clearOpenActor }: { view: DeveloperRoomView; names: ReturnType<typeof roleNamesOf>; jump: Jump; openActor: RuleViewer | ''; clearOpenActor: () => void }) {
+function ChatTab({ view, names, jump, openActor, clearOpenActor }: { view: DeveloperRoomView; names: ReturnType<typeof roleNamesOf>; jump: Jump; openActor: DeveloperActor | ''; clearOpenActor: () => void }) {
   const groups = useMemo(() => chatGroups(view, null), [view])
   const [groupId, setGroupId] = useState('public')
-  const [observer, setObserver] = useState<RuleViewer | ''>('')
+  const [observer, setObserver] = useState<DeveloperActor | ''>('')
   const activeObserver = openActor !== '' ? openActor : observer
   const group = groups.find(item => item.key === groupId) ?? groups[0]
   const agents = view.agents
@@ -78,7 +78,7 @@ function ChatTab({ view, names, jump, openActor, clearOpenActor }: { view: Devel
           </button>)}
         </div>
         <div className="side-group"><span className="side-label">视角说明</span>
-          <p className="side-note">只看这一条会话当时收到或提交的内容。开发者魔典、其他会话和后来才发生的事不混入；公开主持是独立会话，不在本列表。</p>
+          <p className="side-note">只看这一条会话当时收到或提交的内容。开发者魔典、其他会话和后来才发生的事不混入；公开主持与私密裁定是两条独立会话。</p>
         </div>
       </aside>
       <section className="panel">
@@ -221,7 +221,7 @@ function DecisionDetail({ decision, view, names, selfSeat }: { decision: Session
   </div>
 }
 
-interface Jump { decision: string; setDecision: (value: string) => void; openActor: (actor: RuleViewer, decisionId?: string) => void }
+interface Jump { decision: string; setDecision: (value: string) => void; openActor: (actor: DeveloperActor, decisionId?: string) => void }
 
 function VoteTab({ view, names, facts, jump }: {
   view: DeveloperRoomView; names: ReturnType<typeof roleNamesOf>; facts: ReturnType<typeof collectRuleFacts>; jump: Jump
@@ -377,13 +377,13 @@ function HostTab({ view, names, facts, jump }: {
       {current && <div className="detail">
         <p className="muted small">{current.timeAuthoritative ? `记录时间 ${timeText(current.observedAt)}` : `会话读到这条记录的时间 ${timeText(current.observedAt)}（不是发送时间）`}</p>
         <div className="evidence"><h5>内容</h5><p className="quote">{current.text}</p></div>
-        <div className="evidence"><h5>谁读到了（无送达回执，按会话记录判断）</h5><p>{current.audienceNote}</p>
-          {current.reachedSeats.length === 0 && <p className="missing-text">没有任何 AI 玩家会话读到这条记录：未确认送达给玩家，不能当作玩家已知。</p>}
+        <div className="evidence"><h5>{current.roomConfirmed ? '写入受众与送达边界' : '谁读到了（无送达回执，按会话记录判断）'}</h5><p>{current.audienceNote}</p>
+          {!current.roomConfirmed && current.reachedSeats.length === 0 && <p className="missing-text">没有任何 AI 玩家会话读到这条记录：未确认送达给玩家，不能当作玩家已知。</p>}
           {current.reachedSeats.length > 0 && <p className="muted small">只能确认这些会话读到了；真人席位是否在游戏界面看到，不在此记录里。</p>}
         </div>
         <div className="row">
           {current.observers.includes('moderator') && <button className="inspect" onClick={() => jump.openActor('moderator')}>对照私密裁定会话 →</button>}
-          {current.reachedSeats.length > 0 && <button className="inspect" onClick={() => jump.openActor(current.reachedSeats[0] as RuleViewer)}>
+          {current.reachedSeats.length > 0 && <button className="inspect" onClick={() => jump.openActor(current.reachedSeats[0] as DeveloperActor)}>
             对照 {seatLabel(current.reachedSeats[0]!)} 当时收到的资料 →
           </button>}
         </div>
@@ -399,7 +399,7 @@ function SkillTab({ view, names, facts, jump }: {
   const items = useMemo(() => buildRuleEffects(view, facts, names), [view, facts, names])
   const [selected, setSelected] = useState('')
   const current = items.find(item => item.key === selected) ?? items.at(-1)
-  const moderation: { actor: RuleViewer; decision: SessionDecision }[] = []
+  const moderation: { actor: DeveloperActor; decision: SessionDecision }[] = []
   for (const decision of sessionDecisions(view, 'moderator', names, null)) {
     if (decision.attempts.some(attempt => attempt.tool === 'botc_rule')) moderation.push({ actor: 'moderator', decision })
   }
@@ -514,6 +514,8 @@ function DeveloperWindow() {
   const [issue, setIssue] = useState('')
   const [ending, setEnding] = useState(false)
   const [endIssue, setEndIssue] = useState('')
+  const [exporting, setExporting] = useState(false)
+  const [exportNote, setExportNote] = useState('')
 
   useEffect(() => {
     if (!connectedRoom) return
@@ -557,9 +559,27 @@ function DeveloperWindow() {
   const facts = useMemo(() => view ? collectRuleFacts(view, null) : [], [view])
   const gameState = view ? roomGameState(view) : 'lobby'
   const discarded = view?.agents.reduce((sum, agent) => sum + agent.discarded, 0) ?? 0
-  const [openActorState, setOpenActorState] = useState<RuleViewer | ''>('')
+  const [openActorState, setOpenActorState] = useState<DeveloperActor | ''>('')
   const openActor: Jump['openActor'] = (actor, decisionId) => { setTab('chat'); setDecision(decisionId ?? ''); setOpenActorState(actor) }
   const jump: Jump = { decision, setDecision, openActor }
+
+  async function exportArchive(roomId: string) {
+    setExporting(true); setEndIssue(''); setExportNote('')
+    try {
+      const response = await fetch(`/api/developer/rooms/${roomId}/export`, { method: 'POST', credentials: 'omit', signal: AbortSignal.timeout(30000) })
+      if (!response.ok) {
+        const body = await response.json() as { message?: string }
+        setEndIssue(body.message ?? '导出失败')
+        return
+      }
+      const result = await response.json() as { replayPath: string; directory: string }
+      setExportNote(`已导出到 ${result.replayPath}`)
+    } catch {
+      setEndIssue('导出请求未收到回执，请查看服务日志或稍后重试。')
+    } finally {
+      setExporting(false)
+    }
+  }
 
   async function endGame(roomId: string) {
     if (!window.confirm(`结束房间 ${roomId} 的对局？本局会立即停止，并保留会话与魔典。`)) return
@@ -593,6 +613,7 @@ function DeveloperWindow() {
             {view && <span className="pill">打磨试局（本地）</span>}
             {connectedRoom && <span role="status" className="pill">{issue || (view ? `已更新 ${clock(view.capturedAt)}` : '连接中')}</span>}
             {view && gameState === 'playing' && <button className="error" disabled={ending} onClick={() => void endGame(view.roomId)}>强制结束对局</button>}
+            {view && <button disabled={exporting} onClick={() => void exportArchive(view.roomId)}>{exporting ? '导出中…' : '导出本局归档'}</button>}
             {view && gameState === 'ended' && <span role="status" className="pill no">对局已结束</span>}
             {view && gameState === 'unknown' && <span className="pill">对局状态待核对</span>}
             {connectedRoom && <button disabled={ending} onClick={() => { setConnectedRoom(''); setView(null); setIssue(''); setEndIssue(''); setOpenActorState('') }}>断开</button>}
@@ -617,6 +638,7 @@ function DeveloperWindow() {
       </div>
     </header>
     {endIssue && <p className="error global-error" role="alert">{endIssue}</p>}
+    {exportNote && <p className="scope-strip top-note" role="status">{exportNote}</p>}
     {!connectedRoom && <main className="access">
       <form className="panel" onSubmit={event => {
         event.preventDefault()

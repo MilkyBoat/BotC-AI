@@ -1,20 +1,33 @@
-import type { DeveloperAgent, DeveloperEvent, DeveloperRoomView } from '../../../packages/contracts/src/developer.ts'
-import type { RuleViewer } from '../../../packages/contracts/src/rules.ts'
-
-const agentEventLimit = 180
+import type {
+  DeveloperActor, DeveloperAgent, DeveloperEvent, DeveloperRoomView, ModelUsageRecord,
+} from '../../../packages/contracts/src/developer.ts'
 
 export interface DeveloperRoom {
   worker: DeveloperRoomView['worker']
   agents: DeveloperAgent[]
+  /** 仅当前本机服务进程内留存的本房间模型用量；不写回房间或玩家视图。 */
+  modelUsage: ModelUsageRecord[]
 }
 
 export function createDeveloperRooms() {
   const rooms = new Map<string, DeveloperRoom>()
+  const ensureAgent = (room: DeveloperRoom, actor: DeveloperActor) => {
+    let agent = room.agents.find(candidate => candidate.actor === actor)
+    if (!agent) {
+      agent = { actor, events: [], discarded: 0 }
+      room.agents.push(agent)
+    }
+    return agent
+  }
 
   return {
     start(roomId: string, seats: readonly number[]) {
-      const actors: RuleViewer[] = ['moderator', ...seats]
-      rooms.set(roomId, { worker: 'waiting', agents: actors.map(actor => ({ actor, events: [], discarded: 0 })) })
+      const actors: DeveloperActor[] = ['moderator', ...seats]
+      rooms.set(roomId, {
+        worker: 'waiting',
+        agents: actors.map(actor => ({ actor, events: [], discarded: 0 })),
+        modelUsage: [],
+      })
     },
     status(roomId: string, worker: DeveloperRoom['worker']) {
       const room = rooms.get(roomId)
@@ -25,13 +38,17 @@ export function createDeveloperRooms() {
       if (!message || typeof message !== 'object' || !('type' in message) || message.type !== 'botc-developer' ||
           !('event' in message) || !message.event || typeof message.event !== 'object' || !('actor' in message.event)) return
       const event = message.event as DeveloperEvent
-      const agent = rooms.get(roomId)?.agents.find(candidate => candidate.actor === event.actor)
-      if (!agent) return
+      const actor = event.actor
+      if (actor !== 'moderator' && actor !== 'publicHost' && (typeof actor !== 'number' || !Number.isSafeInteger(actor) || actor < 1)) return
+      const room = rooms.get(roomId)
+      if (!room) return
+      const agent = ensureAgent(room, actor)
       agent.events.push(event)
-      if (agent.events.length > agentEventLimit) {
-        agent.events.shift()
-        agent.discarded += 1
-      }
+    },
+    recordUsage(roomId: string, record: ModelUsageRecord) {
+      const room = rooms.get(roomId)
+      if (!room) return
+      room.modelUsage.push(record)
     },
     get: (roomId: string) => rooms.get(roomId),
     close: () => rooms.clear(),

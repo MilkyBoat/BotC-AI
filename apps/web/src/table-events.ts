@@ -1,6 +1,7 @@
 import { ruleWindowInput, ruleWindowVisibility } from '../../../packages/contracts/src/rules.ts'
 import type { RuleEffectEvent, RuleEvent } from '../../../packages/contracts/src/rules.ts'
 import type { TableEvent, TableView } from '../../../packages/contracts/src/table.ts'
+import { voteCandidateLabel, voteChoiceLabel } from './present.ts'
 
 type RuleData = RuleEffectEvent['data']
 
@@ -66,8 +67,8 @@ function choiceText(event: Extract<RuleEvent, { type: 'rule.choice' }>, view: Ta
   }
   if (picked) {
     if (input === 'guess') return '已跳过猜测'
-    if (intent === 'ballot-intent') return `已提交公开意向：${picked.label}（不等于有效票）`
-    if (intent === 'ballot-confirm') return `已确认有效票：${picked.label}`
+    if (intent === 'ballot-intent') return `已提交公开意向：${voteCandidateLabel(picked)}（不等于有效票）`
+    if (intent === 'ballot-confirm') return `已确认有效票：${voteCandidateLabel(picked)}`
     if (intent === 'nomination-reason') return '已跳过提名理由陈述'
     if (intent === 'nomination-response') return '已跳过被提名者回应'
     return `已提交：${picked.label}`
@@ -102,7 +103,7 @@ export function ruleEventLine(event: RuleEvent, view: TableView): string {
     const seat = typeof data.seat === 'number' ? data.seat : typeof data.actor === 'number' ? data.actor : undefined
     const target = typeof data.target === 'number' ? data.target : undefined
     if (seat !== undefined) {
-      return `${seatName(view, seat)} 公开意向${target === undefined ? '' : `：对 ${seatName(view, target)}`} ${String(data.choice ?? '')}（仅意向，未计票）`
+      return `${seatName(view, seat)} 公开意向${target === undefined ? '' : `：对 ${seatName(view, target)}`} ${voteChoiceLabel(String(data.choice ?? ''))}（仅意向，未计票）`
     }
   }
   if (event.kind === 'ballot-confirm' || event.kind === 'ballot-confirmed') {
@@ -112,7 +113,7 @@ export function ruleEventLine(event: RuleEvent, view: TableView): string {
       if (data.status === 'unsubmitted' || data.choice === null) {
         return `${seatName(view, seat)}${target === undefined ? '' : ` 对 ${seatName(view, target)}`} 的确认未提交`
       }
-      return `${seatName(view, seat)} 确认${target === undefined ? '' : `对 ${seatName(view, target)}`}的有效票：${String(data.choice ?? '')}`
+      return `${seatName(view, seat)} 确认${target === undefined ? '' : `对 ${seatName(view, target)}`}的有效票：${voteChoiceLabel(String(data.choice ?? ''))}`
     }
   }
   if (event.kind === 'ballot-result') {
@@ -137,7 +138,6 @@ export function tableEventLine(event: TableEvent, view: TableView): string | nul
   if (event.kind === 'day.private') return '进入私聊阶段'
   if (event.kind === 'day.poll') return '进入公聊轮询发言'
   if (event.kind === 'day.free') return '进入自由公聊'
-  if (event.kind === 'chat.end') return `${seatName(view, event.seat)} 结束了${event.stage === 'private' ? '私聊' : '公聊'}`
   if (event.kind === 'day.nomination') return '进入提名倒计时'
   if (event.kind === 'nomination.skip') return `${seatName(view, event.seat)} 放弃今天的提名`
   if (event.kind === 'nomination.timeout') return `${seatName(view, event.seat)} 提名超时`

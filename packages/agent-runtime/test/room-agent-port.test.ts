@@ -89,7 +89,7 @@ test('玩家端口透传当前白天进度与社交机会，不修改其他字�
 
 test('玩家通过独立社交端口重试完全相同的命令', async t => {
   const conversation: AgentConversationOpportunity = {
-    id: 'free-1', expiresAt: 300, actions: [{ type: 'chat.end', stage: 'public' }, { type: 'chat.private', seat: 1 }],
+    id: 'free-1', expiresAt: 300, actions: [{ type: 'chat.ready', stage: 'public', ready: true }, { type: 'chat.private', seat: 1 }],
   }
   const command: AgentConversationCommand = {
     epoch: 1, requestId: 'private-message', opportunityId: conversation.id,

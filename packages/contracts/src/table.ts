@@ -18,7 +18,8 @@ export type TableAction =
   | { type: 'room.configure'; setup: RoomSetup }
   | { type: 'chat.public'; text: string }
   | { type: 'chat.private'; seat: number; text: string }
-  | { type: 'chat.end'; stage: 'private' | 'public' }
+  /** 可撤回的阶段准备：私聊阶段 ready 表示可以进公聊，自由公聊阶段 ready 表示可以进提名。 */
+  | { type: 'chat.ready'; stage: 'private' | 'public'; ready: boolean }
   | { type: 'speech.skip' }
   | { type: 'rule.choose'; windowId: string; candidateId: string }
   | { type: 'rule.speak'; windowId: string; text: string }
@@ -35,7 +36,7 @@ export type ConfigureTableCommand = TableCommand & { action: Extract<TableAction
 export type AgentConversationAction =
   | { type: 'chat.public' }
   | { type: 'speech.skip' }
-  | { type: 'chat.end'; stage: 'private' | 'public' }
+  | { type: 'chat.ready'; stage: 'private' | 'public'; ready: boolean }
   | { type: 'chat.private'; seat: number }
   /** 仅为既有 Worker 类型兼容保留；房间不再发出，解析器也拒绝。 */
   | { type: 'chat.reply'; seat: number; accept?: boolean }
@@ -47,7 +48,7 @@ export interface AgentConversationOpportunity {
 }
 
 export type AgentConversationCommandAction =
-  | Extract<TableAction, { type: 'chat.public' | 'chat.private' | 'chat.end' | 'speech.skip' }>
+  | Extract<TableAction, { type: 'chat.public' | 'chat.private' | 'chat.ready' | 'speech.skip' }>
   | { type: 'chat.reply'; seat: number; accept?: boolean }
 
 export interface AgentConversationCommand {
@@ -146,11 +147,12 @@ export interface DayStatus {
   discussionEndsAt: number
   /** 公聊轮询阶段当前席位及个人发言截止；不重起开日共用计时。 */
   speechTurn?: { seat: number; deadline: number }
-  /** 本阶段已明确结束的席位；公私阶段分开记录、不相互继承。 */
-  privateEnded?: number[]
-  publicEnded?: number[]
-  /** 当前阶段已结束名单（UI/兼容展示）。 */
-  passed?: number[]
+  /** 当前可准备阶段（私聊或自由公聊）的已准备人数；只公开数量，不披露席位。 */
+  readyCount?: number
+  /** 当前可准备阶段的公开存活人数；只公开数量，不披露席位。 */
+  readyTotal?: number
+  /** 本席在当前阶段是否已准备；未入席、旁观者、非存活及不可准备阶段省略。 */
+  selfReady?: boolean
   /** 进入提名后是提名流程截止；此前与开日讨论总截止一致。 */
   nominationsEndsAt: number
   /** 本日仍可提名的席位，包含当前正在作答的席位。 */
@@ -174,7 +176,6 @@ export type TableEvent =
       | { kind: 'speech.skip'; day: number; seat: number }
       | { kind: 'speech.timeout'; day: number; seat: number }
       | { kind: 'speech.unsubmitted'; day: number; seat: number }
-      | { kind: 'chat.end'; day: number; seat: number; stage: 'private' | 'public' }
       | { kind: 'day.private'; day: number; deadline: number; publicStartsAt: number }
       | { kind: 'day.poll'; day: number; deadline: number }
       | { kind: 'day.free'; day: number; deadline: number }
@@ -312,9 +313,10 @@ export function parseTableCommand(value: unknown): TableCommand | null {
       if (hasOnly(action, 'type', 'seat', 'text') && isSeat(seat) && isChatText(text))
         return { requestId, epoch, action: { type, seat, text: text.trim() } }
       break
-    case 'chat.end':
-      if (hasOnly(action, 'type', 'stage') && (action.stage === 'private' || action.stage === 'public'))
-        return { requestId, epoch, action: { type, stage: action.stage } }
+    case 'chat.ready':
+      if (hasOnly(action, 'type', 'stage', 'ready') &&
+          (action.stage === 'private' || action.stage === 'public') && typeof ready === 'boolean')
+        return { requestId, epoch, action: { type, stage: action.stage, ready } }
       break
     case 'speech.skip':
       if (hasOnly(action, 'type')) return { requestId, epoch, action: { type } }
@@ -337,7 +339,7 @@ export function parseAgentConversationCommand(value: unknown): AgentConversation
   const command = parseTableCommand({ requestId: value.requestId, epoch: value.epoch, action: value.action })
   if (!command) return null
   const { action } = command
-  if (action.type !== 'chat.public' && action.type !== 'speech.skip' && action.type !== 'chat.end' &&
+  if (action.type !== 'chat.public' && action.type !== 'speech.skip' && action.type !== 'chat.ready' &&
       action.type !== 'chat.private') return null
   return { requestId: command.requestId, epoch: command.epoch, opportunityId: value.opportunityId, action }
 }

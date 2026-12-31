@@ -1,4 +1,4 @@
-import type { DeveloperEvent, DeveloperRoomView, DeveloperRuleEventEnvelope } from '../../../../packages/contracts/src/developer.ts'
+import type { DeveloperActor, DeveloperEvent, DeveloperRoomView, DeveloperRuleEventEnvelope } from '../../../../packages/contracts/src/developer.ts'
 import type { RuleAudience, RuleViewer } from '../../../../packages/contracts/src/rules.ts'
 import {
   acceptedProposals, decisionContexts, parseTableMessage, ruleEventText, ruleItem,
@@ -32,8 +32,8 @@ const atIso = (value: string): number => {
 const canonical = (value: unknown): string => JSON.stringify(value) ?? 'null'
 
 export const seatLabel = (seat: number) => `${seat} 号`
-export const actorLabel = (actor: RuleViewer) =>
-  actor === 'moderator' ? '私密裁定（AI 说书人）' : typeof actor === 'number' ? `${seatLabel(actor)} AI 玩家` : String(actor)
+export const actorLabel = (actor: DeveloperActor) =>
+  actor === 'moderator' ? '私密裁定（AI 说书人）' : actor === 'publicHost' ? '公开主持（AI 说书人）' : typeof actor === 'number' ? `${seatLabel(actor)} AI 玩家` : String(actor)
 
 const intentText: Record<string, string> = {
   'open-nominations': '开启提名', 'nomination-turn': '提名选择（提名或跳过）', 'nomination-reason': '提名陈述',
@@ -269,6 +269,7 @@ function evidenceItemsOfPayload(payload: Obj): Obj[] {
 export function actorRuleStreams(view: DeveloperRoomView, cut: number | null): ActorRuleStream[] {
   const streams: ActorRuleStream[] = []
   for (const agent of view.agents) {
+    if (agent.actor === 'publicHost') continue
     const byKey = new Map<string, RuleObservation>()
     const events = [...agent.events].sort((a, b) => atMs(a) - atMs(b))
     for (const event of events) {
@@ -553,6 +554,7 @@ function authoritativeChatGroups(authority: DeveloperAuthority, cut: number | nu
   }
   const publicGroup = ensure('public', 0)
   for (const event of authority.roomEvents) {
+    if (event.kind !== 'chat.public' && event.kind !== 'chat.private') continue
     if (cut !== null && event.at !== undefined && event.at > cut) continue
     const group = event.kind === 'chat.public' ? publicGroup : ensure('private', event.from, event.to)
     group.messages.push({
@@ -604,6 +606,8 @@ export function chatGroups(view: DeveloperRoomView, cut: number | null): ChatGro
     }
   }
   for (const agent of view.agents) {
+    if (agent.actor === 'publicHost') continue
+    const observer = agent.actor
     for (const event of [...agent.events].sort((a, b) => atMs(a) - atMs(b))) {
       const time = atMs(event)
       if (cut !== null && time > cut) continue
@@ -611,7 +615,7 @@ export function chatGroups(view: DeveloperRoomView, cut: number | null): ChatGro
       if (!payload) continue
       const add = (kind: 'chat.public' | 'chat.private', from: number, to: number | undefined, text: string, at: number | undefined) => {
         const key = signature(kind, from, to, text)
-        recvs.set(key, [...(recvs.get(key) ?? []), { ...(at === undefined ? {} : { at }), observedAt: time, observer: agent.actor }])
+        recvs.set(key, [...(recvs.get(key) ?? []), { ...(at === undefined ? {} : { at }), observedAt: time, observer }])
       }
       for (const raw of listOf(payload.messages)) {
         if (!isObj(raw)) continue
@@ -732,7 +736,7 @@ export function chatGroups(view: DeveloperRoomView, cut: number | null): ChatGro
 const behaviourToolText: Record<string, string> = {
   botc_chat: '对话提交', botc_choose: '选择提交', botc_speak: '文本提交', botc_guess: '猜测提交',
   botc_rule: '规则裁定', botc_view: '刷新当前资料', botc_evidence: '查阅证据', botc_role_wiki: '查阅本地 Wiki',
-  botc_branch: '启动后台分支',
+  botc_branch: '启动后台分支', botc_host_say: '公开发言提交',
 }
 
 const actionToolOf = (action: string | undefined): string | undefined => {
@@ -742,6 +746,7 @@ const actionToolOf = (action: string | undefined): string | undefined => {
   if (action === 'rule.speak') return 'botc_speak'
   if (action === 'rule.guess') return 'botc_guess'
   if (action === 'rule.adjudicate') return 'botc_rule'
+  if (action === 'host.speak') return 'botc_host_say'
   return undefined
 }
 
@@ -789,7 +794,7 @@ export interface ModelOutput {
 
 export interface SessionDecision {
   id: string
-  actor: RuleViewer
+  actor: DeveloperActor
   windowId: string
   title: string
   startedAt?: number
@@ -817,9 +822,11 @@ function candidateLabels(payload: Obj | undefined): { question?: string; candida
 
 function summarizeChatChoice(choice: string | undefined, text: string | undefined): string {
   if (choice === 'chat.public') return `公开发言「${text ?? ''}」`
-  if (choice === 'chat.pass') return '放弃本阶段私聊'
+  if (choice === 'chat.pass') return '放弃本阶段私聊（旧行为）'
+  if (choice === 'chat.ready:true') return '标记可以进入下一阶段（可撤回，不关闭会话）'
+  if (choice === 'chat.ready:false') return '撤回进入下一阶段的准备'
   if (choice === 'chat.end') return '结束本席本阶段主动发言'
-  if (choice === 'speech.skip') return '跳过本席发言'
+  if (choice === 'speech.skip') return '跳过本次发言'
   const match = choice ? /^chat\.private:(\d+)$/.exec(choice) : null
   if (match) return `私聊 ${seatLabel(Number(match[1]))}「${text ?? ''}」`
   return text ? `${String(choice ?? '选项未记录')}「${text}」` : String(choice ?? '选项未记录')
@@ -850,6 +857,7 @@ function effectTitle(kind: string): string {
 
 export function actionText(tool: string, args: Obj | undefined, payload: Obj | undefined, names: RoleNames): string {
   if (!args) return '参数不可确认（缺失、截断或无法解析）'
+  if (tool === 'botc_host_say') return `公开发言「${textOf(args.text) ?? ''}」`
   const main = payload && isObj(payload.current) ? payload.current : payload
   const candidateList = Array.isArray(main?.candidates) ? main.candidates
     : payload && Array.isArray(payload.candidates) ? payload.candidates : []
@@ -906,6 +914,31 @@ function summarizeReceived(payload: Obj, names: RoleNames): ReceivedSection[] {
   const sections: ReceivedSection[] = []
   const scope = payload.current && isObj(payload.current) ? payload.current : payload
   const opportunity: string[] = []
+  if (Array.isArray(payload.publicEvents) && Array.isArray(payload.publicMessages) && Array.isArray(payload.hostSpeech)) {
+    const current = isObj(payload.current) ? payload.current : {}
+    const day = isObj(current.day) ? current.day : undefined
+    if (typeof current.phase === 'string') opportunity.push(`当前阶段：${current.phase === 'playing' ? '对局中' : current.phase === 'lobby' ? '等待开局' : current.phase === 'ended' ? '已结束' : current.phase}`)
+    if (day) opportunity.push(`第 ${String(day.day ?? '?')} 天${textOf(day.stage) ? ` · ${stageText[textOf(day.stage)!] ?? String(day.stage)}` : ''}`)
+    if (typeof current.ruleCursor === 'number') opportunity.push(`公开规则游标：${current.ruleCursor}`)
+    opportunity.push('公开主持只能看到公开投影，不能看到魔典、私聊、身份或其他会话资料')
+    sections.push({ title: '公开主持当前机会（仅公开材料）', lines: opportunity })
+    const publicLines: string[] = []
+    for (const raw of listOf(payload.publicMessages)) {
+      if (!isObj(raw) || typeof raw.text !== 'string') continue
+      publicLines.push(`公聊｜${seatLabel(Number(raw.from))}：${raw.text}`)
+    }
+    for (const raw of listOf(payload.hostSpeech)) {
+      if (!isObj(raw) || typeof raw.text !== 'string') continue
+      publicLines.push(`公开主持已发｜${raw.text}`)
+    }
+    for (const raw of listOf(payload.publicEvents)) {
+      if (!isObj(raw) || !isObj(raw.data) || raw.data.type !== 'rule.effect') continue
+      const kind = textOf(raw.data.kind)
+      if (kind) publicLines.push(`公开规则记录｜${effectTitle(kind)}：${describeRuleEffect(kind, raw.data.data, names)}`)
+    }
+    if (publicLines.length) sections.push({ title: '模型当时收到的公开资料', lines: publicLines })
+    return sections
+  }
   const intent = textOf(scope.intent)
   if (payload.kind === 'conversation' || scope.kind === 'conversation') {
     const stage = textOf(payload.stage) ?? textOf(scope.stage)
@@ -1016,6 +1049,7 @@ function actionTitle(payload: Obj | undefined, intent: string | undefined, hook:
   if (hook) return `${hookText[hook] ?? hook}${payload?.grimoire || payload?.adjudication ? ' · 规则裁定窗口' : ' · 规则窗口'}`
   const scope = payload && isObj(payload.current) ? payload.current : payload
   const stage = textOf(payload?.stage) ?? textOf(scope?.stage)
+  if (payload && Array.isArray(payload.publicEvents) && Array.isArray(payload.publicMessages)) return '公开主持判断'
   if (payload?.kind === 'conversation' || stage) {
     return stage === 'private' ? '白天私聊'
       : stage === 'poll' ? '公聊轮询发言'
@@ -1027,7 +1061,7 @@ function actionTitle(payload: Obj | undefined, intent: string | undefined, hook:
 }
 
 /** 把一个会话的全部事件整理成逐次行动；只使用该会话自己的记录。 */
-export function sessionDecisions(view: DeveloperRoomView, actor: RuleViewer, names: RoleNames, cut: number | null): SessionDecision[] {
+export function sessionDecisions(view: DeveloperRoomView, actor: DeveloperActor, names: RoleNames, cut: number | null): SessionDecision[] {
   const agent = view.agents.find(item => item.actor === actor)
   if (!agent) return []
   const groups = new Map<string, DeveloperEvent[]>()
@@ -1118,6 +1152,8 @@ export function sessionDecisions(view: DeveloperRoomView, actor: RuleViewer, nam
       if (event.event === 'decision_error' || event.event === 'agent_error' || event.event === 'submission_error') error = event
     }
     const unsubmitted = [...events].reverse().find(event => event.event === 'decision_unsubmitted')
+    const hostResult = [...events].reverse().find(event => event.event === 'public_host_result')
+    const hostOutcome = textOf(hostResult?.details.result)
     const accepted = attempts.filter(item => item.status === 'accepted' || item.status === 'replayed')
     const failed = attempts.filter(item => item.status === 'rejected' || item.status === 'blocked' || item.status === 'tool_error' || item.status === 'no_receipt')
     let outcome = '尚无结束记录，行动可能仍在进行'
@@ -1138,16 +1174,32 @@ export function sessionDecisions(view: DeveloperRoomView, actor: RuleViewer, nam
       outcome = end.details.attemptedSubmission === false ? '模型未提交任何动作' : '未见受理回执'
       outcomeTone = 'bad'
     }
-    if (unsubmitted) {
-      const reported = unsubmitted.details.reported === true
-      const reason = textOf(unsubmitted.details.reason)
-      notes.push(reported ? '模型没有提交，已向房间报告本窗口未完成；这不是主动跳过。'
-        : `模型没有提交；未报告成功${reason ? `（${reason}）` : ''}。`)
+    if (actor === 'publicHost' && hostOutcome) {
+      const labels: Record<string, string> = {
+        silent: '主持主动选择沉默（没有调用发言工具）',
+        timeout: '本轮超时取消，没有播报',
+        cancelled: '阶段变化，本轮公开主持调用被取消',
+        failed: '模型侧失败，没有播报',
+        rejected: '公开发言被服务端拒绝',
+        spoken: '公开发言已受理并写入公开记录',
+      }
+      outcome = labels[hostOutcome] ?? hostOutcome
+      outcomeTone = hostOutcome === 'spoken' ? 'ok' : hostOutcome === 'silent' ? 'info' : 'bad'
+      notes.push(hostOutcome === 'silent' ? '主动沉默是合法决定；这里的「沉默」只表示这一轮没有发言，不等于模型没有工作或没有收到资料。'
+        : hostOutcome === 'spoken' ? '只有收到服务端受理且写入公开记录，才记为已播报。'
+          : '这一轮没有播报；不能写成主持选择了沉默，也没有 Worker 补发。')
+    } else {
+      if (unsubmitted) {
+        const reported = unsubmitted.details.reported === true
+        const reason = textOf(unsubmitted.details.reason)
+        notes.push(reported ? '模型没有提交，已向房间报告本窗口未完成；这不是主动跳过。'
+          : `模型没有提交；未报告成功${reason ? `（${reason}）` : ''}。`)
+      }
+      if (end?.details.aborted === true) notes.push('本次行动被中止（窗口结束、控制权变化或停止运行）。')
+      if (end?.event === 'decision_error') notes.push('会话异常结束，详情见原始日志。')
     }
-    if (end?.details.aborted === true) notes.push('本次行动被中止（窗口结束、控制权变化或停止运行）。')
-    if (end?.event === 'decision_error') notes.push('会话异常结束，详情见原始日志。')
     if (inputs.length > 1) notes.push(`同一行动共发出 ${inputs.length} 次模型输入（重试）；每次资料分别列出。`)
-    if (attempts.length === 0 && inputs.length > 0) notes.push('这几轮模型没有请求调用任何工具。')
+    if (attempts.length === 0 && inputs.length > 0 && actor !== 'publicHost') notes.push('这几轮模型没有请求调用任何工具。')
     if (payload === undefined && events.every(event => event.event !== 'session_input')) {
       notes.push('这次行动没有记录到模型收到的输入资料。')
     }

@@ -154,6 +154,7 @@ async function loadReplay(dir) {
   if (![views, dev, usage].some(path => existsSync(path))) throw new Error('找不到该局的回放或模型记录。')
   const summary = readJson(join(dir, 'summary.json')) ?? {}
   const roleNames = {}, members = new Map(), events = new Map(), windows = new Map(), books = []
+  const boundaries = new Set()
   let start, end, lastBookKey, lastBookAt, title, roomId = summary.roomId
   // 同一条消息可来自多个视角；重复发生的规则事件不能跨轮合并。
   function record(key, event, viewer) {
@@ -168,9 +169,15 @@ async function loadReplay(dir) {
       start = Math.min(start ?? frame.capturedAt, frame.capturedAt)
       end = Math.max(end ?? frame.capturedAt, frame.capturedAt)
     }
+    if (typeof frame.syntheticBoundary === 'string') boundaries.add(frame.syntheticBoundary)
+    if (frame.unknownTime?.reason) boundaries.add(frame.unknownTime.reason)
+    if (typeof frame.receiptBoundary === 'string') boundaries.add(frame.receiptBoundary)
     for (const [viewer, view] of Object.entries(frame.viewers ?? {})) {
       const snap = view.snapshot
       const observed = view.receivedAt ?? frame.capturedAt
+      if (view.timeBoundary?.reason) boundaries.add(view.timeBoundary.reason)
+      if (typeof view.receiptBoundary === 'string') boundaries.add(view.receiptBoundary)
+      const timeUnknown = frame.unknownTime?.reason === 'missing-event-time' || view.timeBoundary?.reason === 'missing-event-time'
       if (snap) {
         title ??= snap.title
         roomId ??= snap.roomId
@@ -191,13 +198,14 @@ async function loadReplay(dir) {
         if (['table', 'table-message', 'host-speech'].includes(channel)) {
           const at = d.at ?? observed
           if (!Number.isFinite(at)) continue
-          record(`桌面:${JSON.stringify(d)}`, { kind: d.kind, data: d, at, frame: frame.capturedAt, approximate: d.at == null }, viewer)
+          record(`桌面:${JSON.stringify(d)}`, { kind: d.kind, data: d, at, frame: frame.capturedAt, approximate: d.at == null, ...(timeUnknown ? { unknownTime: true } : {}) }, viewer)
         } else if (channel === 'rule' && d.type === 'rule.effect' && Number.isFinite(observed)) {
-          const at = d.kind === 'phase' && Number.isFinite(d.data?.dayStartAt) ? d.data.dayStartAt : observed
+          const phaseAt = d.kind === 'phase' && Number.isFinite(d.data?.dayStartAt) ? d.data.dayStartAt : undefined
+          const at = phaseAt ?? observed
           const signature = JSON.stringify([d.kind, d.data])
           const occurrence = (seen.get(signature) ?? 0) + 1
           seen.set(signature, occurrence)
-          record(`规则:${frame.poll ?? frame.capturedAt}:${signature}:${occurrence}`, { kind: d.kind, data: d.data, at, frame: frame.capturedAt, approximate: d.data?.dayStartAt !== at }, viewer)
+          record(`规则:${frame.poll ?? frame.capturedAt}:${signature}:${occurrence}`, { kind: d.kind, data: d.data, at, frame: frame.capturedAt, approximate: phaseAt !== at, ...(timeUnknown ? { unknownTime: true } : {}) }, viewer)
           if (d.kind === 'identity' && d.data?.name && d.data?.roleId) roleNames[d.data.roleId] ??= d.data.name
         } else if (channel === 'rule' && d.type === 'rule.choice' && d.window?.id && Number.isFinite(d.at)) {
           windows.set(d.window.id, d.window)
@@ -244,7 +252,7 @@ async function loadReplay(dir) {
     }
   })
   await readLines(usage, record => archiveModelUsage(archived, record))
-  return { summary, roleNames, members, events: [...events.values()].sort((a, b) => a.at - b.at), windows, decisions: [...decisions.values()], contexts, books, lastBookAt, start: start ?? firstDev, end: end ?? lastDev, title, roomId, legacy, archived }
+  return { summary, roleNames, members, events: [...events.values()].sort((a, b) => a.at - b.at), windows, decisions: [...decisions.values()], contexts, books, lastBookAt, start: start ?? firstDev, end: end ?? lastDev, title, roomId, legacy, archived, boundaries }
 }
 
 function viewScope(event) {
@@ -276,8 +284,8 @@ function renderReplay(replay, notes) {
   const speechBegins = events.filter(e => e.kind === 'speech.turn')
   const stageName = e => stageLabel({ kind: e.kind, legacy: !stageEvents.some(s => s.kind === 'day.poll' && s.data.day === e.data.day) })
   const pending = new Set(rulingDecisions.keys())
-  const row = (at, order, scope, what, time = '—') => {
-    if (Number.isFinite(at) && what) rows.push({ at, order: priorities[order], scope, what, time })
+  const row = (at, order, scope, what, time = '—', unknownTime = false) => {
+    if (Number.isFinite(at) && what) rows.push({ at, order: priorities[order], scope, what, time, ...(unknownTime ? { unknownTime: true } : {}) })
   }
   const quote = s => s ? `：「${s}」` : ''
   const seats = ns => Array.isArray(ns) ? ns.filter(n => Number.isInteger(n)).map(seatLabel).join('、') : ''
@@ -336,7 +344,7 @@ function renderReplay(replay, notes) {
         const first = [...stageEvents, ...speechBegins].filter(s => s.data.day === d.day && s.frame === e.frame).sort((a, b) => a.at - b.at)[0]
         if (first) at = Math.min(at, first.at)
       }
-      if (name) periods.push({ at, order: priorities.period, name, approximate })
+      if (name) periods.push({ at, order: priorities.period, name, approximate, ...(e.unknownTime ? { unknownTime: true } : {}) })
       continue
     }
     if (Object.hasOwn(phases, kind)) {
@@ -462,7 +470,7 @@ function renderReplay(replay, notes) {
     }
     if (what) {
       for (const value of [d.text, d.message, d.question, d.answer]) if (text(value)) knownConversationText.add(text(value))
-      row(at, order, scope, what, elapsed)
+      row(at, order, scope, what, elapsed, e.unknownTime === true)
     }
     if (kind === 'game-over') stages.push({ at, kind, name: '' })
   }
@@ -477,6 +485,7 @@ function renderReplay(replay, notes) {
   for (let i = 0; i < periods.length; i++) {
     const p = periods[i]
     const next = periods[i + 1]
+    if (p.unknownTime) { p.name += ' · 发生时刻未知'; continue }
     const finish = next?.at ?? events.find(e => e.kind === 'game-over' && e.at >= p.at)?.at
     p.name += finish != null ? ` · ${total(p.at, finish, p.approximate || next?.approximate)}` :
       Number.isFinite(end) && end > p.at ? ` · 已记录 ${total(p.at, end)}` : ''
@@ -513,7 +522,17 @@ function renderReplay(replay, notes) {
     '> 仅限本机授权复盘。魔典与私聊包含未公开信息，不代表其他玩家当时知道这些内容。', '',
     `- **记录时间：** ${dateTime(start)} 至 ${dateTime(end)}（${zone === 'Asia/Shanghai' ? '北京时间' : zone}）`,
     `- **记录时长：** ${total(start, end)}${summary.players ?? members.size ? ` · **人数：** ${summary.players ?? members.size} 人` : ''}`,
-    `- **结果：** ${outcome}`, '', '## 魔典', '']
+    `- **结果：** ${outcome}`, '',
+    ...(replay.boundaries?.size ? [
+      '> **记录边界：** 以下归档由已写入记录整理，不代表玩家或主持当时真的收到或读到。' +
+      [...replay.boundaries].map(code => ({
+        'record-write-not-viewer-receipt': '标为写入时刻的帧只表示服务端写入，未证明对应席位当时已收到。',
+        'authoritative-write-not-viewer-read': '权威记录已写入，不等于玩家已读。',
+        'missing-event-time': '部分事件没有自带发生时间，按写入或导出记录保留，标为时刻未知，不补成精确时间。',
+        'export-snapshot-not-received-events': '导出快照不是某次实际推送，也不代表玩家收到。',
+      }[code] ?? `其他边界：${code}`)).join(''), ''
+    ] : []),
+    '## 魔典', '']
   const push = (...items) => lines.push(...items)
   if (!firstBook) push('没有留存说书人的魔典，无法确认各席的真实身份；不把玩家公开自称当作真实角色。', '')
   else {
@@ -549,17 +568,17 @@ function renderReplay(replay, notes) {
   }
   push(...renderModelRequests({ archived: replay.archived, legacy: replay.legacy, roomId: replay.roomId, actorLabel,
     timeLabel: at => shortTime(at, start), windowLabel: windowName }))
-  push('## 全局时间线', '', '公聊、私聊、技能交流和规则结果按同一时间顺序列出。“用时”是该动作或阶段自身的时间，可能与其他行重叠；没有可核对的起止就留空。没有精确时间的规则事件按首次收到记录的时间排列。', '')
+  push('## 全局时间线', '', '公聊、私聊、技能交流和规则结果按同一时间顺序列出。“记录受众”是写入记录的受众或观察范围，不代表席位当时真的收到或读到；没有送达回执时不能当作已读。“用时”是该动作或阶段自身的时间，可能与其他行重叠；没有可核对的起止就留空。没有精确时间的规则事件记为时刻未知，不补成抓取时间。', '')
   const all = [...periods, ...rows].sort((a, b) => a.at - b.at || a.order - b.order)
   if (rows.length && periods.length && all[0].at < periods[0].at) push('### 开局准备', '')
   let tableOpen = false
   for (const [i, item] of all.entries()) {
     if (item.name) { push(`### ${item.name}`, ''); tableOpen = false; continue }
     if (!tableOpen) {
-      push('| 时间 | 当时谁能看到 | 发生了什么 | 用时 |', '| --- | --- | --- | --- |')
+      push('| 时间 | 记录受众（不证明已收到） | 发生了什么 | 用时 |', '| --- | --- | --- | --- |')
       tableOpen = true
     }
-    push(`| ${shortTime(item.at, start)} | ${esc(item.scope)} | ${esc(item.what)} | ${item.time} |`)
+    push(`| ${item.unknownTime ? '时刻未知（记录写入）' : shortTime(item.at, start)} | ${esc(item.scope)} | ${esc(item.what)} | ${item.time} |`)
     if (all[i + 1]?.name) push('')
   }
   if (!rows.length) push('没有留存可展示的对局事件。')

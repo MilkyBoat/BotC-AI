@@ -3,6 +3,7 @@ import { parseArgs } from 'node:util'
 import { readDshOutputBudget, readPublicHostReasoning } from './dsh-model-budget.ts'
 import { createDshPublicHostRuntime, loadPublicHostPort } from './dsh-public-host.ts'
 import { reportModelUsage } from './dsh-model-usage.ts'
+import type { DeveloperEvent } from '../../../packages/contracts/src/developer.ts'
 
 async function main(): Promise<void> {
   const { values } = parseArgs({ options: {
@@ -39,6 +40,9 @@ async function main(): Promise<void> {
     })
     const actor = runtime.bind({ port,
       ...(process.env.BOTC_RECORD_MODEL_USAGE === '1' && process.channel ? { onModelUsage: reportModelUsage } : {}),
+      ...(process.channel ? { onDeveloperEvent(event: DeveloperEvent) {
+        if (process.connected) process.send?.({ type: 'botc-developer', event }, undefined, undefined, () => {})
+      } } : {}),
     })
     while (!controller.signal.aborted && !actor.finished) {
       await actor.poll(controller.signal)

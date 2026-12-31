@@ -53,7 +53,9 @@ TABLE_SERVER_URL=http://127.0.0.1:3000 \
 | `BOTC_PLAYER_AGENT_TOKEN` | 本机 AI 玩家座位视图、规则/社交命令、未提交报告；与裁定令牌不同。 |
 | `BOTC_ADJUDICATOR_TOKEN` | 私密裁定者视图与裁定命令；只在裁定窗口提供授权魔典。 |
 | `BOTC_PUBLIC_HOST_TOKEN` / `BOTC_PUBLIC_HOST_WRITE_TOKEN` | 公开主持的公开只读凭据与公开发言写凭据分离，不暴露私聊或魔典。 |
-| 开发者页 `/developer/` | 约每秒刷新；可看会话、模型回复、工具调用、回执和完整魔典，并可强制结束当前试局；不是玩家或外网入口。 |
+| 开发者页 `/developer/` | 约每秒刷新；可看会话、公开主持、模型回复、工具调用、回执和完整魔典，可强制结束当前试局或一键导出；只在显式开启 `--developer` 的本机回环可用，不是玩家或外网入口。 |
+| `POST /api/developer/rooms/:id/export` | 本机开发者一键导出当前（含已结束）房间；写入 `BOTC_ARCHIVE_DIR` 或默认 `~/code/.botc-archive/developer-export-<房号>-<时间>-*`，目录 0700、文件 0600，不改房间或规则。 |
+| `BOTC_ARCHIVE_DIR` | 可选，指定本机开发者导出归档的根目录；只创建自己的私有子目录，不修改已有根目录权限。 |
 | `--model-usage-out <新文件>` | 将默认运行日志里的模型监控写入本机归档，以便导出复盘；文件权限 0600，不记录提示词、推理或正文。见[复盘工具说明](../tooling/README.md)。 |
 
 每次模型请求结束时，服务默认单独输出一行 `LLM` JSON 日志，包含产品场景、状态、首 token、JSON 正文首 token、请求总耗时及供应商返回的用量（含缓存）。不需要开启开发者窗口。

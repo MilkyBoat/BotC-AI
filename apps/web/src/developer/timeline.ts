@@ -1,4 +1,4 @@
-import type { DeveloperEvent, DeveloperRoomView } from '../../../../packages/contracts/src/developer.ts'
+import type { DeveloperActor, DeveloperEvent, DeveloperRoomView } from '../../../../packages/contracts/src/developer.ts'
 import type { RuleViewer } from '../../../../packages/contracts/src/rules.ts'
 
 export type TimelineCategory = 'chat' | 'ruling' | 'skill' | 'system'
@@ -36,7 +36,7 @@ interface PromptSnapshot {
 }
 
 export interface DecisionContext {
-  actor: RuleViewer
+  actor: DeveloperActor
   events: DeveloperEvent[]
   snapshots: PromptSnapshot[]
 }
@@ -509,7 +509,7 @@ function proposalItems(proposal: Proposal, context: DecisionContext, view: Devel
   const timeKind = 'receipt' as const
   const baseId = `proposal:${String(actor)}:${proposal.receipt.decisionId}:${proposal.receipt.at}:${proposal.order}`
   if (!proposal.args) {
-    const label = actor === 'moderator' ? '说书人' : seatLabel(actor)
+    const label = actor === 'moderator' ? '说书人' : actor === 'publicHost' ? '公开主持' : seatLabel(actor)
     const category: TimelineCategory = proposal.tool === 'botc_chat' ? 'chat' : actor === 'moderator' ? 'ruling' : 'skill'
     const source: TimelineSource = proposal.tool === 'botc_chat' ? '玩家动作'
       : proposal.tool === 'botc_choose' && actor !== 'moderator' ? '玩家选择' : '服务端回执'
@@ -557,7 +557,7 @@ function proposalItems(proposal: Proposal, context: DecisionContext, view: Devel
     if (!candidateId) return { items: [] }
     const selected = candidateLabel(prompt, candidateId, view)
     const question = textOf(prompt?.question)
-    const title = actor === 'moderator' ? '说书人选择' : `${agentSeatLabel(actor)}技能选择`
+    const title = actor === 'moderator' ? '说书人选择' : actor === 'publicHost' ? '公开主持选择' : `${agentSeatLabel(actor)}技能选择`
     return {
       items: [{
         id: `${baseId}:choose`, at, category: actor === 'moderator' ? 'ruling' : 'skill',
@@ -811,8 +811,8 @@ export function buildTimeline(view: DeveloperRoomView | null | undefined): Timel
   if (!view) return []
   const contexts = decisionContexts(view)
   const items: TimelineItem[] = []
-  const promptMessages: { fact: ChatFact; at: number; actor: RuleViewer; explicitAt: boolean; snapshotAt: number }[] = []
-  const evidenceChats: { fact: Omit<ChatFact, 'at'> & { ref?: string }; at: number; actor: RuleViewer; index: number }[] = []
+  const promptMessages: { fact: ChatFact; at: number; actor: DeveloperActor; explicitAt: boolean; snapshotAt: number }[] = []
+  const evidenceChats: { fact: Omit<ChatFact, 'at'> & { ref?: string }; at: number; actor: DeveloperActor; index: number }[] = []
   const recentRuleEvents: { context: DecisionContext; kind: string; payload: unknown; cursor?: number; index: number; at: number }[] = []
   const evidenceRuleEvents: { context: DecisionContext; kind: string; payload: unknown; note?: string; cursor?: number; ref?: string; index: number; at: number }[] = []
 
@@ -890,7 +890,7 @@ export function buildTimeline(view: DeveloperRoomView | null | undefined): Timel
       : `snapshot:${String(entry.context.actor)}:${entry.at}:${entry.index}:${entry.kind}:${payloadKey}`
     if (seenRuleEvents.has(key)) continue
     seenRuleEvents.add(key)
-    const visible = entry.context.actor === 'moderator' ? '说书人' : seatLabel(entry.context.actor)
+    const visible = entry.context.actor === 'moderator' ? '说书人' : entry.context.actor === 'publicHost' ? '公开主持' : seatLabel(entry.context.actor)
     const source: TimelineSource = systemFactKinds.has(entry.kind) ? '系统事实' : '规则记录'
     items.push({
       id: `recent:${String(entry.context.actor)}:${entry.at}:${entry.index}`,
@@ -911,7 +911,7 @@ export function buildTimeline(view: DeveloperRoomView | null | undefined): Timel
         : `snapshot:${String(entry.context.actor)}:${entry.at}:${entry.index}:${entry.kind}:${payloadKey}`
     if (seenRuleEvents.has(key)) continue
     seenRuleEvents.add(key)
-    const visible = entry.context.actor === 'moderator' ? '说书人' : seatLabel(entry.context.actor)
+    const visible = entry.context.actor === 'moderator' ? '说书人' : entry.context.actor === 'publicHost' ? '公开主持' : seatLabel(entry.context.actor)
     const source: TimelineSource = systemFactKinds.has(entry.kind) ? '系统事实' : '规则记录'
     items.push({
       id: `evidence-rule:${String(entry.context.actor)}:${entry.at}:${entry.index}`,

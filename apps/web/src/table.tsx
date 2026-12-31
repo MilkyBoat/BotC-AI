@@ -5,6 +5,7 @@ import type { RuleEffectEvent, RuleGuess } from '../../../packages/contracts/src
 import type { TableEvent, TableView } from '../../../packages/contracts/src/table.ts'
 import type { Submit } from './app.tsx'
 import { ruleEventLine, tableEventLine } from './table-events.ts'
+import { finalResult, voteCandidateLabel } from './present.ts'
 
 type PanelProps = { view: TableView; submit: Submit; disabled: boolean }
 type Message = Extract<TableEvent, { kind: 'chat.public' | 'chat.private' }>
@@ -34,7 +35,6 @@ export function Participants({ view }: { view: TableView }) {
           <span className="seat-status">
             {member.seat === view.host ? '房主' : member.controller === 'ai' ? 'AI 玩家' : '玩家'}
             {view.phase === 'lobby' && (member.ready ? ' · 已准备' : ' · 待准备')}
-            {view.day?.passed?.includes(member.seat) && ` · 已结束${view.day.stage === 'private' ? '私聊' : '公聊'}`}
           </span>
         </div>
       </li>)}
@@ -60,8 +60,8 @@ export function Conversation({ view, submit, disabled }: PanelProps) {
     ? view.members.filter(member => member.seat !== view.viewer).map(member => member.seat)
     : []
   const peer = selectedPeer !== null && peers.includes(selectedPeer) ? selectedPeer : null
-  const canPass = view.day && ['private', 'poll', 'free'].includes(view.day.stage) &&
-    view.phase === 'playing' && !view.day.passed?.includes(view.viewer)
+  const canPass = view.day && ['private', 'free'].includes(view.day.stage) &&
+    view.phase === 'playing' && typeof view.day.selfReady === 'boolean'
   const channel = peer === null ? 'public' : String(peer)
   const draft = drafts[channel] ?? ''
   const audience = peer === null ? '全桌' : seatName(view, peer)
@@ -110,7 +110,7 @@ export function Conversation({ view, submit, disabled }: PanelProps) {
         <label htmlFor="message">消息</label>
         <span>发给 {audience}</span>
         {canPass && <button className="quiet" type="button" disabled={disabled}
-          onClick={() => void submit({ type: 'chat.end', stage: view.day?.stage === 'private' ? 'private' : 'public' })}>{view.day?.stage === 'private' ? '结束本阶段私聊' : '结束本阶段公聊'}</button>}
+          onClick={() => void submit({ type: 'chat.ready', stage: view.day?.stage === 'private' ? 'private' : 'public', ready: view.day?.selfReady !== true })}>{view.day?.selfReady ? '撤回准备' : view.day?.stage === 'private' ? '可以进公聊' : '可以进提名'}</button>}
       </div>
       <div className="compose-line">
         <input id="message" value={draft} maxLength={300} onChange={({ target }) => {
@@ -141,7 +141,8 @@ function phaseName(data: RuleData) {
 
 export function phaseLabel(view: TableView) {
   if (view.phase === 'lobby') return '等候开局'
-  if (view.phase === 'ended') return '对局已强制结束'
+  const final = finalResult(view)
+  if (final) return final.result ? `${final.title} · ${final.result}` : final.title
   const latest = view.rule?.events.findLast(({ data }) =>
     data.type === 'rule.effect' && (data.kind === 'phase' || data.kind === 'game-over'))?.data
   if (latest?.type !== 'rule.effect') return '对局进行中'
@@ -149,9 +150,9 @@ export function phaseLabel(view: TableView) {
 }
 
 function dayStageLine(day: NonNullable<TableView['day']>, view: TableView): string {
-  if (day.stage === 'private') return `私聊阶段 · 已结束 ${day.privateEnded?.length ?? 0} 人`
+  if (day.stage === 'private') return `私聊阶段 · 已准备 ${day.readyCount ?? 0}/${day.readyTotal ?? view.members.length} 人`
   if (day.stage === 'poll' && day.speechTurn) return `公聊轮询 · 轮到 ${seatName(view, day.speechTurn.seat)}`
-  if (day.stage === 'free') return `自由公聊 · 已结束 ${day.publicEnded?.length ?? 0} 人`
+  if (day.stage === 'free') return `自由公聊 · 已准备 ${day.readyCount ?? 0}/${day.readyTotal ?? view.members.length} 人`
   const onlySelf = day.remainingNominators.length === 1 && day.remainingNominators[0] === view.viewer
   const remaining = day.remainingNominators.length === 0
     ? '本日已无席位可提名'
@@ -264,7 +265,7 @@ function RuleWindowCard({ window: item, disabled, submit }: {
         : <div className="rule-options">
             {item.candidates.map(candidate => <button key={candidate.id} disabled={disabled}
               onClick={() => void submit({ type: 'rule.choose', windowId: item.id, candidateId: candidate.id })}
-              >{candidate.label}</button>)}
+              >{isIntent || isConfirm ? voteCandidateLabel(candidate) : candidate.label}</button>)}
           </div>}
   </div>
 }

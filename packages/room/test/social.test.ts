@@ -99,8 +99,19 @@ function atPrivate(now = 1_000) {
 }
 
 function endPhase(room: TableRoom, now: number, privatePhase = true) {
+  if (privatePhase) {
+    for (const seat of seats) {
+      assert(room.command(seat, { requestId: `end-private-${seat}`, epoch: 0, action: { type: 'chat.ready', stage: 'private', ready: true } }, now).ok)
+    }
+    return
+  }
+  assert.equal(room.view(1, now).day?.stage, 'poll')
   for (const seat of seats) {
-    assert(room.command(seat, { requestId: `${privatePhase ? 'end-private' : 'end-public'}-${seat}`, epoch: 0, action: { type: 'chat.end', stage: privatePhase ? 'private' : 'public' } }, now).ok)
+    assert(room.command(seat, { requestId: `skip-poll-${seat}`, epoch: 0, action: { type: 'speech.skip' } }, now).ok)
+  }
+  assert.equal(room.view(1, now).day?.stage, 'free')
+  for (const seat of seats) {
+    assert(room.command(seat, { requestId: `end-public-${seat}`, epoch: 0, action: { type: 'chat.ready', stage: 'public', ready: true } }, now).ok)
   }
 }
 
@@ -113,9 +124,9 @@ test('开日私聊→公聊轮询→自由公聊；AI 20 秒、真人 120 秒，
   assert(room.command(1, { requestId: 'start', epoch: 0, action: { type: 'room.start' } }, now).ok)
   let view = room.view(1, now)
   assert.equal(view.day?.stage, 'private')
-  assert(room.command(1, { requestId: 'p1-end', epoch: 0, action: { type: 'chat.end', stage: 'private' } }, now).ok)
-  assert(room.command(2, { requestId: 'p2-end', epoch: 0, action: { type: 'chat.end', stage: 'private' } }, now).ok)
-  assert(room.command(3, { requestId: 'p3-end', epoch: 0, action: { type: 'chat.end', stage: 'private' } }, now).ok)
+  assert(room.command(1, { requestId: 'p1-end', epoch: 0, action: { type: 'chat.ready', stage: 'private', ready: true } }, now).ok)
+  assert(room.command(2, { requestId: 'p2-end', epoch: 0, action: { type: 'chat.ready', stage: 'private', ready: true } }, now).ok)
+  assert(room.command(3, { requestId: 'p3-end', epoch: 0, action: { type: 'chat.ready', stage: 'private', ready: true } }, now).ok)
   view = room.view(1, now)
   assert.equal(view.day?.stage, 'poll')
   assert.equal(view.day?.speechTurn?.deadline, now + humanTurnDuration)
@@ -176,7 +187,7 @@ test('私聊阶段所有 AI 同时有直发机会；1号挂住时恶魔和爪牙
   const second = room.aiView(3, now).agentConversation
   assert(first && second, '并发有界机会，不被1号发言串行垄断')
   assert(first.actions.some(action => action.type === 'chat.private' && action.seat === 1))
-  assert(first.actions.some(action => action.type === 'chat.end'))
+  assert(first.actions.some(action => action.type === 'chat.ready' && action.stage === 'private' && action.ready))
   assert(room.command(1, { requestId: 'dm-human', epoch: 0, action: { type: 'chat.private', seat: 2, text: '问二号' } }, now).ok)
   const kept = room.aiView(2, now).agentConversation
   assert(kept && kept.id === first.id, '消息到达不替换接收席已有机会')
@@ -261,7 +272,7 @@ test('本席 AI 未提交私聊机会时只释放本席机会，不冒充主动�
   assert(room.decisionFailed(1, { requestId: 'failed-1', epoch: 0, windowId: opp.id }, now).ok)
   const view = room.view(1, now)
   assert.equal(view.day?.stage, 'private')
-  assert(!view.events.some(event => event.kind === 'chat.end' && event.seat === 1))
+  assert(!view.events.some(event => event.kind === 'speech.skip' && event.seat === 1))
   assert(!room.decisionFailed(1, { requestId: 'foreign', epoch: 0, windowId: opp.id }, now).ok)
 })
 
@@ -381,7 +392,7 @@ test('未提交的规则裁定在自然终局后可原样重放，改名或改�
     { ok: false, requestId: 'failed-1', code: 'WRONG_PHASE' })
 })
 
-test('私聊机会用尽只结束阶段，不冒充主动结束，也不等到半点', () => {
+test('私聊机会用尽不提前切阶段：仍需全员准备或到半点硬截止', () => {
   const now = 1_000
   const { room } = atPrivate(now)
   const day = room.view(1, now).day!
@@ -397,11 +408,10 @@ test('私聊机会用尽只结束阶段，不冒充主动结束，也不等到�
     assert.equal(room.aiView(seat, now).agentConversation, undefined, '机会用尽后不再给入口')
   }
   const after = room.view(1, now)
-  assert.equal(after.day?.stage, 'poll', '全员机会用尽立即进入公聊轮询，不等到半点')
-  assert(now < day.publicStartsAt)
-  assert.deepEqual(after.day?.privateEnded, [], '机会用尽不记作主动结束')
-  assert.equal(after.events.some(event => event.kind === 'chat.end' && event.stage === 'private'), false)
-  assert(after.events.some(event => event.kind === 'day.poll'))
+  assert.equal(after.day?.stage, 'private', '机会用尽不能替代全桌准备')
+  assert.equal(after.day?.readyCount, 0, '自动发言不冒充准备')
+  assert.equal(now < day.publicStartsAt, true)
+  assert.equal(after.events.some(event => event.kind === 'day.poll'), false)
 })
 
 test('名额用尽后仍能接收私聊；慢席在途不阻塞其他席发送或更新自己的机会', () => {
@@ -436,7 +446,7 @@ test('名额用尽后仍能接收私聊；慢席在途不阻塞其他席发送�
   assert.equal(room.view(2, now).day?.stage, 'private')
 })
 
-test('自由公聊全员机会用尽立即开提名，不冒充主动结束也不等到总点', () => {
+test('自由公聊全员机会用尽不提前开提名：仍需全员准备或到总点硬截止', () => {
   const now = 1_000
   const { room } = atPrivate(now)
   const day = room.view(1, now).day!
@@ -456,9 +466,33 @@ test('自由公聊全员机会用尽立即开提名，不冒充主动结束也�
     }
   }
   const after = room.view(1, now)
-  assert.equal(after.day?.stage, 'nomination', '全员公聊机会用尽立即进入提名')
-  assert(now < day.discussionEndsAt)
-  assert.deepEqual(after.day?.publicEnded, [], '机会用尽不记作主动结束')
-  assert.equal(after.events.some(event => event.kind === 'chat.end' && event.stage === 'public'), false)
-  assert(after.events.some(event => event.kind === 'day.nomination'))
+  assert.equal(after.day?.stage, 'free', '机会用尽不能替代全桌准备')
+  assert.equal(after.day?.readyCount, 0, '自动发言不冒充准备')
+  assert.equal(now < day.discussionEndsAt, true)
+  assert.equal(after.events.some(event => event.kind === 'day.nomination'), false)
+})
+
+test('AI 准备后收到私信不自动撤回准备；沉默不冒充准备，来信仍可在原合法窗口内回复', () => {
+  const now = 1_000
+  const { room } = atPrivate(now)
+  assert(room.command(1, { requestId: 'ready-1', epoch: 0, action: { type: 'chat.ready', stage: 'private', ready: true } }, now).ok)
+  assert.equal(room.view(1, now).day?.selfReady, true)
+  // 准备后未提交新的对话机会：沉默只结束本席当前机会，不撤回准备。
+  assert(room.command(2, { requestId: 'dm-to-ready', epoch: 0, action: { type: 'chat.private', seat: 1, text: '准备后收到一条私信' } }, now).ok)
+  assert.equal(room.view(1, now).day?.selfReady, true, '收信不自动撤回本席准备')
+  const opportunity = room.aiView(1, now).agentConversation
+  assert(opportunity, '已准备席位收到合法私信仍有原阶段合法回复机会')
+  assert(opportunity.actions.some(action => action.type === 'chat.private' && action.seat === 2))
+  const reply = room.aiConversationCommand(1, { requestId: 'reply-to-ready', epoch: 0, opportunityId: opportunity.id,
+    action: { type: 'chat.private', seat: 2, text: '收到' } }, now)
+  assert(reply.ok)
+  assert.equal(room.view(1, now).day?.selfReady, false, '本席发言成功后自动撤回准备')
+  // 未提交报告不等于准备，后续合法来信任然会给机会。
+  const opp = room.aiView(1, now).agentConversation
+  assert(opp)
+  assert(room.decisionFailed(1, { requestId: 'failed-private', epoch: 0, windowId: opp.id }, now).ok)
+  assert.equal(room.view(1, now).day?.selfReady, false)
+  assert.equal(room.view(1, now).day?.readyCount, 0)
+  assert(room.command(2, { requestId: 'dm-again', epoch: 0, action: { type: 'chat.private', seat: 1, text: '再次来消息' } }, now).ok)
+  assert(room.aiView(1, now).agentConversation, '沉默/未提交后仍能接收并回复')
 })

@@ -69,6 +69,11 @@ function fakeRoom(viewer: RuleViewer, initialWindow?: RuleWindow, secret?: strin
   }
 }
 
+function userText(options: GenerateOptions): string {
+  return options.messages.filter(message => message.role === 'user').at(-1)?.content
+    .flatMap(block => block.type === 'text' ? [block.text] : []).join('\n') ?? ''
+}
+
 function playerWindow(): RuleWindow {
   return { id: 'player-window', expiresAt: Date.now() + 30000, actor: 2, candidates: [{ id: 'valid', label: '合法选项' }] }
 }
@@ -542,6 +547,7 @@ test('逐席发言使用当前机会并允许主动 skip，真实 day 与提名�
     assert.doesNotMatch(text, /"book":/, '轮询输入不再重复塞入规则书')
     assert.match(text, /只决定是否公布一条新的关键信息/)
     assert.match(text, /没有新信息就跳过/)
+    assert.match(text, /只跳过本次公聊轮询发言，不影响后面的自由公聊/)
 
   } finally {
     await runtime.close()
@@ -917,6 +923,93 @@ test('发言机会也携带材料策略；公开会话输入包含 day 与社交
 })
 
 
+test('阶段准备可正向和撤回，跳过当前轮询与准备分开，合法私信只在下一合法窗口增量送达且不打断会话', { timeout: 8000 }, async () => {
+  const now = Date.now()
+  const requests: GenerateOptions[] = []
+  let intent: 'ready' | 'withdraw' | 'skip' = 'ready'
+  const messages: TableEvent[] = [{ kind: 'chat.private', from: 1, to: 2, at: 1, text: '先听听你的结论。' }]
+  let conversation: AgentConversationOpportunity | undefined = {
+    id: 'private-ready', expiresAt: now + 30_000,
+    actions: [{ type: 'chat.private', seat: 1 }, { type: 'chat.ready', stage: 'private', ready: true }],
+  }
+  const sent: AgentConversationCommand[] = []
+  const port: RoomAgentPort = {
+    viewer: 2,
+    async read() {
+      return {
+        rule: { viewer: 2, epoch: 1, cursor: 0, events: [], windows: [] },
+        messages,
+        day: {
+          day: 1, stage: 'private', publicStartsAt: now + 60_000, discussionEndsAt: now + 120_000,
+          nominationsEndsAt: now + 120_000, remainingNominators: [1, 2], pendingExecution: null,
+        },
+        ...(conversation ? { conversation } : {}),
+      }
+    },
+    async submit(command) { return { ok: true, requestId: command.requestId, replayed: false } },
+    async submitConversation(command) { sent.push(command); return { ok: true, requestId: command.requestId, replayed: false } },
+  }
+  const runtime = await createDshRoomRuntime({
+    model: 'fixture',
+    adapter: new DshSyntheticAdapter(options => {
+      requests.push(options)
+      if (intent === 'ready') return { name: 'botc_chat', args: { choice: 'chat.ready:true' } }
+      if (intent === 'withdraw') return { name: 'botc_chat', args: { choice: 'chat.ready:false' } }
+      return { name: 'botc_chat', args: { choice: 'speech.skip' } }
+    }),
+  })
+  try {
+    const actor = runtime.bind({ port })
+    const sessionId = actor.sessionId
+    await actor.poll(); await actor.whenIdle()
+    assert.equal(requests.length, 1)
+    const first = userText(requests[0]!).split('\n')[0]!
+    assert.match(first, /chat\.ready:true/)
+    assert.match(first, /本席再次发言会自动撤回准备，收到来信不会撤回/)
+    assert.match(first, /本席沉默或本轮没有发言都不等于准备好/)
+    assert.equal(first.includes('chat.end'), false)
+    assert.deepEqual(sent.map(command => command.action), [{ type: 'chat.ready', stage: 'private', ready: true }])
+
+    // 合法私信已进入本席记录，但没有新机会时不额外唤醒模型；原 DSH 会话仍保持。
+    messages.push({ kind: 'chat.private', from: 1, to: 2, at: 2, text: '我补充一条新事实：昨晚我用了技能。' })
+    conversation = undefined
+    await actor.poll(); await actor.whenIdle()
+    assert.equal(requests.length, 1, '收到合法私信不强制逐条唤醒')
+    assert.equal(actor.sessionId, sessionId)
+
+    // 下一次合法窗口才看到新增私信；之前已送过的旧消息不重贴，可撤回原来的准备。
+    intent = 'withdraw'
+    conversation = {
+      id: 'private-reply', expiresAt: now + 30_000,
+      actions: [{ type: 'chat.private', seat: 1 }, { type: 'chat.ready', stage: 'private', ready: false }],
+    }
+    await actor.poll(); await actor.whenIdle()
+    assert.equal(requests.length, 2)
+    assert.equal(actor.sessionId, sessionId)
+    const latestUser = userText(requests[1]!)
+    assert.match(latestUser, /我补充一条新事实/)
+    assert.equal(latestUser.includes('先听听你的结论。'), false, '旧消息不重复追加')
+    assert.match(latestUser, /chat\.ready:false/)
+    assert.deepEqual(sent.map(command => command.action), [
+      { type: 'chat.ready', stage: 'private', ready: true },
+      { type: 'chat.ready', stage: 'private', ready: false },
+    ])
+
+    // 公聊轮询跳过只结束本次机会，不提交准备动作。
+    intent = 'skip'
+    conversation = { id: 'poll-skip', expiresAt: now + 30_000, actions: [{ type: 'chat.public' }, { type: 'speech.skip' }] }
+    await actor.poll(); await actor.whenIdle()
+    assert.equal(requests.length, 3)
+    assert.match(userText(requests[2]!), /跳过本次公聊轮询发言/)
+    assert.match(userText(requests[2]!), /不影响后面的自由公聊/)
+    assert.equal(userText(requests[2]!).includes('chat.ready'), false)
+    assert.deepEqual(sent.at(-1)?.action, { type: 'speech.skip' })
+    assert.equal(sent.length, 3)
+  } finally {
+    await runtime.close()
+  }
+})
+
 test('对话机会提示优先回话再结束私聊、公聊不重复已在公屏问过的问题，不增加任何权限或强迫行动', { timeout: 5000 }, async () => {
   const book = {
     format: 'table-book/1' as const, scriptName: '合成剧本', rulesVersion: 'fixture/1',
@@ -938,13 +1031,13 @@ test('对话机会提示优先回话再结束私聊、公聊不重复已在公�
   })
   room.setConversation({
     id: 'private-2', expiresAt: Date.now() + 30_000,
-    actions: [{ type: 'chat.private', seat: 3 }, { type: 'chat.private', seat: 1 }, { type: 'chat.end', stage: 'private' }],
+    actions: [{ type: 'chat.private', seat: 3 }, { type: 'chat.private', seat: 1 }, { type: 'chat.ready', stage: 'private', ready: true }],
   })
   const runtime = await createDshRoomRuntime({
     model: 'fixture',
     adapter: new DshSyntheticAdapter(options => {
       requests.push(options)
-      return { name: 'botc_chat', args: { choice: 'chat.end' } }
+      return { name: 'botc_chat', args: { choice: 'chat.ready:true' } }
     }),
   })
   try {
@@ -953,11 +1046,12 @@ test('对话机会提示优先回话再结束私聊、公聊不重复已在公�
     await actor.whenIdle()
     const privateText = requests[0]!.messages.flatMap(message => message.content)
       .flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
-    assert.match(privateText, /有人向你提了具体问题或正在等你回话时，先答复对方再决定是否 chat\.end/)
-    assert.match(privateText, /chat\.end 只表示你不再主动发新私聊，之后仍能收信/)
-    // 仍是模型自主选择：提示不改变工具集合，不代选，不阻止合法 chat.end。
+    assert.match(privateText, /有人向你提了具体问题或正在等你回话时，先答复对方再决定是否准备进入下一阶段/)
+    assert.match(privateText, /chat\.ready:true/)
+    assert.match(privateText, /本席再次发言会自动撤回准备，收到来信不会撤回/)
+    // 仍是模型自主选择：提示不改变工具集合，不代选，不阻止合法准备。
     assert.deepEqual(requests[0]?.tools?.map(tool => tool.name).sort(), ['botc_chat', 'botc_view'])
-    assert.deepEqual(room.social.map(({ action }) => action), [{ type: 'chat.end', stage: 'private' }])
+    assert.deepEqual(room.social.map(({ action }) => action), [{ type: 'chat.ready', stage: 'private', ready: true }])
 
     const free = fakeRoom(2)
     free.setMaterials({
@@ -971,7 +1065,7 @@ test('对话机会提示优先回话再结束私聊、公聊不重复已在公�
       day: 1, stage: 'free', publicStartsAt: Date.now() - 60_000, discussionEndsAt: Date.now() + 120_000,
       nominationsEndsAt: Date.now() + 120_000, remainingNominators: [1, 2], pendingExecution: null,
     })
-    free.setConversation({ id: 'free-2', expiresAt: Date.now() + 30_000, actions: [{ type: 'chat.public' }, { type: 'chat.end', stage: 'public' }] })
+    free.setConversation({ id: 'free-2', expiresAt: Date.now() + 30_000, actions: [{ type: 'chat.public' }, { type: 'chat.ready', stage: 'public', ready: true }] })
     const freeRequests: GenerateOptions[] = []
     const freeRuntime = await createDshRoomRuntime({
       model: 'fixture',
@@ -987,6 +1081,7 @@ test('对话机会提示优先回话再结束私聊、公聊不重复已在公�
       const freeText = freeRequests[0]!.messages.flatMap(message => message.content)
         .flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
       assert.match(freeText, /同一问题已经有其他席位在公屏问过时，不要重复提问/)
+      assert.match(freeText, /可以追问还没答清楚的部分/)
       assert.deepEqual(freeRequests[0]?.tools?.map(tool => tool.name).sort(), ['botc_chat', 'botc_view'])
       assert.deepEqual(free.social.map(({ action }) => action), [{ type: 'chat.public', text: '我要补充一个别人没问的角度。' }])
     } finally {
@@ -1311,7 +1406,7 @@ test('陈述窗口选明确跳过候选沿用 rule.choose，其他席并行互�
 
 test('投票窗口提示只投/不投，附带本席可见的公开投票与跳过记录，且不暴露隐藏理由', { timeout: 5000 }, async () => {
   const player = fakeRoom(2, { id: 'ballot-2', actor: 2, expiresAt: Date.now() + 30_000, intent: 'ballot-intent',
-    ballotId: 'b-7', candidates: [{ id: '赞成', label: '赞成' }, { id: '反对', label: '反对' }] })
+    ballotId: 'b-7', candidates: [{ id: '赞成', label: '赞成' }, { id: '反对', label: '本次不投' }] })
   player.setMessages([
     { kind: 'chat.public', from: 1, at: 10, text: '我认为应当投票。' },
     { kind: 'nomination.skip', at: 11, day: 1, seat: 4 },
@@ -1336,14 +1431,16 @@ test('投票窗口提示只投/不投，附带本席可见的公开投票与跳�
     await actor.whenIdle()
     const text = JSON.stringify(requests[0]?.messages)
     assert.match(text, /对本次提名投票/)
-    assert.match(text, /“赞成”或“反对”/)
+    assert.match(text, /候选 id 固定为这两个/)
+    assert.match(text, /“反对”表示本次不投，只对本次提名不投，不消耗死票/)
+    assert.match(text, /没有全局放弃投票/)
     assert.match(text, /publicVoteHistory/)
     assert.match(text, /nomination/)
     assert.match(text, /ballot-result/)
     assert.match(text, /nomination\.skip/)
     assert.deepEqual(player.commands.map(({ action }) => action), [{
       type: 'rule.choose', windowId: 'ballot-2', candidateId: '反对',
-    }], '理由不随命令发服务器')
+    }], '界面显示本次不投时仍提交真实候选 ID 反对，理由不随命令发服务器')
     // 只提交交付给服务器的动作字段，没有 reason。
     assert.equal('reason' in (player.commands[0]!.action as object), false)
     assert.ok(developer.some(event => event.event === 'decision_reason' &&
@@ -1666,7 +1763,7 @@ test('私聊多席并发且同席串行：每家会话各自保留单聊说明�
     })
     room.setConversation({
       id: `private-${viewer}`, expiresAt: Date.now() + 20_000,
-      actions: [{ type: 'chat.private', seat: other }, { type: 'chat.end', stage: 'private' }],
+      actions: [{ type: 'chat.private', seat: other }, { type: 'chat.ready', stage: 'private', ready: true }],
     })
     room.setMessages([
       { kind: 'chat.private', from: other, to: viewer, at: 1, text: `给${viewer}号的私聊` },
@@ -1693,7 +1790,7 @@ test('私聊多席并发且同席串行：每家会话各自保留单聊说明�
       arrived += 1
       if (arrived === 2) firstArrived()
       await gate
-      return { name: 'botc_chat', args: { choice: 'chat.end' } }
+      return { name: 'botc_chat', args: { choice: 'chat.ready:true' } }
     }),
   })
   try {
@@ -1720,8 +1817,8 @@ test('私聊多席并发且同席串行：每家会话各自保留单聊说明�
     assert.doesNotMatch(oneText, /别人的私聊/)
     assert.match(twoText, /给2号的私聊/)
     assert.doesNotMatch(twoText, /别人的私聊/)
-    assert.deepEqual(first.social.map(command => command.action), [{ type: 'chat.end', stage: 'private' }])
-    assert.deepEqual(second.social.map(command => command.action), [{ type: 'chat.end', stage: 'private' }])
+    assert.deepEqual(first.social.map(command => command.action), [{ type: 'chat.ready', stage: 'private', ready: true }])
+    assert.deepEqual(second.social.map(command => command.action), [{ type: 'chat.ready', stage: 'private', ready: true }])
   } finally {
     release()
     await runtime.close()
@@ -1737,7 +1834,7 @@ test('阶段转换硬截止：旧私聊机会失效时立即取消挂起模型�
   })
   let conversationId = 'private-2'
   player.setConversation({ id: conversationId, expiresAt: Date.now() + 20_000,
-    actions: [{ type: 'chat.private', seat: 1 }, { type: 'chat.end', stage: 'private' }] })
+    actions: [{ type: 'chat.private', seat: 1 }, { type: 'chat.ready', stage: 'private', ready: true }] })
   let started = () => {}
   const firstStarted = new Promise<void>(resolve => { started = resolve })
   let cancelled = false
@@ -1826,7 +1923,7 @@ test('白天主动技能窗口带 dayPhase 与阶段提示，并与私聊对话�
     remainingNominators: [1, 2, 3], pendingExecution: null,
   })
   player.setConversation({ id: 'private-2', expiresAt: Date.now() + 20_000,
-    actions: [{ type: 'chat.private', seat: 1 }, { type: 'chat.end', stage: 'private' }] })
+    actions: [{ type: 'chat.private', seat: 1 }, { type: 'chat.ready', stage: 'private', ready: true }] })
   const requests: GenerateOptions[] = []
   const runtime = await createDshRoomRuntime({
     model: 'fixture',

@@ -1,5 +1,5 @@
 import type { Json, RuleAudience, RuleEvent, RuleViewer } from './rules.ts'
-import type { TableEvent, TableView } from './table.ts'
+import type { TableEvent, TableMember, TableView } from './table.ts'
 
 export type DeveloperContent = {
   kind: 'input' | 'assistant' | 'arguments' | 'result'
@@ -7,8 +7,11 @@ export type DeveloperContent = {
   truncated: boolean
 }
 
+/** 开发者观察里的会话身份：玩家/私密裁定之外，公开主持是独立主线。 */
+export type DeveloperActor = RuleViewer | 'publicHost'
+
 export interface DeveloperEvent {
-  actor: RuleViewer
+  actor: DeveloperActor
   at: string
   event: string
   decisionId: string
@@ -52,7 +55,7 @@ export type ModelUsageRecord = {
 })
 
 export interface DeveloperAgent {
-  actor: RuleViewer
+  actor: DeveloperActor
   events: DeveloperEvent[]
   discarded: number
 }
@@ -85,6 +88,8 @@ export interface DeveloperRoomView {
   roleNames?: Readonly<Record<string, string>>
   worker: 'waiting' | 'running' | 'stopped' | 'failed'
   agents: (DeveloperAgent & { active: boolean })[]
+  /** 本机开发者只读的房间成员快照，用于把座号显示成昵称。 */
+  members?: readonly TableMember[]
   grimoire: Json | null
   /**
    * 仅本机开发者模式：房间已确认的公私聊事件（含真人与 AI），按房间绝对游标排序。

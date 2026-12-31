@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { activeNomination, currentTallySeat, executedThisDay, newStoryDeliveries, openingBluffs, openingNotices, phaseClock, playerWindows, publicDeathSeats, publicTimeline, storyLines } from './present.ts'
+import { activeNomination, canSendPrivate, currentTallySeat, executedThisDay, executionNoticeText, finalResult, isPublicSpeechAllowed, newStoryDeliveries, nonVoteTaskOutcomes, openingBluffs, openingNotices, phaseClock, playerTurn, playerWindows, publicDeathSeats, publicTimeline, stageReadiness, storyActionText, storyLines, voteCandidateLabel, voteChoiceLabel } from './present.ts'
 import type { TableView } from '../../../packages/contracts/src/table.ts'
 import type { Json, RuleWindow } from '../../../packages/contracts/src/rules.ts'
 
@@ -233,7 +233,7 @@ test('阶段与权威剩余时间：展开对话期间仍能读到阶段，只�
   const ended = base({ phase: 'ended', day, rule: view.rule })
   assert.deepEqual(phaseClock(ended, [window], now), { label: '对局已结束', deadline: null, remainingMs: null })
   const gameOver = base({ day, rule: { ...view.rule!, events: [ev(1, 'phase', { phase: 'day', day: 2 }), ev(2, 'game-over', { winner: 'good' })] } })
-  assert.deepEqual(phaseClock(gameOver, [], now), { label: '对局已结束', deadline: null, remainingMs: null })
+  assert.deepEqual(phaseClock(gameOver, [], now), { label: '对局结束 · 善良阵营获胜', deadline: null, remainingMs: null })
   // 引擎确认实际处决后当天操作关闭，不再显示剩余时间。
   const executed = base({ day, rule: { ...view.rule!, events: [...view.rule!.events, ev(2, 'player-executed', { player: 3 })] } })
   assert.equal(phaseClock(executed, [window], now).remainingMs, null)
@@ -253,4 +253,75 @@ test('本席可见待办：意向窗缺少表决上下文时不隐藏，处决�
   assert.deepEqual(playerWindows(after), [], '处决公布后不再展示本席其他待办')
   const other = { ...view, rule: { ...view.rule!, windows: [{ ...intent, actor: 3 }] } }
   assert.deepEqual(playerWindows(other), [], '不属于本席的窗口不展示')
+})
+
+
+test('终局和处决文案按公开胜方显示，强制结束不计胜负，普通处决不冒充终局', () => {
+  const day = { day: 2, stage: 'nomination' as const, publicStartsAt: 1, discussionEndsAt: 2, nominationsEndsAt: 3, remainingNominators: [2], pendingExecution: null, dayOpen: true }
+  const good = base({ day, rule: { viewer: 2, epoch: 0, cursor: 2, windows: [], events: [ev(1, 'phase', { phase: 'day', day: 2 }), ev(2, 'game-over', { winner: 'good' })] } })
+  assert.deepEqual(finalResult(good), { title: '对局结束', result: '善良阵营获胜', winner: 'good', stopped: false })
+  assert.equal(phaseClock(good, [], 10).label, '对局结束 · 善良阵营获胜')
+  assert.equal(executionNoticeText(good), '已处决 · 善良阵营获胜')
+  const stopped = base({ phase: 'ended', rule: { viewer: 2, epoch: 0, cursor: 1, windows: [], events: [ev(1, 'game-stopped')] } })
+  assert.deepEqual(finalResult(stopped), { title: '对局已强制结束', result: '不计胜负', winner: null, stopped: true })
+  assert.equal(executionNoticeText(base({ day, rule: { viewer: 2, epoch: 0, cursor: 2, windows: [], events: [ev(1, 'phase', { phase: 'day', day: 2 }), ev(2, 'player-executed', { player: 3 })] } }), true), '已处决 · 即将入夜')
+  assert.equal(executionNoticeText(good, true), '已处决 · 善良阵营获胜')
+})
+
+test('准备状态只读人数和本席状态，可撤回且不阻止继续发言和私聊', () => {
+  const day = { day: 1, stage: 'private' as const, publicStartsAt: 100, discussionEndsAt: 200, nominationsEndsAt: 300, remainingNominators: [1], pendingExecution: null, readyCount: 1, readyTotal: 3, selfReady: true }
+  const v = base({ day })
+  assert.deepEqual(stageReadiness(v), { stage: 'private', ready: true, count: 1, total: 3, label: '可以进公聊', nextLabel: '公聊' })
+  assert.equal(canSendPrivate(v), true, '已准备仍可继续发私聊')
+  assert.equal(canSendPrivate({ ...v, day: { ...day, selfReady: false } }), true)
+  const free = { ...day, stage: 'free' as const, selfReady: true }
+  assert.equal(isPublicSpeechAllowed({ ...v, day: free }), true, '已准备仍可继续公聊')
+  assert.deepEqual(stageReadiness({ ...v, day: free }), { stage: 'public', ready: true, count: 1, total: 3, label: '可以进提名', nextLabel: '提名' })
+  const spectator = base({ viewer: 0, access: { role: 'spectator', seat: null, name: '旁观', isHost: false, canConfigure: false, canStart: false, canReady: false, canChatPublic: false, canChatPrivate: false, canAct: false }, day })
+  assert.equal(stageReadiness(spectator), null)
+  const { selfReady: _selfReady, ...withoutSelfReady } = day
+  assert.equal(stageReadiness({ ...v, day: withoutSelfReady }), null, '服务端未给本席准备状态时不提供准备按钮')
+  assert.deepEqual(stageReadiness(base({ day: { ...day, stage: 'nomination' }, rule: { viewer: 2, epoch: 0, cursor: 1, windows: [], events: [] } })), null)
+})
+
+test('轮到你入口覆盖本席规则窗口和公聊轮询，处决后与旁观者不提示', () => {
+  const window: RuleWindow = { id: 'reason', actor: 2, expiresAt: 50, intent: 'nomination-reason', input: 'speak', candidates: [{ id: '跳过陈述', label: '跳过陈述' }] }
+  const day = { day: 1, stage: 'nomination' as const, publicStartsAt: 1, discussionEndsAt: 2, nominationsEndsAt: 100, remainingNominators: [1, 2], pendingExecution: null }
+  const v = base({ day, rule: { viewer: 2, epoch: 0, cursor: 1, windows: [window], events: [] } })
+  assert.deepEqual(playerTurn(v, [window]), { kind: 'action', windowId: 'reason', title: '说明提名理由' })
+  const poll = base({ access: { ...base().access!, canChatPublic: true }, day: { ...day, stage: 'poll', speechTurn: { seat: 2, deadline: 100 } } })
+  assert.deepEqual(playerTurn(poll, []), { kind: 'speech', title: '公聊发言' })
+  const executed = base({ day, rule: { viewer: 2, epoch: 0, cursor: 2, windows: [window], events: [ev(1, 'player-executed', { player: 3 })] } })
+  assert.equal(playerTurn(executed, [window]), null)
+  assert.equal(playerTurn(base({ access: { role: 'spectator', seat: null, name: '旁观', isHost: false, canConfigure: false, canStart: false, canReady: false, canChatPublic: false, canChatPrivate: false, canAct: false }, day }), [window]), null)
+  const terminal = base({ day, rule: { viewer: 2, epoch: 0, cursor: 3, windows: [], events: [ev(1, 'phase', { phase: 'day', day: 1 }), ev(2, 'nomination', { actor: 1, target: 2 }), ev(3, 'game-over', { winner: 'evil' })] } })
+  assert.equal(playerTurn(terminal, [window]), null)
+})
+
+test('非投票待办只回看真实提交和超时，投票与空点击不混入结果', () => {
+  const vote: RuleWindow = { id: 'vote', actor: 2, expiresAt: 99, intent: 'ballot-intent', ballotId: 'b1', candidates: [{ id: '赞成', label: '赞成' }] }
+  const view = base({ rule: { viewer: 2, epoch: 0, cursor: 4, windows: [], events: [
+    { cursor: 1, data: { type: 'rule.choice', window: { id: 'w1', actor: 2, expiresAt: 99, input: 'choose', candidates: [{ id: '3', label: '3 号位' }] }, candidateId: '3', at: 11 } },
+    { cursor: 2, data: { type: 'rule.choice', window: { id: 'w2', actor: 2, expiresAt: 99, input: 'speak', candidates: [{ id: '跳过', label: '跳过' }] }, candidateId: null, at: 12 } },
+    { cursor: 3, data: { type: 'rule.choice', window: { id: 'w3', actor: 2, expiresAt: 99, intent: 'nomination-turn', candidates: [{ id: '1', label: '1 号位' }, { id: '跳过提名', label: '跳过提名' }] }, candidateId: '跳过提名', at: 13 } },
+    { cursor: 4, data: { type: 'rule.choice', window: vote, candidateId: '赞成', at: 14 } },
+  ] } })
+  assert.deepEqual(nonVoteTaskOutcomes(view).map(item => [item.status, item.text]), [
+    ['confirmed', '你已提交：3 号位'],
+    ['expired', '超时未提交'],
+    ['confirmed', '你选择本轮不提名'],
+  ])
+  assert(!nonVoteTaskOutcomes(view).some(item => item.text.includes('赞成')))
+})
+
+
+test('投票 UI 只把反对显示为本次不投，提交仍用原候选 ID，超时仍是超时', () => {
+  assert.equal(voteCandidateLabel({ id: '赞成', label: '赞成' }), '赞成')
+  assert.equal(voteCandidateLabel({ id: '反对', label: '反对' }), '本次不投')
+  assert.equal(voteChoiceLabel('反对'), '本次不投')
+  assert.equal(voteChoiceLabel('赞成'), '赞成')
+  const window: RuleWindow = { id: 'confirm', actor: 2, expiresAt: 99, intent: 'ballot-confirm', ballotId: 'b1', candidates: [{ id: '赞成', label: '赞成' }, { id: '反对', label: '反对' }] }
+  assert.equal(storyActionText({ type: 'rule.choice', window, candidateId: '反对', at: 1 }, base()), '你已确认投票：本次不投')
+  // 空候选是超时/未提交路径，不能被显示成本次不投。
+  assert.equal(storyActionText({ type: 'rule.choice', window, candidateId: null, at: 1 }, base()), null)
 })

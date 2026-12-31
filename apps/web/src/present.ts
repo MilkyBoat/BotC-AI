@@ -29,6 +29,15 @@ export function factionName(value: unknown) {
   return value === 'good' ? '善良阵营' : value === 'evil' ? '邪恶阵营' : null
 }
 
+/** 玩家 UI 的投票显示文案：引擎仍使用旧候选 ID「反对」，只改展示，不改提交内容。 */
+export function voteChoiceLabel(value: string): string {
+  return value === '反对' ? '本次不投' : value
+}
+
+export function voteCandidateLabel(candidate: { id: string; label: string }): string {
+  return candidate.id === '反对' ? voteChoiceLabel(candidate.id) : voteChoiceLabel(candidate.label)
+}
+
 const effectLabels: Record<string, string> = {
   'ability-answer': '技能回答', 'ability-question': '技能询问', 'adjudicated-message': '说书人消息',
   'day-start': '进入白天', 'evil-bluffs': '可诈称角色', 'game-over': '对局结束', 'game-stopped': '对局已强制结束',
@@ -441,7 +450,7 @@ export function storyLines(view: TableView): StoryLine[] {
     if (data.type === 'rule.choice') {
       if (data.window.actor !== rule.viewer) continue
       const text = storyActionText(data, view)
-      if (text) push({ id: `choice-${cursor}`, kind: 'action', text, at: 0, seq: cursor })
+      if (text) push({ id: `choice-${cursor}`, kind: 'action', text, at: data.at, seq: cursor })
       continue
     }
     if (data.type !== 'rule.effect') continue
@@ -474,11 +483,12 @@ export function storyActionText(event: Extract<RuleEvent, { type: 'rule.choice' 
   const picked = event.window.candidates.find(candidate => candidate.id === event.candidateId)
   const label = picked?.label ?? event.candidateId
   if (input === 'guess') return '你已跳过猜测'
-  if (intent === 'ballot-intent') return `你已提交表决意向：${label}（尚未确认）`
-  if (intent === 'ballot-confirm') return `你已确认投票：${label}`
+  if (intent === 'ballot-intent') return `你已提交表决意向：${voteChoiceLabel(label)}（尚未确认）`
+  if (intent === 'ballot-confirm') return `你已确认投票：${voteChoiceLabel(label)}`
   if (label.startsWith('跳过')) {
     if (intent === 'nomination-reason') return '你已跳过提名陈述'
     if (intent === 'nomination-response') return '你已跳过回应'
+    if (intent === 'nomination-turn') return '你选择本轮不提名'
     return `你已${label}`
   }
   if (intent === 'nomination-turn') return `你选择提名：${label}`
@@ -487,12 +497,12 @@ export function storyActionText(event: Extract<RuleEvent, { type: 'rule.choice' 
 
 export function phaseName(view: TableView): string {
   if (view.phase === 'lobby') return '等候开局'
-  if (view.phase === 'ended') return '对局已结束'
+  const final = finalResult(view)
+  if (final) return final.result ? `${final.title} · ${final.result}` : final.title
   const events = view.rule?.events ?? view.publicRule?.events ?? []
   const latest = events.findLast(({ data }) => data.type === 'rule.effect' &&
     (data.kind === 'phase' || data.kind === 'game-over' || data.kind === 'game-stopped'))?.data
   if (!latest || latest.type !== 'rule.effect') return '对局进行中'
-  if (latest.kind === 'game-over' || latest.kind === 'game-stopped') return '对局已结束'
   const d = fields(latest.data)
   const day = typeof d.day === 'number' && d.day > 0 ? `第 ${d.day} 天 · ` : ''
   if (d.phase === 'night') return typeof d.day === 'number' ? `第 ${d.day} 夜` : '夜晚'
@@ -526,6 +536,115 @@ export function publicDeathSeats(view: TableView): Set<number> {
   return dead
 }
 
+export interface FinalResult {
+  title: string
+  result: string | null
+  winner: 'good' | 'evil' | null
+  stopped: boolean
+}
+
+/** 只按公开的终局事件和房间阶段显示胜方；强制结束不计胜负，未收到事件时不推断赢家。 */
+export function finalResult(view: TableView): FinalResult | null {
+  const terminal = publicRuleEvents(view).findLast(({ data }) =>
+    data.type === 'rule.effect' && (data.kind === 'game-over' || data.kind === 'game-stopped'))
+  if (terminal?.data.type === 'rule.effect') {
+    if (terminal.data.kind === 'game-stopped') {
+      return { title: '对局已强制结束', result: '不计胜负', winner: null, stopped: true }
+    }
+    const winner = fields(terminal.data.data).winner
+    if (winner === 'good' || winner === 'evil') {
+      return { title: '对局结束', result: `${factionName(winner)}获胜`, winner, stopped: false }
+    }
+    return { title: '对局结束', result: null, winner: null, stopped: false }
+  }
+  if (view.phase === 'ended') return { title: '对局已结束', result: null, winner: null, stopped: false }
+  return null
+}
+
+/** 处决已经发生的公开提示；终局胜利不写成“即将入夜”。 */
+export function executionNoticeText(view: TableView, live = false): string {
+  const final = finalResult(view)
+  if (final) return final.result ? `已处决 · ${final.result}` : `已处决 · ${final.title}`
+  return live ? '已处决 · 即将入夜' : '已处决'
+}
+
+export interface PlayerTurn {
+  kind: 'action' | 'speech'
+  windowId?: string
+  title: string
+}
+
+function turnWindowTitle(window: RuleWindow): string {
+  if (window.prompt?.trim()) return window.prompt.trim()
+  if (window.intent === 'open-nominations') return '开启提名'
+  if (window.intent === 'nomination-reason') return '说明提名理由'
+  if (window.intent === 'nomination-response') return '回应提名'
+  if (window.intent === 'nomination-turn') return '选择是否提名'
+  if (window.intent === 'ballot-intent') return '提交投票意向'
+  if (window.intent === 'ballot-confirm') return '确认本席投票'
+  if (ruleWindowInput(window) === 'guess') return '完成技能猜测'
+  if (window.dayPhase === 'private' || window.dayPhase === 'public') return '处理白天技能'
+  return '处理说书人待办'
+}
+
+/** 当前可执行本席动作时的统一入口；不根据没有窗口推断不需要行动。 */
+export function playerTurn(view: TableView, windows: readonly RuleWindow[]): PlayerTurn | null {
+  if (view.phase !== 'playing' || view.day?.dayOpen === false || executedThisDay(view) || finalResult(view)) return null
+  const seat = view.access?.seat ?? (view.viewer > 0 ? view.viewer : null)
+  if (seat === null || view.access?.canAct === false) return null
+  if (windows.length) {
+    const window = windows[0]!
+    return { kind: 'action', windowId: window.id, title: turnWindowTitle(window) }
+  }
+  if (view.day?.stage === 'poll' && view.day.speechTurn?.seat === seat) {
+    return { kind: 'speech', title: '公聊发言' }
+  }
+  return null
+}
+
+export interface TaskOutcome {
+  key: string
+  title: string
+  status: 'confirmed' | 'expired' | 'rejected' | 'uncertain'
+  text: string
+  reason?: string
+  at: number | null
+}
+
+function outcomeWindowTitle(window: RuleWindow): string {
+  if (window.prompt?.trim()) return window.prompt.trim()
+  if (window.intent === 'nomination-reason') return '说明提名理由'
+  if (window.intent === 'nomination-response') return '回应提名'
+  if (window.intent === 'nomination-turn') return '选择是否提名'
+  if (window.intent === 'open-nominations') return '开启提名'
+  if (ruleWindowInput(window) === 'guess') return '技能猜测'
+  return '说书人待办'
+}
+
+/** 本席非投票待办的服务端结果：只收录已提交和超时未提交，点击与拒收尝试不写成成功。 */
+export function nonVoteTaskOutcomes(view: TableView): TaskOutcome[] {
+  const rule = ownRule(view)
+  if (!rule) return []
+  const out: TaskOutcome[] = []
+  for (const { cursor, data } of rule.events) {
+    if (data.type !== 'rule.choice') continue
+    if (data.window.actor !== rule.viewer) continue
+    if (data.window.intent === 'ballot-intent' || data.window.intent === 'ballot-confirm') continue
+    const timedOut = data.candidateId === null && !data.text && !data.guesses
+    const text = timedOut ? '超时未提交' : storyActionText(data, view)
+    if (!text) continue
+    out.push({
+      key: `choice-${cursor}`,
+      title: outcomeWindowTitle(data.window),
+      status: timedOut ? 'expired' : 'confirmed',
+      text,
+      ...(timedOut ? { reason: '超时或未提交' } : {}),
+      at: data.at,
+    })
+  }
+  return out.sort((a, b) => (a.at ?? 0) - (b.at ?? 0) || a.key.localeCompare(b.key))
+}
+
 /** 规则窗口回执的展示文本；与公共规则描述一致，不依赖具体角色名做裁定。 */
 export function ruleEventLine(event: RuleEvent, view: TableView): string {
   if (event.type === 'rule.choice') {
@@ -541,10 +660,11 @@ export function ruleEventLine(event: RuleEvent, view: TableView): string {
     if (typeof event.text === 'string' && event.text) return privateInput ? `已提交私下文本：${event.text}` : `已提交陈述：${event.text}`
     if (picked) {
       if (input === 'guess') return '已跳过猜测'
-      if (event.window.intent === 'ballot-intent') return `已提交公开意向：${picked.label}（不等于有效票）`
-      if (event.window.intent === 'ballot-confirm') return `已确认有效票：${picked.label}`
+      if (event.window.intent === 'ballot-intent') return `已提交公开意向：${voteCandidateLabel(picked)}（不等于有效票）`
+      if (event.window.intent === 'ballot-confirm') return `已确认有效票：${voteCandidateLabel(picked)}`
       if (event.window.intent === 'nomination-reason') return '已跳过提名理由陈述'
       if (event.window.intent === 'nomination-response') return '已跳过被提名者回应'
+      if (event.window.intent === 'nomination-turn' && (picked.id === '跳过提名' || picked.label.startsWith('跳过'))) return '选择本轮不提名'
       return `已提交：${picked.label}`
     }
     if (input === 'speak' || event.window.intent === 'nomination-reason' || event.window.intent === 'nomination-response') {
@@ -584,7 +704,7 @@ export function ruleEventLine(event: RuleEvent, view: TableView): string {
     if (event.kind === 'ballot-intent') {
       const seat = typeof d.seat === 'number' ? d.seat : typeof d.actor === 'number' ? d.actor as number : undefined
       const target = typeof d.target === 'number' ? d.target as number : undefined
-      if (seat !== undefined) return `${seatName(view, seat)} 公开意向${target === undefined ? '' : `：对 ${seatName(view, target)}`} ${String(d.choice ?? '')}（仅意向，未计票）`
+      if (seat !== undefined) return `${seatName(view, seat)} 公开意向${target === undefined ? '' : `：对 ${seatName(view, target)}`} ${voteChoiceLabel(String(d.choice ?? ''))}（仅意向，未计票）`
     }
     if (event.kind === 'ballot-confirm' || event.kind === 'ballot-confirmed') {
       const seat = typeof d.seat === 'number' ? d.seat : typeof d.actor === 'number' ? d.actor as number : undefined
@@ -593,7 +713,7 @@ export function ruleEventLine(event: RuleEvent, view: TableView): string {
         if (d.status === 'unsubmitted' || d.choice === null) {
           return `${seatName(view, seat)}${target === undefined ? '' : ` 对 ${seatName(view, target)}`} 的确认未提交`
         }
-        return `${seatName(view, seat)} 确认${target === undefined ? '' : `对 ${seatName(view, target)}`}的有效票：${String(d.choice ?? '')}`
+        return `${seatName(view, seat)} 确认${target === undefined ? '' : `对 ${seatName(view, target)}`}的有效票：${voteChoiceLabel(String(d.choice ?? ''))}`
       }
     }
     if (event.kind === 'ballot-result') {
@@ -655,11 +775,9 @@ export function isPublicSpeechAllowed(view: TableView): boolean {
     const seat = view.access?.seat ?? (view.viewer > 0 ? view.viewer : null)
     return seat !== null && view.day.speechTurn?.seat === seat
   }
-  if (view.day.stage === 'free') {
-    const seat = view.access?.seat ?? (view.viewer > 0 ? view.viewer : null)
-    return seat !== null && !(view.day.passed ?? []).includes(seat)
-  }
-  return false
+  // 准备只影响阶段是否提前切换，不关闭会话，也不禁止本席继续发言。
+  const seat = view.access?.seat ?? (view.viewer > 0 ? view.viewer : null)
+  return seat !== null && view.day.stage === 'free'
 }
 
 export function canSendPrivate(view: TableView): boolean {
@@ -668,7 +786,7 @@ export function canSendPrivate(view: TableView): boolean {
   const seat = view.access?.seat ?? (view.viewer > 0 ? view.viewer : null)
   if (seat === null) return false
   if (!view.day) return true
-  return view.day.stage === 'private' && !(view.day.passed ?? []).includes(seat)
+  return view.day.stage === 'private'
 }
 
 /** 各座位私聊是独立会话入口；能否发送由服务端 authority 与当前阶段共同决定。 */
@@ -678,13 +796,35 @@ export function privatePeers(view: TableView): number[] {
   return view.members.filter(member => member.seat !== seat).map(member => member.seat)
 }
 
-export function canEndStage(view: TableView): boolean {
-  if (view.phase !== 'playing' || !view.day) return false
+/** 当前可准备阶段的可撤回状态；只读取服务端下发的准备事实和人数。 */
+export interface StageReadiness {
+  stage: 'private' | 'public'
+  ready: boolean
+  count: number
+  total: number
+  label: string
+  nextLabel: string
+}
+
+export function stageReadiness(view: TableView): StageReadiness | null {
+  if (view.phase !== 'playing' || !view.day) return null
+  if (view.day.dayOpen === false || executedThisDay(view) || finalResult(view)) return null
   const seat = view.access?.seat ?? (view.viewer > 0 ? view.viewer : null)
-  if (seat === null) return false
-  const day = view.day
-  if (day.stage === 'private' || day.stage === 'poll' || day.stage === 'free') return !(day.passed ?? []).includes(seat)
-  return false
+  if (seat === null || view.access?.canAct === false) return null
+  const stage = view.day.stage
+  if (stage !== 'private' && stage !== 'free') return null
+  // 契约对未入席、旁观、非存活及不可准备阶段省略 selfReady；缺省时不提供准备按钮。
+  if (typeof view.day.selfReady !== 'boolean') return null
+  const privateStage = stage === 'private'
+  const count = view.day.readyCount ?? 0
+  return {
+    stage: privateStage ? 'private' : 'public',
+    ready: view.day.selfReady ?? false,
+    count,
+    total: view.day.readyTotal ?? view.members.length,
+    label: privateStage ? '可以进公聊' : '可以进提名',
+    nextLabel: privateStage ? '公聊' : '提名',
+  }
 }
 
 /** 当前阶段的可读名称与权威截止时间；不把本地计时当作服务端阶段推进。 */
@@ -701,7 +841,8 @@ function gameEndedByRule(view: TableView): boolean {
 
 function phaseStageLabel(view: TableView): string {
   if (view.phase === 'lobby') return '等候开局'
-  if (view.phase === 'ended' || gameEndedByRule(view) || phaseName(view) === '对局已结束') return '对局已结束'
+  const final = finalResult(view)
+  if (final) return final.result ? `${final.title} · ${final.result}` : final.title
   if (executedThisDay(view) || view.day?.dayOpen === false) return phaseName(view)
   const day = view.day
   if (day) {
@@ -716,7 +857,7 @@ function phaseStageLabel(view: TableView): string {
 /** 展开对话时仍要显示阶段与服务端下发的时间；不从票数、窗口有无或本地状态推断结束。 */
 export function phaseClock(view: TableView, windows: readonly RuleWindow[], now = Date.now()): PhaseClock {
   const label = phaseStageLabel(view)
-  if (view.phase !== 'playing' || view.day?.dayOpen === false || executedThisDay(view) || gameEndedByRule(view)) {
+  if (view.phase !== 'playing' || view.day?.dayOpen === false || executedThisDay(view) || gameEndedByRule(view) || finalResult(view)) {
     return { label, deadline: null, remainingMs: null }
   }
   // 本席有具体操作窗口时，以该窗口的服务端截止为准；没有时才显示当天阶段截止。

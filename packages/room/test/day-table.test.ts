@@ -66,7 +66,7 @@ test('开日直接私聊，私聊结束或中点自动轮询公聊，总点进�
   assert.equal(room.view(1, now).day?.stage, 'free', '轮询结束转自由公聊')
   assert.equal(room.command(2, { requestId: 'free-speak', epoch: 0, action: { type: 'chat.public', text: '自由结论' } }, now).ok, true)
   assert.equal(room.command(1, { requestId: 'free-private', epoch: 0, action: { type: 'chat.private', seat: 2, text: '不能私聊' } }, now).ok, false)
-  assert.equal(room.command(1, { requestId: 'free-end', epoch: 0, action: { type: 'chat.end', stage: 'public' } }, now).ok, true)
+  assert.equal(room.command(1, { requestId: 'free-end', epoch: 0, action: { type: 'chat.ready', stage: 'public', ready: true } }, now).ok, true)
   assert.equal(room.view(3, now).day?.stage, 'free')
   tick(view.day!.discussionEndsAt - 1)
   assert.equal(room.view(1, now).day?.stage, 'free')
@@ -83,23 +83,34 @@ test('开日直接私聊，私聊结束或中点自动轮询公聊，总点进�
   assert.deepEqual(room.view(3, now).day?.remainingNominators, [2, 3])
 })
 
-test('全员分别结束私聊切公聊，全员分别结束公聊切提名，名单互不继承', () => {
+test('全员分别准备私聊切公聊、全员分别准备公聊切提名，准备计数互不继承且不公开席位', () => {
   let now = 10_000
-  const room = new TableRoom('ABCDEF', '提前结束', profile())
+  const room = new TableRoom('ABCDEF', '提前准备', profile())
   assert(room.startAllAi(now))
-  for (const seat of [1, 2, 3]) {
-    assert(room.command(seat, { requestId: `private-end-${seat}`, epoch: 0, action: { type: 'chat.end', stage: 'private' } }, now).ok)
+  assert(room.command(1, { requestId: 'private-ready-1', epoch: 0, action: { type: 'chat.ready', stage: 'private', ready: true } }, now).ok)
+  assert.equal(room.view(2, now).day?.stage, 'private')
+  assert.equal(room.view(2, now).day?.readyCount, 1)
+  assert.equal(room.view(2, now).day?.readyTotal, 3)
+  assert.equal(room.view(2, now).day?.selfReady, false)
+  assert.equal(room.view(1, now).day?.selfReady, true)
+  const serializedOther = JSON.stringify(room.view(2, now))
+  assert.equal(serializedOther.includes('privateReady'), false, '不向其他席位投影准备名单')
+  for (const seat of [2, 3]) {
+    assert(room.command(seat, { requestId: `private-end-${seat}`, epoch: 0, action: { type: 'chat.ready', stage: 'private', ready: true } }, now).ok)
   }
   let view = room.view(1, now)
   assert.equal(view.day?.stage, 'poll')
-  assert.deepEqual(view.day?.privateEnded, [1, 2, 3])
-  assert.deepEqual(view.day?.passed, [], '公聊不继承私聊结束名单')
+  assert.equal(view.day?.selfReady, undefined, '公聊轮询没有阶段准备')
+  for (const seat of [1, 2, 3]) {
+    assert(room.command(seat, { requestId: `poll-skip-${seat}`, epoch: 0, action: { type: 'speech.skip' } }, now).ok)
+  }
+  assert.equal(room.view(1, now).day?.stage, 'free')
   for (const seat of [2, 1, 3]) {
-    assert(room.command(seat, { requestId: `public-end-${seat}`, epoch: 0, action: { type: 'chat.end', stage: 'public' } }, now).ok)
+    assert(room.command(seat, { requestId: `public-end-${seat}`, epoch: 0, action: { type: 'chat.ready', stage: 'public', ready: true } }, now).ok)
   }
   view = room.view(1, now)
   assert.equal(view.day?.stage, 'nomination')
-  assert.deepEqual(view.day?.publicEnded, [1, 2, 3])
+  assert.equal(view.day?.readyCount, undefined)
   assert.equal(room.command(1, { requestId: 'nom-early', epoch: 0, action: { type: 'speech.skip' } }, now).ok, false)
 })
 
@@ -107,9 +118,10 @@ test('提名双方窗口各30秒，投票窗口保持原时长', () => {
   let now = 1_000
   const room = new TableRoom('ABCDEF', '提名窗口', profile())
   assert(room.startAllAi(now))
-  // 快速跳过私聊/公聊轮询直接进提名。
-  for (const seat of [1, 2, 3]) assert(room.command(seat, { requestId: `p-${seat}`, epoch: 0, action: { type: 'chat.end', stage: 'private' } }, now).ok)
-  for (const seat of [1, 2, 3]) assert(room.command(seat, { requestId: `q-${seat}`, epoch: 0, action: { type: 'chat.end', stage: 'public' } }, now).ok)
+  // 快速走完私聊准备、公聊轮询跳过、自由公聊准备，直接进提名。
+  for (const seat of [1, 2, 3]) assert(room.command(seat, { requestId: `p-${seat}`, epoch: 0, action: { type: 'chat.ready', stage: 'private', ready: true } }, now).ok)
+  for (const seat of [1, 2, 3]) assert(room.command(seat, { requestId: `skip-${seat}`, epoch: 0, action: { type: 'speech.skip' } }, now).ok)
+  for (const seat of [1, 2, 3]) assert(room.command(seat, { requestId: `q-${seat}`, epoch: 0, action: { type: 'chat.ready', stage: 'public', ready: true } }, now).ok)
   assert.equal(room.view(1, now).day?.stage, 'nomination')
   const first = room.view(1, now).rule!.windows[0]!
   assert(room.command(1, { requestId: 'nom', epoch: 0, action: { type: 'rule.choose', windowId: first.id, candidateId: '2' } }, now).ok)
@@ -191,25 +203,32 @@ test('进入提名后的提名/陈述/投票窗口超过开日讨论截止仍合
 })
 
 
-test('阶段绑定：旧私聊 chat.end 在半公聊后会拒绝且不写 publicEnded；真人显式结束后不能继续说话', () => {
+test('阶段绑定与撤回：私聊准备不关闭会话，发送自动撤回，错误阶段与错误席位拒绝且不计数', () => {
   let now = 10_000
-  const room = new TableRoom('ABCDEF', '阶段绑定', profile())
+  const room = new TableRoom('ABCDEF', '阶段绑定', profile(), true)
   assert(room.startAllAi(now))
-  const human = room.join('真人') // seat 4? profile only seats 1-3, join before start? we joined after start returns null
-  assert.equal(human, null, '开局后不能加入')
+  assert.equal(room.join('真人'), null, '开局后不能加入')
   const day = room.view(1, now).day!
-  // AI opportunity ends private; fake human-like direct command 1 at private and test explicit ended guard through commands
-  assert(room.command(1, { requestId: 'end-private', epoch: 0, action: { type: 'chat.end', stage: 'private' } }, now).ok)
-  assert.equal(room.command(1, { requestId: 'after-end-dm', epoch: 0, action: { type: 'chat.private', seat: 2, text: '结束后不能再发' } }, now).ok, false)
-  assert.equal(room.command(1, { requestId: 'old-end-public-wrong-phase', epoch: 0, action: { type: 'chat.end', stage: 'public' } }, now).ok, false)
+  assert(room.command(1, { requestId: 'ready-private-1', epoch: 0, action: { type: 'chat.ready', stage: 'private', ready: true } }, now).ok)
+  assert.equal(room.view(1, now).day?.selfReady, true)
+  assert.equal(room.view(1, now).day?.readyCount, 1)
+  assert.equal(room.command(1, { requestId: 'old-ready-public', epoch: 0, action: { type: 'chat.ready', stage: 'public', ready: true } }, now).ok, false)
+  // 准备不关闭会话，仍可发送私聊；发送成功后自动撤回准备。
+  assert.equal(room.command(1, { requestId: 'dm-after-ready', epoch: 0, action: { type: 'chat.private', seat: 2, text: '准备后仍可发送' } }, now).ok, true)
+  assert.equal(room.view(1, now).day?.selfReady, false)
+  assert.equal(room.view(1, now).day?.readyCount, 0)
+  assert(room.command(1, { requestId: 'withdraw-again', epoch: 0, action: { type: 'chat.ready', stage: 'private', ready: false } }, now).ok)
+  assert.equal(room.view(1, now).day?.readyCount, 0)
+  // 非法请求不会改写准备状态。
+  assert.equal(room.command(1, { requestId: 'ready-self-invalid', epoch: 0, action: { type: 'chat.ready', stage: 'private', ready: true } }, now).ok, true)
+  assert.equal(room.command(2, { requestId: 'ready-wrong-stage', epoch: 0, action: { type: 'chat.ready', stage: 'public', ready: true } }, now).ok, false)
+  assert.equal(room.view(1, now).day?.readyCount, 1)
+  assert(room.command(1, { requestId: 'withdraw-final', epoch: 0, action: { type: 'chat.ready', stage: 'private', ready: false } }, now).ok)
   now = day.publicStartsAt
   room.tick(now)
   assert.equal(room.view(1, now).day?.stage, 'poll')
-  // 旧私聊结束请求（携带 private 阶段）跨过半后，不能再写成公聊结束
-  now += 1
-  assert.equal(room.command(2, { requestId: 'old-private-end', epoch: 0, action: { type: 'chat.end', stage: 'private' } }, now).ok, false)
-  assert.deepEqual(room.view(1, now).day?.publicEnded, [])
-  assert.deepEqual(room.view(1, now).day?.privateEnded, [1])
+  assert.equal(room.command(2, { requestId: 'stale-private-ready', epoch: 0, action: { type: 'chat.ready', stage: 'private', ready: true } }, now).ok, false)
+  assert.equal(room.view(1, now).day?.readyCount, undefined)
 })
 
 test('聊天窗口到半点/总点夹紧，到点后旧机会过期且不能继续提交', () => {
@@ -227,6 +246,65 @@ test('聊天窗口到半点/总点夹紧，到点后旧机会过期且不能继�
   assert.equal(room.aiConversationCommand(1, { requestId: 'expired-private', epoch: 0, opportunityId: expiredPrivate.id, action: { type: 'chat.private', seat: 2, text: '过点' } }, now).ok, false)
 })
 
+test('准备状态只向本人投影；其他席位、旁观者和公开主持只能看到人数，unknown chat.end 被拒', () => {
+  let now = 10_000
+  const room = new TableRoom('ABCDEF', '准备隔离', profile())
+  assert(room.startAllAi(now))
+  const otherBefore = room.view(2, now)
+  assert(room.command(1, { requestId: 'ready-private-1', epoch: 0, action: { type: 'chat.ready', stage: 'private', ready: true } }, now).ok)
+  const own = room.view(1, now)
+  const other = room.view(2, now)
+  const host = room.hostView(now)
+  // 只比较有席位的普通视图和公开视图；准备不发公开事件，不暴露准备名单字段。
+  assert.equal(own.day?.selfReady, true)
+  assert.equal(own.day?.readyCount, 1)
+  assert.equal(own.day?.readyTotal, 3)
+  assert.equal(other.day?.selfReady, false)
+  assert.equal(other.day?.readyCount, 1)
+  assert.equal(other.day?.readyTotal, 3)
+  assert.deepEqual(other.events, otherBefore.events, '准备动作不生成带席位号的公开事件')
+  assert.equal('selfReady' in (host.day ?? {}), false, '未入席房主不获得本席准备标记')
+  assert.equal('privateReadySeats' in (other.day ?? {}), false)
+  assert.equal('privateEnded' in (other.day ?? {}), false)
+  assert.equal(JSON.stringify(host).includes('selfReady'), false)
+  assert.equal(JSON.stringify(room.publicHostView(now)).includes('selfReady'), false)
+  // 同一房间不再接受旧的阶段结束动作，也不能提交错误的准备字段。
+  assert.equal(room.command(1, { requestId: 'old-end', epoch: 0, action: { type: 'chat.end', stage: 'private' } }, now).ok, false)
+  assert.equal(room.command(1, { requestId: 'bad-ready', epoch: 0, action: { type: 'chat.ready', stage: 'private' } }, now).ok, false)
+  assert.equal(room.command(1, { requestId: 'bad-stage', epoch: 0, action: { type: 'chat.ready', stage: 'public', ready: true } }, now).ok, false)
+  assert.equal(room.view(1, now).day?.readyCount, 1)
+})
+
+test('自由公聊：本席准备后仍可发言，发送自动撤回；收信不撤回准备且不暴露准备席', () => {
+  let now = 10_000
+  const room = new TableRoom('ABCDEF', '公聊准备', profile())
+  assert(room.startAllAi(now))
+  for (const seat of [1, 2, 3]) {
+    assert(room.command(seat, { requestId: `p-${seat}`, epoch: 0, action: { type: 'chat.ready', stage: 'private', ready: true } }, now).ok)
+  }
+  for (const seat of [1, 2, 3]) {
+    assert(room.command(seat, { requestId: `s-${seat}`, epoch: 0, action: { type: 'speech.skip' } }, now).ok)
+  }
+  assert.equal(room.view(1, now).day?.stage, 'free')
+  assert(room.command(1, { requestId: 'free-ready-1', epoch: 0, action: { type: 'chat.ready', stage: 'public', ready: true } }, now).ok)
+  const before = room.view(1, now)
+  assert.equal(before.day?.selfReady, true)
+  assert.equal(room.view(3, now).day?.selfReady, false)
+  assert.equal(room.view(3, now).day?.readyCount, 1)
+  // 其他席发一封公聊，不撤回1号准备。
+  assert(room.command(2, { requestId: 'free-msg-2', epoch: 0, action: { type: 'chat.public', text: '公聊消息' } }, now).ok)
+  assert.equal(room.view(1, now).day?.selfReady, true)
+  assert.equal(room.view(2, now).day?.selfReady, false)
+  const events = room.view(3, now).events
+  assert(events.some(event => event.kind === 'chat.public' && event.from === 2 && event.text === '公聊消息'))
+  assert.equal(JSON.stringify(events).includes('chat.ready'), false)
+  // 1号准备状态下仍能发言，发送成功后自动撤回准备；3号从未准备。
+  assert(room.command(1, { requestId: 'free-msg-1', epoch: 0, action: { type: 'chat.public', text: '我继续说' } }, now).ok)
+  assert.equal(room.view(1, now).day?.selfReady, false)
+  assert.equal(room.view(1, now).day?.readyCount, 0)
+  assert.equal(room.view(3, now).day?.readyCount, 0)
+})
+
 test('旧请求在半点后、总点后以及阶段已结束的真人发言权限一致拒绝', () => {
   let now = 3_000
   const room = new TableRoom('ABCDEF', '旧请求', profile())
@@ -236,9 +314,9 @@ test('旧请求在半点后、总点后以及阶段已结束的真人发言权�
   now = day.publicStartsAt
   room.tick(now)
   assert.equal(room.command(2, { requestId: 'not-turn', epoch: 0, action: { type: 'chat.public', text: '抢话' } }, now).ok, false)
-  // 1 号显式结束公聊后不能再发公聊，且推进到 2 号
-  assert(room.command(1, { requestId: 'end-poll-1', epoch: 0, action: { type: 'chat.end', stage: 'public' } }, now).ok)
-  assert.equal(room.command(1, { requestId: 'after-end-public', epoch: 0, action: { type: 'chat.public', text: '结束后不能再说' } }, now).ok, false)
+  // 轮询阶段不能发阶段准备；1 号跳过后轮到 2 号。
+  assert.equal(room.command(1, { requestId: 'poll-ready', epoch: 0, action: { type: 'chat.ready', stage: 'public', ready: true } }, now).ok, false)
+  assert.equal(room.command(1, { requestId: 'skip-poll-1', epoch: 0, action: { type: 'speech.skip' } }, now).ok, true)
   assert.equal(room.view(1, now).day?.speechTurn?.seat, 2)
   now = day.discussionEndsAt
   room.tick(now)
@@ -377,23 +455,28 @@ test('艺术家的问题和回答只送本人及私密主持，切公聊后不�
   assert(nomination.rule!.windows.some(item => item.intent === 'nomination-turn' && item.expiresAt > discussionEndsAt))
 })
 
-test('结束私聊只表示不再主动发起：别人仍能发来私聊，发送方列表含已结束席位，接收方不再获得发送机会', () => {
+test('已准备席位仍可收信和继续发送；发送只撤回自己的准备，收信不撤回任何人的准备', () => {
   let now = 10_000
   const room = new TableRoom('ABCDEF', '私聊收件', profile(), true)
   assert(room.startAllAi(now))
-  const firstOpp = room.aiView(1, now).agentConversation!
-  assert(firstOpp.actions.some(action => action.type === 'chat.private' && action.seat === 2))
-  assert(room.command(2, { requestId: 'end-private-2', epoch: 0, action: { type: 'chat.end', stage: 'private' } }, now).ok)
-  assert.deepEqual(room.view(1, now).day?.privateEnded, [2])
-  // 2号结束后不能再主动发
-  assert.equal(room.command(2, { requestId: 'send-after-end', epoch: 0, action: { type: 'chat.private', seat: 1, text: '不再主动' } }, now).ok, false)
-  // 1号仍可直接发给已结束私聊的2号，到达2号视图，不因此给2号新发送机会
-  assert(room.command(1, { requestId: 'send-to-ended', epoch: 0, action: { type: 'chat.private', seat: 2, text: '仍可收信' } }, now).ok)
-  assert(room.view(2, now).events.some(event => event.kind === 'chat.private' && event.from === 1 && event.text === '仍可收信'))
-  assert.equal(room.aiView(2, now).agentConversation, undefined, '已结束席位仍可收信但不重新获得发送机会')
-  // 1号自己的私聊机会里仍列出2号作为收信人
-  const oneOpp = room.aiView(1, now).agentConversation
-  assert(oneOpp?.actions.some(action => action.type === 'chat.private' && action.seat === 2))
+  assert(room.command(1, { requestId: 'ready-1', epoch: 0, action: { type: 'chat.ready', stage: 'private', ready: true } }, now).ok)
+  assert(room.command(2, { requestId: 'ready-2', epoch: 0, action: { type: 'chat.ready', stage: 'private', ready: true } }, now).ok)
+  assert.equal(room.view(3, now).day?.readyCount, 2)
+  // 3号给1号发私信不撤回1号或2号的准备。
+  assert(room.command(3, { requestId: 'send-to-ready', epoch: 0, action: { type: 'chat.private', seat: 1, text: '你准备好也仍可看这条' } }, now).ok)
+  assert.equal(room.view(1, now).day?.selfReady, true)
+  assert.equal(room.view(2, now).day?.selfReady, true)
+  assert.equal(room.view(3, now).day?.selfReady, false)
+  assert(room.view(1, now).events.some(event => event.kind === 'chat.private' && event.from === 3 && event.text === '你准备好也仍可看这条'))
+  // 1号准备状态下仍有合法私聊机会并可发送；发送后仅1号自动撤回准备。
+  const answer = room.aiView(1, now).agentConversation
+  assert(answer, '已准备席位仍可保留/继续合法发送机会')
+  assert.equal(answer.actions.some(action => action.type === 'chat.private' && action.seat === 3), true)
+  assert(room.aiConversationCommand(1, { requestId: 'answer-after-ready', epoch: 0, opportunityId: answer.id,
+    action: { type: 'chat.private', seat: 3, text: '收到并回复' } }, now).ok)
+  assert.equal(room.view(1, now).day?.selfReady, false)
+  assert.equal(room.view(2, now).day?.selfReady, true)
+  assert.equal(room.view(3, now).day?.readyCount, 1)
 })
 
 test('阶段硬截止：到半点仍在私聊的机会立即失效，模型提交旧动作被拒；新阶段公聊机会不受旧请求拖累', () => {

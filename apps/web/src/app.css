@@ -180,3 +180,31 @@
 .chat-phase .cp-time{flex:none;color:#f6dca6;font-weight:700;letter-spacing:.02em}
 @media(max-width:760px){.chat-head{gap:5px}.chat-phase{font-size:10px;gap:4px;padding:2px 6px}.chat-phase .cp-lbl{max-width:9.5em}}
 @media(max-width:560px){.chat-phase .cp-lbl{max-width:5.5em}}
+
+
+/* 阶段准备、轮到你提醒与终局：沿用纸牌、暗木与暖金。 */
+.pc-ready{font-size:11.5px;color:#c8b08a;letter-spacing:.03em;white-space:nowrap}
+.pc-final-card{display:flex;flex-direction:column;align-items:center;gap:5px;padding:12px 22px 13px;border:1px solid rgba(201,162,102,.62);border-radius:8px;background:linear-gradient(180deg,rgba(34,24,18,.94),rgba(15,11,9,.96));box-shadow:0 14px 36px rgba(0,0,0,.62),inset 0 0 0 1px rgba(255,232,190,.04);text-align:center}
+.pc-final-title{font-size:12px;letter-spacing:.14em;color:#d4bc93}
+.pc-final-result{font-size:22px;line-height:1.2;letter-spacing:.06em;color:#f5d798;text-shadow:0 1px 8px rgba(226,169,90,.25)}
+.pc-final-result.good{color:#a9c9cf}.pc-final-result.evil{color:#e19b84}.pc-final-result.stopped{color:#c8b8a0}
+.pc-final-note{font-size:11px;color:#bda987}
+.pc-final{font-size:16px;letter-spacing:.08em;color:#f3d798;text-shadow:0 1px 6px rgba(0,0,0,.7)}
+.your-turn{position:fixed;left:50%;top:46px;z-index:44;transform:translateX(-50%);display:flex;align-items:center;gap:7px;min-width:0;max-width:min(320px,calc(100vw - 120px));padding:6px 11px 6px 8px;border:1px solid rgba(232,190,126,.84);border-radius:20px;background:linear-gradient(180deg,rgba(91,56,34,.97),rgba(46,29,19,.98));color:#f7e5c2;box-shadow:0 6px 18px rgba(0,0,0,.58),0 0 16px rgba(228,173,96,.2);cursor:pointer;font-family:var(--font);pointer-events:auto;text-align:left}
+.your-turn:hover,.your-turn:focus-visible{border-color:#f3d39a;color:#fff3d8;outline:none}
+.yt-mark{flex:0 0 20px;width:20px;height:20px;border-radius:50%;display:grid;place-items:center;background:#8b3d31;border:1px solid rgba(255,216,170,.65);color:#fff1d6;font:700 13px/1 Georgia,serif}
+.yt-text{display:flex;align-items:baseline;gap:6px;min-width:0;font-size:12px;letter-spacing:.06em}
+.yt-text b{flex:none;color:#f7d69f}.yt-text span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#ead7b5}
+.yt-go{flex:none;color:#eac489;font-size:16px;line-height:1}
+.chat-turn-hint{flex:none;max-width:12em;padding:2px 8px;border:1px solid rgba(232,190,126,.66);border-radius:10px;color:#f7d69f;font-size:11px;letter-spacing:.04em;background:rgba(91,56,34,.65);cursor:pointer;font-family:var(--font);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chat-turn-hint:hover,.chat-turn-hint:focus-visible{border-color:#f0c889;color:#fff0cd;outline:none}
+.stt-tab.with-turn{border-color:rgba(232,190,126,.9);box-shadow:0 8px 24px rgba(0,0,0,.55),0 0 16px rgba(228,173,96,.22)}
+.task-outcome{display:flex;align-items:flex-start;gap:6px;padding:3px 0}
+.task-outcome+.task-outcome{border-top:1px solid rgba(196,158,98,.16)}
+.task-outcome .to-mark{flex:0 0 16px;width:16px;height:16px;border-radius:50%;display:grid;place-items:center;font-size:10px;line-height:1;margin-top:1px;background:rgba(104,122,84,.35);border:1px solid rgba(170,190,152,.55);color:#dce8cc}
+.task-outcome.expired .to-mark,.task-outcome.rejected .to-mark,.task-outcome.uncertain .to-mark{background:rgba(122,55,45,.38);border-color:rgba(209,145,122,.6);color:#f4d4c4}
+.task-outcome .to-body{display:flex;flex-direction:column;min-width:0;gap:1px}
+.task-outcome .to-body b{font-size:11.5px;font-weight:400;color:#e9c997;letter-spacing:.04em}
+.task-outcome .to-body span{font-size:12px;line-height:1.4;color:#f0e2c8;overflow-wrap:anywhere}
+.task-outcome.expired .to-body span,.task-outcome.rejected .to-body span,.task-outcome.uncertain .to-body span{color:#e2c5ad}
+@media(max-width:760px){.your-turn{top:40px;max-width:calc(100vw - 28px)}.pc-ready{font-size:10.5px}.pc-final-result{font-size:18px}}

@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import type { ChildProcess } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
-import type { ModelUsageRecord } from '../../../packages/contracts/src/developer.ts'
+import type { DeveloperEvent, ModelUsageRecord } from '../../../packages/contracts/src/developer.ts'
 import type { DeveloperRooms } from './developer-room.ts'
 
 const dshWorker = fileURLToPath(new URL('../../agent-worker/src/dsh-main.ts', import.meta.url))
@@ -91,14 +91,17 @@ export function createLocalTrial({ host, port, env = process.env, workerPath = d
     map: Map<string, ChildProcess>, roomId: string, args: string[], workerEnv: NodeJS.ProcessEnv, report: boolean,
   ) {
     const worker = spawn(process.execPath, args, {
-      env: workerEnv, stdio: report || onModelUsage ? ['ignore', 'ignore', 'ignore', 'ipc'] : 'ignore',
+      env: workerEnv, stdio: report || onModelUsage || developer ? ['ignore', 'ignore', 'ignore', 'ipc'] : 'ignore',
     })
     map.set(roomId, worker)
-    if (report && developer || onModelUsage) worker.on('message', message => {
+    if (developer || onModelUsage) worker.on('message', message => {
       // 房号由启动子进程的父进程绑定，不接受子进程自行指定房号。
-      if (onModelUsage && message && typeof message === 'object' && 'type' in message && message.type === 'botc-model-usage' &&
-        'record' in message) onModelUsage(roomId, usageFields(message.record as ModelUsageRecord))
-      else if (report) developer?.record(roomId, message)
+      if (message && typeof message === 'object' && 'type' in message && message.type === 'botc-model-usage' &&
+          'record' in message) {
+        const record = usageFields(message.record as ModelUsageRecord)
+        if (developer) developer.recordUsage(roomId, record)
+        onModelUsage?.(roomId, record)
+      } else if (developer) developer.record(roomId, message)
     })
     if (report && developer) {
       worker.once('spawn', () => {

@@ -48,9 +48,8 @@ type DayState = {
   publicStartsAt: number
   discussionEndsAt: number
   nominationsEndsAt: number
-  passed: Set<number>
-  privateEnded: Set<number>
-  publicEnded: Set<number>
+  privateReady: Set<number>
+  publicReady: Set<number>
   skipped: Set<number>
   acted: Set<number>
   pendingExecution: number | null
@@ -410,7 +409,6 @@ export class TableRoom {
     }
     if (!this.#day) this.#syncDay(now)
     if (this.#catchUpDay(now)) changed = true
-    if (this.#finishStageIfNoPending(now)) changed = true
     if (changed) {
       this.#checkFinished(now)
       this.#syncDay(now)
@@ -461,7 +459,7 @@ export class TableRoom {
     this.#day = {
       day: info.day, phase: info.phase, stage: 'private', seats, speechIndex: 0,
       speechDeadline: null, publicStartsAt: info.publicStartsAt, discussionEndsAt: info.discussionEndsAt,
-      nominationsEndsAt: info.nominationsEndsAt, passed: new Set(), privateEnded: new Set(), publicEnded: new Set(),
+      nominationsEndsAt: info.nominationsEndsAt, privateReady: new Set(), publicReady: new Set(),
       skipped: new Set(), acted: new Set(), pendingExecution: null, opened: false, dayOpen: true, executedPlayer: null,
     }
     this.#conversations.clear()
@@ -479,6 +477,9 @@ export class TableRoom {
     if (summary) {
       const alive = summary.publicAlive.filter(seat => this.#profile.seats.includes(seat))
       if (alive.length) day.seats = alive
+      const aliveSet = new Set(day.seats)
+      day.privateReady = new Set([...day.privateReady].filter(seat => aliveSet.has(seat)))
+      day.publicReady = new Set([...day.publicReady].filter(seat => aliveSet.has(seat)))
       // 只用引擎当天权威 nominators；不扫跨日历史或前日提名事件。
       day.acted = new Set(summary.nominators)
       day.pendingExecution = summary.pendingExecution
@@ -493,7 +494,7 @@ export class TableRoom {
       hasIntent(window, 'nomination-turn') && ruleWindowInput(window) !== 'guess')
   }
 
-  #pushDayEvent(data: Extract<TableEvent, { kind: 'speech.turn' | 'speech.done' | 'speech.skip' | 'speech.timeout' | 'speech.unsubmitted' | 'chat.end' | 'day.private' | 'day.poll' | 'day.free' | 'day.nomination' | 'nomination.skip' | 'nomination.timeout' | 'nomination.unsubmitted' }>, day: number) {
+  #pushDayEvent(data: Extract<TableEvent, { kind: 'speech.turn' | 'speech.done' | 'speech.skip' | 'speech.timeout' | 'speech.unsubmitted' | 'day.private' | 'day.poll' | 'day.free' | 'day.nomination' | 'nomination.skip' | 'nomination.timeout' | 'nomination.unsubmitted' }>, day: number) {
     this.#events.push({ audience: 'public', data, day })
   }
 
@@ -501,7 +502,6 @@ export class TableRoom {
     const day = this.#day!
     this.#pushDayEvent({ ...event, at: now, day: day.day }, day.day)
     day.speechIndex += 1
-    while (day.speechIndex < day.seats.length && day.publicEnded.has(day.seats[day.speechIndex]!)) day.speechIndex += 1
     const next = day.seats[day.speechIndex]
     if (next !== undefined) {
       day.speechDeadline = Math.min(now + turnDuration(this.#controllerOf(next)), day.discussionEndsAt)
@@ -528,8 +528,8 @@ export class TableRoom {
     if (day.stage !== 'private') return
     day.stage = 'poll'
     day.speechIndex = 0
-    day.passed = new Set()
-    day.publicEnded = new Set()
+    day.privateReady = new Set()
+    day.publicReady = new Set()
     day.speechDeadline = null
     this.#conversations.clear()
     this.#offersThisPhase.clear()
@@ -547,7 +547,8 @@ export class TableRoom {
     if (day.stage === 'free') return
     day.stage = 'free'
     day.speechDeadline = null
-    day.passed = new Set()
+    day.privateReady = new Set()
+    day.publicReady = new Set()
     this.#conversations.clear()
     this.#offersThisPhase.clear()
     this.#publicSpeakerIndex = 0
@@ -754,15 +755,17 @@ export class TableRoom {
     const pending = this.#conversations.get(seat)
     if (pending?.id === opportunityId && now >= pending.expiresAt) return reject('EXPIRED')
     const current = this.#conversation(seat, now)
-    if (current?.id !== opportunityId || !current.actions.some(candidate => candidate.type === action.type &&
-        (!('seat' in candidate) || ('seat' in action && action.seat === candidate.seat)))) {
+    if (current?.id !== opportunityId || !current.actions.some(candidate =>
+      candidate.type === action.type &&
+      (!('seat' in candidate) || ('seat' in action && action.seat === candidate.seat)) &&
+      (!('stage' in candidate) || ('stage' in action && action.stage === candidate.stage)) &&
+      (!('ready' in candidate) || ('ready' in action && action.ready === candidate.ready)))) {
       return reject('NOT_ALLOWED')
     }
     const priorId = this.#conversations.get(seat)?.id
     const rejection = this.#apply(member, action, now)
     if (rejection) return reject(rejection)
     if (this.#conversations.get(seat)?.id === priorId) this.#conversations.delete(seat)
-    if (this.#day && (this.#day.stage === 'private' || this.#day.stage === 'free')) this.#finishStageIfNoPending(now)
     this.#accepted.set(key, payload)
     return { ok: true, requestId, replayed: false }
   }
@@ -858,21 +861,23 @@ export class TableRoom {
     return true
   }
 
-  #dayStatus(): DayStatus | undefined {
+  #dayStatus(viewer?: number): DayStatus | undefined {
     const day = this.#day
     if (!day || this.#stopped || this.#finished) return undefined
     const remaining = day.seats.filter(seat => !day.skipped.has(seat) && !day.acted.has(seat))
     const turnSeat = day.stage === 'poll' ? day.seats[day.speechIndex] : undefined
-    const passed = day.stage === 'private' ? [...day.privateEnded] : [...day.publicEnded]
+    const ready = day.stage === 'private' ? day.privateReady : day.stage === 'free' ? day.publicReady : null
     return {
       day: day.day,
       stage: day.stage,
       publicStartsAt: day.publicStartsAt,
       discussionEndsAt: day.discussionEndsAt,
       ...(turnSeat !== undefined ? { speechTurn: { seat: turnSeat, deadline: day.speechDeadline ?? 0 } } : {}),
-      privateEnded: [...day.privateEnded].sort((a, b) => a - b),
-      publicEnded: [...day.publicEnded].sort((a, b) => a - b),
-      ...(day.stage === 'private' || day.stage === 'poll' || day.stage === 'free' ? { passed: passed.sort((a, b) => a - b) } : {}),
+      ...(ready ? {
+        readyCount: day.seats.filter(seat => ready.has(seat)).length,
+        readyTotal: day.seats.length,
+        ...(viewer !== undefined && day.seats.includes(viewer) ? { selfReady: ready.has(viewer) } : {}),
+      } : {}),
       nominationsEndsAt: day.nominationsEndsAt,
       remainingNominators: day.dayOpen || day.stage !== 'nomination' ? (day.stage === 'nomination' ? remaining : day.seats) : [],
       pendingExecution: day.pendingExecution,
@@ -916,6 +921,11 @@ export class TableRoom {
 
   developerGrimoire() {
     return this.#match?.grimoireSnapshot() ?? null
+  }
+
+  /** 本机开发者只读的房间成员快照，用于导出和观察时显示昵称；不改变房间状态。 */
+  developerMembers(): TableMember[] {
+    return this.#membersView()
   }
 
   /** 房间已确认的全部事件（含公私聊）只读审计：稳定游标、原受众与原始事件，只供本机开发者原样转发。 */
@@ -1028,34 +1038,19 @@ export class TableRoom {
       this.#finishSpeech(seat, now, 'speech.skip')
       return null
     }
-    if (action.type === 'chat.end') {
+    if (action.type === 'chat.ready') {
       const day = this.#day
-      if (!day) return 'WRONG_PHASE'
-      if (day.stage === 'nomination') return 'WRONG_PHASE'
+      if (!day || (day.stage !== 'private' && day.stage !== 'free')) return 'WRONG_PHASE'
       const actualStage = day.stage === 'private' ? 'private' : 'public'
       if (action.stage !== actualStage) return 'WRONG_PHASE'
-      const ended = day.stage === 'private' ? day.privateEnded : day.publicEnded
-      if (ended.has(seat)) return 'NOT_ALLOWED'
-      ended.add(seat)
-      this.#pushDayEvent({ kind: 'chat.end', at: now, day: day.day, seat, stage: actualStage }, day.day)
-      day.passed = new Set(ended)
-      this.#conversations.delete(seat)
-      if (day.stage === 'private') {
-        if (day.seats.every(id => day.privateEnded.has(id))) this.#enterPublic(now)
-        else if (!this.#finishStageIfNoPending(now)) this.#ensureStageConversation(now)
-        return null
+      if (!day.seats.includes(seat)) return 'NOT_ALLOWED'
+      const ready = day.stage === 'private' ? day.privateReady : day.publicReady
+      if (action.ready) ready.add(seat)
+      else ready.delete(seat)
+      if (action.ready && day.seats.every(id => ready.has(id))) {
+        if (day.stage === 'private') this.#enterPublic(now)
+        else this.#openNominations(now)
       }
-      if (day.stage === 'free') {
-        if (day.seats.every(id => day.publicEnded.has(id))) this.#openNominations(now)
-        else if (!this.#finishStageIfNoPending(now)) this.#ensureStageConversation(now)
-        return null
-      }
-      if (day.seats.every(id => day.publicEnded.has(id))) {
-        this.#openNominations(now)
-        return null
-      }
-      if (day.stage === 'poll' && day.seats[day.speechIndex] === seat) this.#finishSpeech(seat, now, 'speech.skip')
-      else this.#ensureStageConversation(now)
       return null
     }
     if (action.type === 'chat.public') {
@@ -1069,7 +1064,6 @@ export class TableRoom {
         return null
       }
       if (day.stage === 'private' || day.stage === 'nomination') return 'WRONG_PHASE'
-      if (day.publicEnded.has(seat)) return 'NOT_ALLOWED'
       if (day.stage === 'poll') {
         if (day.seats[day.speechIndex] !== seat) return 'NOT_ALLOWED'
         this.#events.push({ audience: 'public', data: { kind: action.type, from: seat, at: now, text: action.text }, day: day.day })
@@ -1077,6 +1071,7 @@ export class TableRoom {
         return null
       }
       this.#events.push({ audience: 'public', data: { kind: action.type, from: seat, at: now, text: action.text }, day: day.day })
+      day.publicReady.delete(seat)
       if (this.#externalAi && this.isAiSeat(seat)) this.#offerNextForSeat(seat, now)
       return null
     }
@@ -1089,13 +1084,11 @@ export class TableRoom {
       }
       const peer = action.seat
       if (peer === seat || !this.#members.has(peer)) return 'NOT_ALLOWED'
-      // 结束私聊只表示不再主动发起，仍可接收他人的私聊；不会因此重新获得发送机会。
-      if (day && day.privateEnded.has(seat)) return 'NOT_ALLOWED'
       this.#events.push({ audience: [seat, peer], data: { kind: action.type, from: seat, to: peer, at: now, text: action.text }, day: day?.day ?? null })
       if (day) {
+        day.privateReady.delete(seat)
         if (this.#externalAi && this.isAiSeat(peer)) this.#offerAiConversation(peer, now, true)
         if (this.#externalAi && this.isAiSeat(seat)) this.#offerForSeat(seat, now, 'private')
-        if (day.stage === 'private' && this.#finishStageIfNoPending(now)) return null
       } else if (this.#externalAi && this.isAiSeat(peer) && member.controller === 'human') {
         this.#offerAiConversation(peer, now, false)
       } else if (this.#externalAi && member.controller === 'ai' && !this.#conversations.has(seat)) {
@@ -1146,24 +1139,22 @@ export class TableRoom {
     if (day.stage === 'private') {
       if (now >= day.publicStartsAt) return
       for (const seat of day.seats) {
-        if (this.isAiSeat(seat) && !day.privateEnded.has(seat)) this.#offerForSeat(seat, now, 'private')
+        if (this.isAiSeat(seat) && !day.privateReady.has(seat)) this.#offerForSeat(seat, now, 'private')
       }
-      if (this.#finishStageIfNoPending(now)) this.#ensureStageConversation(now)
       return
     }
     if (day.stage === 'poll') {
       if (now >= day.discussionEndsAt) return
       const turn = day.seats[day.speechIndex]
-      if (turn === undefined || !this.isAiSeat(turn) || day.publicEnded.has(turn)) return
+      if (turn === undefined || !this.isAiSeat(turn)) return
       if (!this.#conversation(turn, now, day.phase)) this.#offerConversation(turn, day.phase, 'poll', now)
       return
     }
     if (day.stage === 'free') {
       if (now >= day.discussionEndsAt) return
       for (const seat of day.seats) {
-        if (this.isAiSeat(seat) && !day.publicEnded.has(seat)) this.#offerForSeat(seat, now, 'public')
+        if (this.isAiSeat(seat) && !day.publicReady.has(seat)) this.#offerForSeat(seat, now, 'public')
       }
-      this.#finishStageIfNoPending(now)
       return
     }
   }
@@ -1177,9 +1168,6 @@ export class TableRoom {
   }
 
   #availablePrivatePeers(seat: number): number[] {
-    const day = this.#day
-    // 结束私聊的席位不再主动发起；对仍在私聊阶段的发送方而言，已结束的席位仍能收信。
-    if (day?.stage === 'private' && day.privateEnded.has(seat)) return []
     return this.profileSeats.filter(peer => peer !== seat && this.#members.has(peer))
   }
 
@@ -1192,59 +1180,34 @@ export class TableRoom {
     return Math.max(4, alive * 2)
   }
 
-  #offersExhausted(seat: number): boolean {
-    return (this.#offersThisPhase.get(seat) ?? 0) >= this.#stageOfferLimit()
-  }
-
-  /** 私聊/自由公聊是否还有未结束且仍能行动的席位；机会用尽不写入主动结束名单。 */
-  #hasPendingStageSeats(day: DayState, ended: Set<number>, now: number): boolean {
-    return day.seats.some(seat => !ended.has(seat) && (
-      !this.#offersExhausted(seat) || this.#conversation(seat, now, day.phase) !== undefined
-    ))
-  }
-
-  /** 机会用尽和主动结束分开记录：不再有可操作入口的席位不拖住全桌，也不冒充主动结束。 */
-  #finishStageIfNoPending(now: number): boolean {
-    const day = this.#day
-    if (!day) return false
-    if (day.stage === 'private') {
-      if (this.#hasPendingStageSeats(day, day.privateEnded, now)) return false
-      this.#enterPublic(now)
-      return true
-    }
-    if (day.stage === 'free') {
-      if (this.#hasPendingStageSeats(day, day.publicEnded, now)) return false
-      this.#openNominations(now)
-      return true
-    }
-    return false
-  }
-
   #conversationActions(seat: number, pending: PendingConversation): AgentConversationAction[] {
     const day = this.#day
     if (pending.kind === 'private') {
       const actions: AgentConversationAction[] = []
       for (const peer of this.#availablePrivatePeers(seat)) actions.push({ type: 'chat.private', seat: peer })
-      actions.push({ type: 'chat.end', stage: 'private' })
+      if (day) actions.push({ type: 'chat.ready', stage: 'private', ready: !day.privateReady.has(seat) })
       return actions
     }
     if (pending.kind === 'poll') return [{ type: 'chat.public' }, { type: 'speech.skip' }]
-    if (pending.kind === 'public') return [{ type: 'chat.public' }, { type: 'chat.end', stage: 'public' }]
+    if (pending.kind === 'public') {
+      const actions: AgentConversationAction[] = [{ type: 'chat.public' }]
+      if (day) actions.push({ type: 'chat.ready', stage: 'public', ready: !day.publicReady.has(seat) })
+      return actions
+    }
     if (pending.kind === 'speech') return [{ type: 'chat.public' }, { type: 'speech.skip' }]
-    // 兼容无 day 的旧 fixture 阶段。
     const actions: AgentConversationAction[] = [{ type: 'chat.public' }]
-    if (day?.stage === 'free') actions.push({ type: 'chat.end', stage: 'public' })
     for (const peer of this.profileSeats) {
       if (peer !== seat && this.#members.has(peer)) actions.push({ type: 'chat.private', seat: peer })
     }
     return actions
   }
 
-  #offerForSeat(seat: number, now: number, kind: 'private' | 'public') {
+  #offerForSeat(seat: number, now: number, kind: 'private' | 'public', allowReady = false) {
     const day = this.#day
     if (!day || !this.isAiSeat(seat)) return
-    if (kind === 'private' && (day.stage !== 'private' || day.privateEnded.has(seat) || now >= day.publicStartsAt)) return
-    if (kind === 'public' && (day.stage !== 'free' || day.publicEnded.has(seat) || now >= day.discussionEndsAt)) return
+    if (kind === 'private' && (day.stage !== 'private' || now >= day.publicStartsAt)) return
+    if (kind === 'public' && (day.stage !== 'free' || now >= day.discussionEndsAt)) return
+    if (!allowReady && ((kind === 'private' && day.privateReady.has(seat)) || (kind === 'public' && day.publicReady.has(seat)))) return
     if (this.#conversation(seat, now, day.phase)) return
     const count = this.#offersThisPhase.get(seat) ?? 0
     if (count >= this.#stageOfferLimit()) return
@@ -1290,7 +1253,8 @@ export class TableRoom {
     if (!this.#externalAi || !this.isAiSeat(seat)) return
     const day = this.#day
     if (day) {
-      if (day.stage === 'private') this.#offerForSeat(seat, now, 'private')
+      if (day.stage === 'private') this.#offerForSeat(seat, now, 'private', countOffer)
+      else if (day.stage === 'free') this.#offerForSeat(seat, now, 'public', countOffer)
       else this.#offerNextForSeat(seat, now)
       return
     }
@@ -1321,8 +1285,8 @@ export class TableRoom {
     const day = this.#day
     if (day) {
       if (pending.kind === 'poll' && (day.stage !== 'poll' || day.seats[day.speechIndex] !== seat)) return
-      if (pending.kind === 'private' && (day.stage !== 'private' || day.privateEnded.has(seat) || now >= day.publicStartsAt)) return
-      if (pending.kind === 'public' && (day.stage !== 'free' || day.publicEnded.has(seat) || now >= day.discussionEndsAt)) return
+      if (pending.kind === 'private' && (day.stage !== 'private' || now >= day.publicStartsAt)) return
+      if (pending.kind === 'public' && (day.stage !== 'free' || now >= day.discussionEndsAt)) return
       if (day.stage === 'nomination') return
     } else if (pending.kind === 'speech' && (!this.#day || this.#day.stage !== 'poll' || this.#day.seats[this.#day.speechIndex] !== seat)) return
     const actions = this.#conversationActions(seat, pending)
@@ -1364,7 +1328,7 @@ export class TableRoom {
     if (this.#day) this.#refreshDay(now)
     const rule = this.#visibleRule(seat, now, this.#match?.view(seat, now) ?? null)
     const publicView = this.#match?.publicView(now) ?? { cursor: 0, events: [] }
-    const day = this.#dayStatus()
+    const day = this.#dayStatus(seat)
     const setup = this.#setup
     return {
       roomId: this.id, title: this.#profile.title, seatLimit: this.#profile.seats.length,

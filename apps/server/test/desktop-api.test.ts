@@ -216,11 +216,11 @@ test('确定性全真人桌推进到合法公聊窗口；旁观者与未入席�
   const spectatorResponse = await session(base, roomId, '旁观者', 'spectator')
   const spectatorCookie = spectatorResponse.headers.get('set-cookie')!.split(';', 1)[0]!
   assert.equal((await command(base, roomId, hostCookie, 'start', { type: 'room.start' })).ok, true)
-  // 固定种子 #暗流涌动 5 人：开局进入白天私聊；由本局真人依次合法结束私聊后进入公聊轮询。
+  // 固定种子 #暗流涌动 5 人：开局进入白天私聊；由本局真人依次准备进入公聊，再进入公聊轮询。
   let current = await view(base, roomId, cookies[1]!)
   if (current.day?.stage === 'private') {
     for (let index = 1; index <= 5; index++) {
-      assert.equal((await command(base, roomId, cookies[index]!, `end-private-${index}`, { type: 'chat.end', stage: 'private' })).ok, true)
+      assert.equal((await command(base, roomId, cookies[index]!, `ready-private-${index}`, { type: 'chat.ready', stage: 'private', ready: true })).ok, true)
     }
     current = await view(base, roomId, cookies[1]!)
   }

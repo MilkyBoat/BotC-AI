@@ -16,7 +16,7 @@ const listOf = (value: unknown): readonly unknown[] => Array.isArray(value) ? va
 const factTime = (fact: { at?: number; firstSeenAt: number; timeAuthoritative?: boolean }): number | undefined =>
   fact.at ?? (fact.timeAuthoritative ? undefined : (fact.firstSeenAt > 0 ? fact.firstSeenAt : undefined))
 
-export const isSeatViewer = (actor: RuleViewer): actor is number => typeof actor === 'number'
+export const isSeatViewer = (actor: RuleViewer | 'publicHost'): actor is number => typeof actor === 'number'
 
 // ---------------------------------------------------------------------------
 // 提名、计票与处决
@@ -238,6 +238,8 @@ export function resultStatusLabel(status: string | undefined): string {
 export interface StorytellerItem {
   key: string
   kind: 'private-message' | 'public-message' | 'question' | 'answer' | 'public-action' | 'result'
+  /** 来自房间已确认的公开主持播报，不是从规则事件推断。 */
+  roomConfirmed?: boolean
   title: string
   text: string
   observedAt: number
@@ -252,12 +254,22 @@ export interface StorytellerItem {
   authoritative?: boolean
 }
 
-function seatObservers(observers: readonly RuleViewer[]): number[] {
+function seatObservers(observers: readonly (RuleViewer | 'publicHost')[]): number[] {
   return observers.filter(isSeatViewer)
 }
 
 export function buildStorytellerItems(view: DeveloperRoomView, facts: ReturnType<typeof import('./model.ts').collectRuleFacts>, names: ReturnType<typeof roleNamesOf>): StorytellerItem[] {
   const items: StorytellerItem[] = []
+  const hostSpeech = (view.roomEvents ?? []).filter(event => event.kind === 'host.speech')
+  for (const speech of hostSpeech) {
+    items.push({
+      key: `room-host:${speech.cursor}`, kind: 'public-message', roomConfirmed: true,
+      title: '公开主持播报（房间已确认）', text: speech.text, observedAt: speech.at,
+      observers: [], moderatorOnly: false, reachedSeats: [],
+      audienceNote: '房间已确认写入公开事件，受众为全桌。这里只证明已写入公开记录；AI 是否在本席会话读到，仍以各会话记录为准。',
+      raw: speech, timeAuthoritative: true, authoritative: true,
+    })
+  }
   for (const fact of facts) {
     const data = fact.data
     const seats = seatObservers(fact.observers)

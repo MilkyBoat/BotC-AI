@@ -7,6 +7,7 @@ import { createDshRoomRuntime } from './dsh-runtime.ts'
 import { readDshOutputBudget, readWorkerReasoning } from './dsh-model-budget.ts'
 import { DshSyntheticAdapter, selectFirstCandidate } from './dsh-stub.ts'
 import { reportModelUsage } from './dsh-model-usage.ts'
+import { readRoomPlayerCount } from './room-metadata.ts'
 
 async function main(): Promise<void> {
   const { values } = parseArgs({ options: {
@@ -47,13 +48,19 @@ async function main(): Promise<void> {
   process.once('SIGTERM', stop)
   let runtime: Awaited<ReturnType<typeof createDshRoomRuntime>> | undefined
   try {
+    const playerSeats = viewers.filter((viewer): viewer is number => typeof viewer === 'number')
+    const playerCount = playerSeats.length
+      ? await readRoomPlayerCount(process.env, room, playerSeats[0]!)
+      : undefined
     runtime = await createDshRoomRuntime(stub
       ? { model: 'botc-stub', adapter: new DshSyntheticAdapter(selectFirstCandidate) }
       : (() => {
           const { reasoning, moderatorReasoning } = readWorkerReasoning(process.env)
           return { model: model!, baseUrl: baseUrl!, maxTokens: readDshOutputBudget(process.env.BOTC_MODEL_MAX_TOKENS),
             reasoning, moderatorReasoning }
-        })())
+        })(), {
+        ...(playerCount === undefined ? {} : { roomId: room, playerCount, aiSeats: playerSeats }),
+      })
     const actors = ports.map(port => runtime!.bind({
       port,
       ...(process.env.BOTC_RECORD_MODEL_USAGE === '1' && process.channel ? { onModelUsage: reportModelUsage } : {}),
