@@ -29,6 +29,11 @@ export function factionName(value: unknown) {
   return value === 'good' ? '善良阵营' : value === 'evil' ? '邪恶阵营' : null
 }
 
+/** 只有公开 game-stopped 明确标注裁定阻塞时才使用中止文案；普通强制结束保持原样。 */
+function isAdjudicationBlocked(data: unknown): boolean {
+  return asRecord(data).reason === 'adjudication-blocked'
+}
+
 /** 玩家 UI 的投票显示文案：引擎仍使用旧候选 ID「反对」，只改展示，不改提交内容。 */
 export function voteChoiceLabel(value: string): string {
   return value === '反对' ? '本次不投' : value
@@ -40,7 +45,7 @@ export function voteCandidateLabel(candidate: { id: string; label: string }): st
 
 const effectLabels: Record<string, string> = {
   'ability-answer': '技能回答', 'ability-question': '技能询问', 'adjudicated-message': '说书人消息',
-  'day-start': '进入白天', 'evil-bluffs': '可诈称角色', 'game-over': '对局结束', 'game-stopped': '对局已强制结束',
+  'day-start': '进入白天', 'evil-bluffs': '不在场角色', 'game-over': '对局结束', 'game-stopped': '对局已强制结束',
   identity: '身份更新', 'night-start': '进入夜晚', 'player-died': '玩家死亡', 'player-executed': '玩家被处决',
   'player-revived': '玩家复活',
 }
@@ -112,14 +117,22 @@ function updatePendingSeat(nomination: PublicNomination) {
   else nomination.pendingSeat = next
 }
 
+type TimedPublicLine = { line: PublicEventLine; at: number | null; order: number; rule: boolean }
+
 function analyzePublic(view: TableView): { lines: PublicEventLine[]; active: PublicNomination | null } {
-  const lines: PublicEventLine[] = []
+  const entries: TimedPublicLine[] = []
   const ruleEvents = publicRuleEvents(view)
   let currentDay: number | undefined
   let current: PublicNomination | null = null
-  let currentLine: PublicEventLine | null = null
   const nominations: PublicNomination[] = []
-  for (const { cursor, data } of ruleEvents) {
+  // 规则事件和公开主持口述共用引擎/房间的实际写入时刻；同毫秒先规则因果，再保留各来源原顺序。
+  const pushRule = (line: PublicEventLine, at: number | null, order: number) => {
+    line.at = at ?? 0
+    entries.push({ line, at, order, rule: true })
+  }
+  for (const event of ruleEvents) {
+    const { cursor, data } = event
+    const at = typeof event.at === 'number' && Number.isFinite(event.at) ? event.at : null
     const key = `rule-${cursor}`
     if (data.type === 'rule.choice') continue
     if (data.kind === 'phase' || data.kind === 'day-start' || data.kind === 'night-start') {
@@ -128,22 +141,21 @@ function analyzePublic(view: TableView): { lines: PublicEventLine[]; active: Pub
         if (d.phase === 'night') {
           const day = typeof d.day === 'number' ? d.day : undefined
           currentDay = day
-          lines.push({ key, kind: 'night', text: day ? `第 ${day} 夜` : '夜晚', at: 0, ...(day ? { day } : {}) })
+          pushRule({ key, kind: 'night', text: day ? `第 ${day} 夜` : '夜晚', at: at ?? 0, ...(day ? { day } : {}) }, at, cursor)
         } else if (d.phase === 'day' || d.phase === 'opening' || d.phase === 'discussion') {
           const day = typeof d.day === 'number' ? d.day : undefined
           if (day !== undefined) currentDay = day
-          lines.push({ key, kind: 'day', text: day ? `第 ${day} 天` : '白天', at: 0, ...(day ? { day } : {}) })
+          pushRule({ key, kind: 'day', text: day ? `第 ${day} 天` : '白天', at: at ?? 0, ...(day ? { day } : {}) }, at, cursor)
         }
       } else if (data.kind === 'day-start') {
         const day = typeof d.day === 'number' ? d.day : undefined
         if (day !== undefined) currentDay = day
-        lines.push({ key, kind: 'day', text: day ? `第 ${day} 天` : '白天', at: 0, ...(day ? { day } : {}) })
+        pushRule({ key, kind: 'day', text: day ? `第 ${day} 天` : '白天', at: at ?? 0, ...(day ? { day } : {}) }, at, cursor)
       } else {
         const day = typeof d.day === 'number' ? d.day : undefined
-        lines.push({ key, kind: 'night', text: day ? `第 ${day} 夜` : '夜晚', at: 0, ...(day ? { day } : {}) })
+        pushRule({ key, kind: 'night', text: day ? `第 ${day} 夜` : '夜晚', at: at ?? 0, ...(day ? { day } : {}) }, at, cursor)
       }
       current = null
-      currentLine = null
       continue
     }
     if (data.kind === 'nomination-turn' || data.kind === 'ballot-intent') continue
@@ -170,11 +182,10 @@ function analyzePublic(view: TableView): { lines: PublicEventLine[]; active: Pub
           confirmedSeats: [], yesSeats: [],
         }
         nominations.push(current)
-        currentLine = {
-          key, kind: 'nom', text: `${seatName(view, actor)} 提名 ${seatName(view, target)}`, at: 0,
+        pushRule({
+          key, kind: 'nom', text: `${seatName(view, actor)} 提名 ${seatName(view, target)}`, at: at ?? 0,
           actor, target, nomination: current,
-        }
-        lines.push(currentLine)
+        }, at, cursor)
       }
       continue
     }
@@ -234,7 +245,7 @@ function analyzePublic(view: TableView): { lines: PublicEventLine[]; active: Pub
     }
     if (data.kind === 'player-died') {
       const seat = typeof d.player === 'number' ? d.player : undefined
-      if (seat !== undefined) lines.push({ key, kind: 'death', text: `${seatName(view, seat)} 死亡`, at: 0, seat, ...(currentDay ? { day: currentDay } : {}) })
+      if (seat !== undefined) pushRule({ key, kind: 'death', text: `${seatName(view, seat)} 死亡`, at: at ?? 0, seat, ...(currentDay ? { day: currentDay } : {}) }, at, cursor)
       continue
     }
     if (data.kind === 'player-executed') {
@@ -242,30 +253,44 @@ function analyzePublic(view: TableView): { lines: PublicEventLine[]; active: Pub
       if (seat !== undefined) {
         const executedNomination = [...nominations].reverse().find(item => item.target === seat && !item.executed)
         if (executedNomination) executedNomination.executed = true
-        lines.push({ key, kind: 'execution', text: `${seatName(view, seat)} 被处决`, at: 0, seat, ...(currentDay ? { day: currentDay } : {}) })
+        pushRule({ key, kind: 'execution', text: `${seatName(view, seat)} 被处决`, at: at ?? 0, seat, ...(currentDay ? { day: currentDay } : {}) }, at, cursor)
       }
       continue
     }
     if (data.kind === 'player-revived') {
       const seat = typeof d.player === 'number' ? d.player : undefined
-      if (seat !== undefined) lines.push({ key, kind: 'revive', text: `${seatName(view, seat)} 复活`, at: 0, seat })
+      if (seat !== undefined) pushRule({ key, kind: 'revive', text: `${seatName(view, seat)} 复活`, at: at ?? 0, seat }, at, cursor)
       continue
     }
     if (data.kind === 'game-over') {
       const winner = factionName(d.winner)
-      lines.push({ key, kind: 'info', text: winner ? `${winner}获胜` : '对局结束', at: 0 })
+      pushRule({ key, kind: 'info', text: winner ? `${winner}获胜` : '对局结束', at: at ?? 0 }, at, cursor)
       continue
     }
-    if (data.kind === 'game-stopped') { lines.push({ key, kind: 'info', text: '对局已结束', at: 0 }); continue }
+    if (data.kind === 'game-stopped') { pushRule({ key, kind: 'info', text: isAdjudicationBlocked(data.data) ? '本局已中止 · 不计胜负' : '对局已结束', at: at ?? 0 }, at, cursor); continue }
     // 只收录公开结果，不把私人裁定、技能回复或本席私密内容当成公开事件。
   }
-  // 房间事件只补充公开的主持发言；提名、放弃提名与私聊、公聊、手记、私密回复不进事件栏。
   for (const [index, event] of view.events.entries()) {
-    if (event.kind === 'host.speech') {
-      lines.push({ key: `host-${index}`, kind: 'host', text: `说书人：${event.text}`, at: event.at })
-    }
+    if (event.kind !== 'host.speech') continue
+    entries.push({
+      line: { key: `host-${index}`, kind: 'host', text: `说书人：${event.text}`, at: event.at },
+      at: event.at, order: index, rule: false,
+    })
   }
-  return { lines, active: current }
+  const exact = entries.every(entry => entry.at !== null)
+  entries.sort((a, b) => {
+    if (!exact) {
+      // 旧 fixture 缺写入时刻时沿用既有顺序：规则按游标，主持保持原序附后，不用名义资料冒充精确时间。
+      if (a.rule !== b.rule) return a.rule ? -1 : 1
+      return a.order - b.order
+    }
+    const left = a.at!
+    const right = b.at!
+    if (left !== right) return left - right
+    if (a.rule !== b.rule) return a.rule ? -1 : 1
+    return a.order - b.order
+  })
+  return { lines: entries.map(item => item.line), active: current }
 }
 
 export function publicTimeline(view: TableView): PublicEventLine[] {
@@ -391,8 +416,8 @@ export function openingNotices(view: TableView): OpeningNotice[] {
       const ids = openingBluffIds(entry.data)
       if (!ids.length) continue
       const roles = ids.map(id => roleName(view, id))
-      const details = [`可诈称角色：${roles.join('、')}`]
-      out.push({ id: entry.id, kind: entry.kind, title: '可诈称角色', details, text: details.join('；'), seq: entry.seq })
+      const details = [`不在场角色：${roles.join('、')}`]
+      out.push({ id: entry.id, kind: entry.kind, title: '不在场角色', details, text: details.join('；'), seq: entry.seq })
       continue
     }
     const data = asRecord(entry.data)
@@ -541,6 +566,8 @@ export interface FinalResult {
   result: string | null
   winner: 'good' | 'evil' | null
   stopped: boolean
+  /** 公开裁定阻塞中止时的中性说明；不携带角色、席位、钩子或窗口。 */
+  note?: string
 }
 
 /** 只按公开的终局事件和房间阶段显示胜方；强制结束不计胜负，未收到事件时不推断赢家。 */
@@ -549,6 +576,9 @@ export function finalResult(view: TableView): FinalResult | null {
     data.type === 'rule.effect' && (data.kind === 'game-over' || data.kind === 'game-stopped'))
   if (terminal?.data.type === 'rule.effect') {
     if (terminal.data.kind === 'game-stopped') {
+      if (isAdjudicationBlocked(terminal.data.data)) {
+        return { title: '本局已中止 · 不计胜负', result: null, winner: null, stopped: true, note: '说书人未能完成必要裁定。' }
+      }
       return { title: '对局已强制结束', result: '不计胜负', winner: null, stopped: true }
     }
     const winner = fields(terminal.data.data).winner
@@ -682,7 +712,7 @@ export function ruleEventLine(event: RuleEvent, view: TableView): string {
     }
     if (event.kind === 'identity') return `身份更新：${typeof d.name === 'string' ? d.name : typeof d.roleId === 'string' ? roleName(view, d.roleId) : '已确认'}`
     if (event.kind === 'evil-bluffs' && Array.isArray(event.data)) {
-      return `可诈称的角色：${event.data.filter(role => typeof role === 'string').map(role => roleName(view, role)).join('、')}`
+      return `不在场角色：${event.data.filter(role => typeof role === 'string').map(role => roleName(view, role)).join('、')}`
     }
     if (event.kind === 'evil-team') {
       const details: string[] = []
@@ -723,6 +753,9 @@ export function ruleEventLine(event: RuleEvent, view: TableView): string {
     if (event.kind === 'game-over') {
       const winner = factionName(d.winner)
       return winner ? `对局结束：${winner}获胜` : '对局结束'
+    }
+    if (event.kind === 'game-stopped') {
+      return isAdjudicationBlocked(event.data) ? '本局已中止 · 不计胜负' : '对局已强制结束'
     }
     if (event.kind === 'player-died' && typeof d.player === 'number') return `${seatName(view, d.player)} 死亡`
     if (event.kind === 'player-executed' && typeof d.player === 'number') return `${seatName(view, d.player)} 被处决`
@@ -770,6 +803,7 @@ export function roleCountsForStandard(seats: number): [number, number, number, n
 export function isPublicSpeechAllowed(view: TableView): boolean {
   if (view.phase !== 'playing') return false
   if (view.access?.canChatPublic === false) return false
+  if (view.day && (view.day.dayOpen === false || executedThisDay(view) || finalResult(view))) return false
   if (!view.day) return true
   if (view.day.stage === 'poll') {
     const seat = view.access?.seat ?? (view.viewer > 0 ? view.viewer : null)
@@ -785,6 +819,7 @@ export function canSendPrivate(view: TableView): boolean {
   if (view.access?.canChatPrivate === false) return false
   const seat = view.access?.seat ?? (view.viewer > 0 ? view.viewer : null)
   if (seat === null) return false
+  if (view.day && (view.day.dayOpen === false || executedThisDay(view) || finalResult(view))) return false
   if (!view.day) return true
   return view.day.stage === 'private'
 }

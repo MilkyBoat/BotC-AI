@@ -19,8 +19,8 @@ function base(over: Partial<TableView> = {}): TableView {
     ...over,
   }
 }
-function ev(cursor: number, kind: string, data: Json = {}) {
-  return { cursor, data: { type: 'rule.effect' as const, kind, data } }
+function ev(cursor: number, kind: string, data: Json = {}, at?: number) {
+  return { cursor, ...(at === undefined ? {} : { at }), data: { type: 'rule.effect' as const, kind, data } }
 }
 
 test('提名事件聚合成单卡：陈述、回应、公开确认赞成票与权威结果只记一次，放弃提名不进事件栏', () => {
@@ -92,7 +92,7 @@ test('首夜告知只使用授权开局材料：敌方阵营/不在场角色显�
     },
   })
   const notice = openingNotices(view)
-  assert.deepEqual(notice.map(item => item.title), ['邪恶阵营告知', '可诈称角色'])
+  assert.deepEqual(notice.map(item => item.title), ['邪恶阵营告知', '不在场角色'])
   assert.match(notice[0]!.text, /恶魔：1 号 甲/)
   assert.match(notice[0]!.text, /爪牙：2 号 乙/)
   assert.deepEqual(openingBluffs(view), ['role-cook', 'role-empath', 'role-undertaker'])
@@ -203,7 +203,7 @@ test('首夜材料与规则事件取并集：恶魔先收到阵营、后到可�
   assert.deepEqual(newStoryDeliveries(storyLines(empty), seen), [], '空名单不弹出无意义卡片')
   const filled = { ...empty, materials: { book, openingKnowledge: [{ ref: 'ABC123:1:rule:14', kind: 'evil-team' as const, data: { minions: [2] }, note: '开局' }, { ref: 'ABC123:1:rule:18', kind: 'evil-bluffs' as const, data: ['role-phil', 'role-announcer', 'role-clock'], note: '开局' }] }, rule: { viewer: 1, epoch: 0, cursor: 18, windows: [], events: [...early.rule!.events, ev(18, 'evil-bluffs', ['role-phil', 'role-announcer', 'role-clock'])] } }
   const fresh = newStoryDeliveries(storyLines(filled), seen)
-  assert.deepEqual(fresh.map(line => [line.id, line.title]), [['rule-18', '可诈称角色']], '恶魔本人得到新的可诈称告知')
+  assert.deepEqual(fresh.map(line => [line.id, line.title]), [['rule-18', '不在场角色']], '恶魔本人得到新的可诈称告知')
   assert.match(fresh[0]!.text, /哲学家、城镇公告员、钟表匠/)
   assert.deepEqual(openingBluffs(filled), ['role-phil', 'role-announcer', 'role-clock'])
   assert.equal(storyLines(filled).filter(line => line.id === 'rule-18').length, 1, '同一游标重放不重复')
@@ -211,7 +211,7 @@ test('首夜材料与规则事件取并集：恶魔先收到阵营、后到可�
   // 只有开局材料或只有规则事件都要能补出相同告知，不依赖单一来源。
   const onlyRule = base({ viewer: 1, access: { ...base().access!, seat: 1, name: '甲' }, roleNames, materials: { book }, rule: filled.rule })
   assert.deepEqual(openingBluffs(onlyRule), ['role-phil', 'role-announcer', 'role-clock'])
-  assert.deepEqual(openingNotices(onlyRule).map(n => n.title), ['邪恶阵营告知', '可诈称角色'])
+  assert.deepEqual(openingNotices(onlyRule).map(n => n.title), ['邪恶阵营告知', '不在场角色'])
   const onlyMaterial = base({ viewer: 1, access: { ...base().access!, seat: 1, name: '甲' }, roleNames, materials: filled.materials, rule: { viewer: 1, epoch: 0, cursor: 0, windows: [], events: [] } })
   assert.deepEqual(openingBluffs(onlyMaterial), ['role-phil', 'role-announcer', 'role-clock'])
   // 普通席位、旁观者、其他席位的视图不得到告知。
@@ -264,6 +264,13 @@ test('终局和处决文案按公开胜方显示，强制结束不计胜负，�
   assert.equal(executionNoticeText(good), '已处决 · 善良阵营获胜')
   const stopped = base({ phase: 'ended', rule: { viewer: 2, epoch: 0, cursor: 1, windows: [], events: [ev(1, 'game-stopped')] } })
   assert.deepEqual(finalResult(stopped), { title: '对局已强制结束', result: '不计胜负', winner: null, stopped: true })
+  const blocked = base({ phase: 'ended', rule: { viewer: 2, epoch: 0, cursor: 1, windows: [], events: [ev(1, 'game-stopped', { reason: 'adjudication-blocked', seat: 2, roleId: 'role-imp', hook: 'day', windowId: 'w1' })] } })
+  assert.deepEqual(finalResult(blocked), { title: '本局已中止 · 不计胜负', result: null, winner: null, stopped: true, note: '说书人未能完成必要裁定。' })
+  assert.equal(phaseClock(blocked, [], 10).label, '本局已中止 · 不计胜负')
+  const blockedTimeline = publicTimeline(blocked)
+  assert.equal(blockedTimeline.at(-1)?.text, '本局已中止 · 不计胜负')
+  assert(!blockedTimeline.at(-1)?.text.includes('role-imp'), '不暴露隐藏角色')
+  assert(!blockedTimeline.at(-1)?.text.includes('w1'), '不暴露窗口')
   assert.equal(executionNoticeText(base({ day, rule: { viewer: 2, epoch: 0, cursor: 2, windows: [], events: [ev(1, 'phase', { phase: 'day', day: 2 }), ev(2, 'player-executed', { player: 3 })] } }), true), '已处决 · 即将入夜')
   assert.equal(executionNoticeText(good, true), '已处决 · 善良阵营获胜')
 })
@@ -324,4 +331,118 @@ test('投票 UI 只把反对显示为本次不投，提交仍用原候选 ID，�
   assert.equal(storyActionText({ type: 'rule.choice', window, candidateId: '反对', at: 1 }, base()), '你已确认投票：本次不投')
   // 空候选是超时/未提交路径，不能被显示成本次不投。
   assert.equal(storyActionText({ type: 'rule.choice', window, candidateId: null, at: 1 }, base()), null)
+})
+
+
+test('实际处决后撤下本席所有合法白天操作，仅历史提名可在事件回顾回看', () => {
+  const day = { day: 1, stage: 'nomination' as const, publicStartsAt: 1, discussionEndsAt: 2, nominationsEndsAt: 3000, remainingNominators: [2], pendingExecution: null, readyCount: 1, readyTotal: 3, selfReady: false }
+  const window: RuleWindow = { id: 'nomination-turn', actor: 2, expiresAt: 3000, intent: 'nomination-turn', candidates: [{ id: '1', label: '1 号位' }, { id: '跳过提名', label: '跳过提名' }] }
+  const view = base({
+    day,
+    rule: { viewer: 2, epoch: 0, cursor: 2, windows: [window], events: [
+      ev(1, 'phase', { phase: 'day', day: 1 }, 1),
+      ev(2, 'nomination', { actor: 2, target: 3 }, 2),
+      ev(3, 'player-executed', { player: 3 }, 3),
+    ] },
+  })
+  assert.equal(executedThisDay(view), true)
+  assert.deepEqual(playerWindows(view), [], '本席提名窗口撤下')
+  assert.equal(playerTurn(view, [window]), null, '不再提示轮到你')
+  assert.equal(isPublicSpeechAllowed(view), false, '不再允许公聊')
+  assert.equal(canSendPrivate(view), false, '不再允许私聊')
+  assert.equal(stageReadiness(view), null, '不再显示准备按钮')
+  const timeline = publicTimeline(view)
+  assert.equal(timeline.filter(line => line.kind === 'nom').length, 1, '历史提名仍留在事件回顾')
+  assert.equal(timeline.find(line => line.kind === 'execution')?.text, '丙 被处决')
+})
+
+test('事件回顾按真实写入时刻混排主持与规则，同毫秒保规则因果与各来源原序，迟到口述不改写提名事实', () => {
+  const v = base({
+    day: { day: 2, stage: 'nomination' as const, publicStartsAt: 100, discussionEndsAt: 200, nominationsEndsAt: 300, remainingNominators: [1], pendingExecution: null, dayOpen: false },
+    rule: { viewer: 2, epoch: 0, cursor: 8, windows: [], events: [
+      ev(1, 'phase', { phase: 'day', day: 2 }, 100),
+      ev(2, 'nomination', { actor: 2, target: 3 }, 120),
+      ev(3, 'nomination-reason', { actor: 2, target: 3, text: '理由' }, 130),
+      ev(4, 'player-executed', { player: 3 }, 140),
+      ev(5, 'phase', { phase: 'night', day: 3 }, 150),
+    ] },
+    events: [
+      { kind: 'host.speech', at: 50, text: '昨天较早的口述' },
+      { kind: 'host.speech', at: 100, text: '白天开始时同刻的提醒' },
+      { kind: 'host.speech', at: 125, text: '提名后的补充' },
+      { kind: 'host.speech', at: 140, text: '处决同刻的提醒' },
+      { kind: 'host.speech', at: 145, text: '入夜后的迟到说明' },
+      { kind: 'host.speech', at: 145, text: '入夜后的另一条说明' },
+    ],
+  })
+  const timeline = publicTimeline(v)
+  assert.deepEqual(timeline.map(item => item.kind), ['host', 'day', 'host', 'nom', 'host', 'execution', 'host', 'host', 'host', 'night'])
+  assert.deepEqual(timeline.filter(item => item.kind === 'host').map(item => item.text), [
+    '说书人：昨天较早的口述',
+    '说书人：白天开始时同刻的提醒',
+    '说书人：提名后的补充',
+    '说书人：处决同刻的提醒',
+    '说书人：入夜后的迟到说明',
+    '说书人：入夜后的另一条说明',
+  ])
+  const nom = timeline.find(item => item.kind === 'nom')!.nomination!
+  assert.equal(nom.statement, '理由')
+  assert.equal(timeline.filter(item => item.kind === 'nom').length, 1)
+  assert.equal(timeline.filter(item => item.kind === 'execution').length, 1)
+  assert.equal(nom.executed, true, '只由规则处决事件标卡，迟到主持口述不改变提名事实')
+  assert.equal(timeline.find(item => item.kind === 'nom')!.nomination!.statement, '理由')
+})
+
+test('同一毫秒多规则保持规则游标顺序、多主持保持原顺序，规则先于主持，不靠估算时戳', () => {
+  const v = base({
+    rule: { viewer: 2, epoch: 0, cursor: 5, windows: [], events: [
+      ev(1, 'phase', { phase: 'day', day: 1 }, 10),
+      ev(2, 'nomination', { actor: 1, target: 2 }, 10),
+      ev(3, 'nomination-reason', { actor: 1, target: 2, text: '同刻理由' }, 10),
+      ev(4, 'player-executed', { player: 2 }, 10),
+      ev(5, 'phase', { phase: 'night', day: 2 }, 10),
+    ] },
+    events: [
+      { kind: 'host.speech', at: 10, text: '主持第一句' },
+      { kind: 'host.speech', at: 10, text: '主持第二句' },
+    ],
+  })
+  const timeline = publicTimeline(v)
+  assert.deepEqual(timeline.map(item => item.kind), ['day', 'nom', 'execution', 'night', 'host', 'host'])
+  assert.deepEqual(timeline.map(item => item.text).slice(4), ['说书人：主持第一句', '说书人：主持第二句'])
+  assert.equal(timeline.find(item => item.kind === 'nom')!.nomination!.statement, '同刻理由')
+})
+
+test('多日记录按各自实际写入时刻排序，跨夜主持与规则保持真实位置', () => {
+  const v = base({
+    rule: { viewer: 2, epoch: 0, cursor: 7, windows: [], events: [
+      ev(1, 'phase', { phase: 'day', day: 1 }, 100),
+      ev(2, 'nomination', { actor: 2, target: 3 }, 110),
+      ev(3, 'player-executed', { player: 3 }, 120),
+      ev(4, 'phase', { phase: 'night', day: 2 }, 200),
+      ev(5, 'player-died', { player: 1 }, 220),
+      ev(6, 'phase', { phase: 'day', day: 2 }, 300),
+      ev(7, 'nomination', { actor: 1, target: 2 }, 310),
+    ] },
+    events: [
+      { kind: 'host.speech', at: 115, text: '第一天提名说明' },
+      { kind: 'host.speech', at: 210, text: '第一夜说明' },
+      { kind: 'host.speech', at: 305, text: '第二天开日说明' },
+    ],
+  })
+  const timeline = publicTimeline(v)
+  assert.deepEqual(timeline.map(item => item.kind), ['day', 'nom', 'host', 'execution', 'night', 'host', 'death', 'day', 'host', 'nom'])
+  assert.equal(timeline[0]!.text, '第 1 天')
+  assert.equal(timeline[3]!.kind, 'execution')
+  assert.equal(timeline[7]!.text, '第 2 天')
+})
+
+test('不在场角色替换首夜告知文案，仍只给获授权本席', () => {
+  const view = base({
+    roleNames: { 'role-cook': '厨师', 'role-empath': '共情者' },
+    materials: { book: { format: 'table-book/1', scriptName: '暗流涌动', rulesVersion: '1', publicRules: [], winConditions: [], roleCards: [] }, openingKnowledge: [{ ref: 'ABC123:2:rule:2', kind: 'evil-bluffs', data: ['role-cook', 'role-empath'], note: '开局' }] },
+  })
+  assert.deepEqual(openingNotices(view).map(item => item.title), ['不在场角色'])
+  assert.match(openingNotices(view)[0]!.text, /不在场角色：厨师、共情者/)
+  assert.equal(storyLines(view).find(line => line.kind === 'notice')!.title, '不在场角色')
 })

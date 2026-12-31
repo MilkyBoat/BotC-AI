@@ -80,7 +80,7 @@ function profile(fail = false): TableProfile {
         reanchorDay: (at: number) => at + 180_000,
         grimoireSnapshot: () => null,
         stop: () => false,
-        failWindow(actor: number, windowId: string) {
+        failWindow(actor: number | 'moderator', windowId: string) {
           const index = stub.windows.findIndex(item => item.id === windowId && item.actor === actor)
           if (index < 0) return false
           stub.windows.splice(index, 1)
@@ -373,7 +373,7 @@ test('未提交的规则裁定在自然终局后可原样重放，改名或改�
         lastChoice: () => null, setExpiryHold() {},
         daySummary: () => ({ publicAlive: [...seats], nominators: [], pendingExecution: null }),
         reanchorDay: (at2: number) => at2 + 180_000, grimoireSnapshot: () => null, stop: () => false,
-        failWindow(actor: number, windowId: string) {
+        failWindow(actor: number | 'moderator', windowId: string) {
           if (!windows.some(item => item.id === windowId && item.actor === actor)) return false
           windows = []; finished = true; return true
         },
@@ -495,4 +495,45 @@ test('AI 准备后收到私信不自动撤回准备；沉默不冒充准备，�
   assert.equal(room.view(1, now).day?.readyCount, 0)
   assert(room.command(2, { requestId: 'dm-again', epoch: 0, action: { type: 'chat.private', seat: 1, text: '再次来消息' } }, now).ok)
   assert(room.aiView(1, now).agentConversation, '沉默/未提交后仍能接收并回复')
+})
+
+test('主持未提交只结算当前裁定窗口，不能替玩家窗口失败或越权重放', () => {
+  const now = 1_000
+  let windows: RuleWindow[] = [{
+    id: 'mechanism-77', actor: 'moderator', expiresAt: now + 60_000, candidates: [],
+    adjudication: { seat: 1, roleId: 'fixture', hook: 'afterDeath', rules: '测试', reminders: [] },
+  }]
+  const failed: string[] = []
+  const profile: TableProfile = {
+    title: '主持未提交', seats, start(at) {
+      return {
+        dispatch() { return { ok: true as const, requestId: 'x', replayed: false } },
+        view(viewer: number | 'moderator') {
+          return { viewer, epoch: 0, cursor: 0, events: [],
+            windows: viewer === 'moderator' ? windows : [] }
+        },
+        publicView: () => ({ cursor: 0, events: [] }),
+        get nextDeadline() { return windows[0]?.expiresAt ?? null },
+        get pendingWindow() { return windows[0] ?? null },
+        lastChoice: () => null, setExpiryHold() {},
+        daySummary: () => ({ publicAlive: [...seats], nominators: [], pendingExecution: null }),
+        reanchorDay: (at: number) => at + 60_000, grimoireSnapshot: () => null, stop: () => false,
+        failWindow(actor: number | 'moderator', windowId: string) {
+          if (!windows.some(item => item.id === windowId && item.actor === actor)) return false
+          failed.push(`${actor}:${windowId}`); windows = []; return true
+        },
+      }
+    },
+  }
+  const room = new TableRoom('ABCDEF', '主持未提交', profile, true)
+  assert(room.startAllAi(now))
+  const command = { requestId: 'judge-failed', epoch: 0, windowId: 'mechanism-77' }
+  assert.deepEqual(room.adjudicatorDecisionFailed({ ...command, epoch: 1 }, now),
+    { ok: false, code: 'STALE_CONTROL', requestId: 'judge-failed' })
+  assert.deepEqual(room.adjudicatorDecisionFailed(command, now), { ok: true, requestId: 'judge-failed', replayed: false })
+  assert.deepEqual(failed, ['moderator:mechanism-77'])
+  assert.deepEqual(room.adjudicatorDecisionFailed(command, now), { ok: true, requestId: 'judge-failed', replayed: true })
+  assert.deepEqual(room.adjudicatorDecisionFailed({ requestId: 'other', epoch: 0, windowId: 'mechanism-77' }, now),
+    { ok: false, code: 'NOT_ALLOWED', requestId: 'other' })
+  assert.equal(room.decisionFailed(1, { requestId: 'player', epoch: 0, windowId: 'mechanism-77' }, now).ok, false)
 })

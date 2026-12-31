@@ -160,8 +160,8 @@ test('commits guarded targets, a second-stage replacement, and timed state clean
   assert.deepEqual(send(1, choose('select', 'A'), 3, 0, 'select-B'),
     { ok: false, requestId: 'select-B', code: 'REQUEST_CONFLICT' })
   assert.deepEqual(match.view(7, 3, outsider.cursor).events, [
-    { cursor: outsider.cursor + 1, data: effect('public', 'effect-replaced').data },
-    { cursor: outsider.cursor + 2, data: effect([7], 'private-result', { target: 'C', protected: true }).data },
+    { cursor: outsider.cursor + 1, data: effect('public', 'effect-replaced').data, at: 3 },
+    { cursor: outsider.cursor + 2, data: effect([7], 'private-result', { target: 'C', protected: true }).data, at: 3 },
   ])
   const actorOne = match.view(1, 3)
   assert.deepEqual(actorOne.events.map(event => event.data.type === 'rule.effect' ? event.data.kind : event.data.candidateId),
@@ -179,7 +179,7 @@ test('commits guarded targets, a second-stage replacement, and timed state clean
     { ok: true, requestId: 'tick-cleanup', replayed: true })
   assert.equal(match.nextDeadline, null)
   const closed = effect('public', 'closed', { protected: false, timedOut: true }).data
-  assert.deepEqual(match.view(1, 7, actorOne.cursor).events, [{ cursor: actorOne.cursor + 1, data: closed }])
+  assert.deepEqual(match.view(1, 7, actorOne.cursor).events, [{ cursor: actorOne.cursor + 1, data: closed, at: 7 }])
   const final = match.view(7, 7)
   assert.deepEqual(final.events.at(-2)?.data, {
     type: 'rule.choice', window: window('cleanup', 7, 7, 'close'), candidateId: null, at: 7,

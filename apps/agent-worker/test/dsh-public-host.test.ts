@@ -673,3 +673,26 @@ test('公开主持默认 high，实际请求发送 reasoning_effort high；显�
     assert.equal(request.effort, undefined)
   }
 })
+
+test('公开主持遇永久 INVALID_REQUEST 只失败本轮并记录，不谎报主动沉默，也不伪造补发', { timeout: 5000 }, async () => {
+  const port = fakePort(view())
+  const traces: import('../../../packages/contracts/src/developer.ts').DeveloperEvent[] = []
+  class RejectAdapter extends DshSyntheticAdapter {
+    override async *stream() {
+      yield { type: 'usage' as const, usage: { inputTokens: 5, outputTokens: 0, totalTokens: 5 } }
+      yield { type: 'finish' as const, reason: { kind: 'error' as const, failure: { code: 'INVALID_REQUEST', message: 'rejected', status: 400 } } }
+    }
+  }
+  const runtime = await createDshPublicHostRuntime({ model: 'fixture', adapter: new RejectAdapter(() => undefined) })
+  try {
+    const actor = runtime.bind({ port, cooldownMs: 0, onDeveloperEvent: event => traces.push(event) })
+    await actor.poll()
+    await actor.whenIdle()
+    assert.deepEqual(port.spoken, [])
+    const result = traces.find(event => event.event === 'public_host_result')
+    assert.equal(result?.details.result, 'failed')
+    assert.equal(result?.details.attemptedSubmission, false)
+  } finally {
+    await runtime.close()
+  }
+})

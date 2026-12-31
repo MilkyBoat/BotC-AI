@@ -653,3 +653,63 @@ test('主持裁定卡住不阻房间进公聊/提名：阶段切换后旧 dayPha
   assert.equal(room.view(1, now).day?.stage, 'nomination')
   assert.deepEqual(phases, ['private', 'public', 'nomination'])
 })
+
+test('裁定进行中讨论截止不抢开提名，裁定收束后才进入提名', () => {
+  let now = 100_000
+  let windows: import('../../contracts/src/rules.ts').RuleWindow[] = [{
+    id: 'mechanism-77', actor: 'moderator', expiresAt: now + 30_000, candidates: [],
+    adjudication: { seat: 1, roleId: 'fixture', hook: 'afterDeath', rules: '测试', reminders: [] },
+  }]
+  const begins: string[] = []
+  const profile: TableProfile = {
+    title: '裁定阻塞提名', seats: [1, 2, 3],
+    start(at) {
+      return {
+        dispatch(actor: unknown, input: unknown) {
+          const record = input as { action: { type: string; windowId: string } }
+          if (actor === 'moderator' && record.action.type === 'rule.adjudicate') {
+            windows = windows.filter(window => window.id !== record.action.windowId)
+            return { ok: true as const, requestId: 'x', replayed: false }
+          }
+          return { ok: false as const, code: 'NOT_ALLOWED' as const, requestId: 'x' }
+        },
+        view(viewer: number | 'moderator') {
+          return { viewer, epoch: 0, cursor: 0, events: [], windows: viewer === 'moderator' ? windows : [] }
+        },
+        publicView: () => ({ cursor: 0, events: [
+          { cursor: 1, data: { type: 'rule.effect' as const, kind: 'phase', data: {
+            phase: 'day', day: 1, dayStartAt: at, publicStartsAt: at + 30_000,
+            discussionEndsAt: at + 60_000, nominationsEndsAt: at + 60_000,
+          } } },
+        ] }),
+        get nextDeadline() { return windows[0]?.expiresAt ?? null },
+        get pendingWindow() { return windows[0] ?? null },
+        lastChoice: () => null, setExpiryHold() {},
+        daySummary: () => ({ publicAlive: [1, 2, 3], nominators: [], pendingExecution: null }),
+        reanchorDay: (at2: number) => at2 + 60_000,
+        grimoireSnapshot: () => null, stop: () => false,
+        beginDayPhase(phase: string) { begins.push(phase); return false },
+      }
+    },
+  }
+  const room = new TableRoom('ABCDEF', '裁定阻塞提名', profile, false, { hostSeated: true })
+  assert(room.startAllAi(now))
+  // 私聊阶段结束仍不应跳进提名，因为说书人裁定尚未收束。
+  now += 30_000
+  room.tick(now)
+  assert.equal(room.view(1, now).day?.stage, 'poll')
+  now += 30_000
+  room.tick(now)
+  assert.equal(room.view(1, now).day?.stage, 'poll', '讨论截止时仍有待裁定窗口，不抢开提名')
+  assert(!begins.includes('nomination'))
+  // 主持裁定完成，再触发一次时钟，才正常进入提名。
+  const judge = room.adjudicatorView(now)!
+  const ruling = room.adjudicatorCommand({ requestId: 'finish-window', epoch: judge.epoch,
+    action: { type: 'rule.adjudicate', windowId: 'mechanism-77', ruling: {
+      mode: 'normal', reason: '完成裁定', sources: ['fixture'], tools: [],
+    } } }, now)
+  assert(ruling.ok, JSON.stringify(ruling))
+  room.tick(now + 1)
+  assert.equal(room.view(1, now + 1).day?.stage, 'nomination')
+  assert(begins.includes('nomination'))
+})

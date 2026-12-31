@@ -368,6 +368,49 @@ test('独立裁定入口只向受权主持开放当前资料，裁定一次后�
   await until(() => hasPhase(first.frames.at(-1), 'discussion') === true && hasPhase(second.frames.at(-1), 'discussion') === true)
 })
 
+test('主持未提交入口鉴权、只接受当前裁定窗口、重放幂等且不携带裁定内容', async t => {
+  const adjudicatorToken = 'decision-failed-judge'
+  const api = await startApi({ profile: createFixtureProfile(true), adjudicatorToken })
+  t.after(api.close)
+  const { roomId, cookie: host } = await api.member('/api/rooms', '主持未提交')
+  const { cookie: guest } = await api.member(`/api/rooms/${roomId}/join`, '乙')
+  const ready = { type: 'room.ready', ready: true } as const
+  assert((await api.command(roomId, host, 'ready', ready)).ok)
+  assert((await api.command(roomId, guest, 'ready', ready)).ok)
+  assert((await api.command(roomId, host, 'start', { type: 'room.start' })).ok)
+  const url = `${api.base}/internal/rooms/${roomId}/adjudicator`
+  const body = { requestId: 'judge-failed', epoch: 0, windowId: 'setup' }
+  const post = (payload: unknown, token = adjudicatorToken) => fetch(`${url}/decision-failed`, {
+    method: 'POST', headers: { ...json, Authorization: `Bearer ${token}` }, body: JSON.stringify(payload),
+  })
+  assert.equal((await post(body, 'invalid-token')).status, 401)
+  assert.deepEqual(await (await post({ ...body, epoch: 9 })).json(),
+    { ok: false, code: 'STALE_CONTROL', requestId: 'judge-failed' })
+  assert.deepEqual(await (await post({ ...body, windowId: 'not-a-window' })).json(),
+    { ok: false, code: 'NOT_ALLOWED', requestId: 'judge-failed' })
+  const [first, second] = await Promise.all([post(body), post(body)])
+  const receipts = await Promise.all([first.json() as Promise<Receipt>, second.json() as Promise<Receipt>])
+  assert.deepEqual(receipts.map(receipt => receipt.ok && receipt.replayed).sort(), [false, true])
+  const view = await api.view(roomId, host)
+  assert(!view.rule?.events.some(({ data }) => data.type === 'rule.effect' &&
+    (data.kind === 'adjudication-applied' || data.kind === 'adjudication-blocked')))
+  assert(!JSON.stringify(view).includes('裁定'))
+})
+
+test('非裁定模块拒绝主持未提交入口，不把普通玩家窗口当作裁定', async t => {
+  const adjudicatorToken = 'decision-failed-plain'
+  const api = await startApi({ profile: createFixtureProfile(), adjudicatorToken })
+  t.after(api.close)
+  const { roomId, cookie } = await api.member('/api/rooms', '非裁定')
+  assert((await api.command(roomId, cookie, 'ready', { type: 'room.ready', ready: true })).ok)
+  assert((await api.command(roomId, cookie, 'start', { type: 'room.start' })).ok)
+  const response = await fetch(`${api.base}/internal/rooms/${roomId}/adjudicator/decision-failed`, {
+    method: 'POST', headers: { ...json, Authorization: `Bearer ${adjudicatorToken}` },
+    body: JSON.stringify({ requestId: 'plain', epoch: 0, windowId: 'opening-1' }),
+  })
+  assert.deepEqual(await response.json(), { ok: false, code: 'NOT_ALLOWED', requestId: 'plain' })
+})
+
 test('外部玩家只接管 AI 席位，以房间时钟校验本席行动和重复提交', async t => {
   const playerToken = 'test-player-token'
   const adjudicatorToken = 'test-adjudicator-token'

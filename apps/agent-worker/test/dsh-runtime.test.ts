@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import { createServer } from 'node:http'
 import { test } from 'node:test'
 import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
 import type { RuleCommand, RuleEffectEvent, RuleView, RuleViewer, RuleWindow } from '../../../packages/contracts/src/rules.ts'
@@ -2021,4 +2023,145 @@ test('同席取消必须等旧 DSH 真正空闲：旧轮次扣住 whenIdle 时�
     releaseOld()
     await runtime.close()
   }
+})
+
+test('模型永久 INVALID_REQUEST 不在同一窗口原样重试三次，只报告本窗口未提交', { timeout: 5000 }, async () => {
+  const player = fakeRoom(2, playerWindow())
+  let requests = 0
+  class PermanentRequestErrorAdapter extends DshSyntheticAdapter {
+    override async *stream() {
+      requests += 1
+      yield { type: 'usage' as const, usage: { inputTokens: 10, outputTokens: 0, totalTokens: 10 } }
+      yield {
+        type: 'finish' as const,
+        reason: { kind: 'error' as const, failure: { code: 'INVALID_REQUEST', message: 'provider rejected the request body', status: 400 } },
+      }
+    }
+  }
+  const runtime = await createDshRoomRuntime({ model: 'fixture', adapter: new PermanentRequestErrorAdapter(() => undefined) })
+  try {
+    const traces: Record<string, unknown>[] = []
+    const actor = runtime.bind({ port: player.port, onTrace: event => traces.push(event) })
+    await actor.poll()
+    await actor.whenIdle()
+    assert.equal(requests, 1, '400 不可重试，不能原样重发三次')
+    assert.deepEqual(player.commands, [], '不陈选、不写 fallback 动作')
+    assert.deepEqual(player.failed, ['player-window'], '只报告本窗口未提交，由房间超时推进')
+    assert.ok(traces.some(event => event.event === 'model_finish' && event.code === 'INVALID_REQUEST'))
+    assert.ok(traces.some(event => event.event === 'decision_unsubmitted' && event.reported === true))
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('私密裁定窗口遇永久 INVALID_REQUEST 只申请裁定窗口未提交，不提交任何裁定内容', { timeout: 5000 }, async () => {
+  const referee = fakeRoom('moderator', moderatorWindow(), 'GM_ONLY')
+  let requests = 0
+  class PermanentAdjudicationErrorAdapter extends DshSyntheticAdapter {
+    override async *stream() {
+      requests += 1
+      yield { type: 'usage' as const, usage: { inputTokens: 10, outputTokens: 0, totalTokens: 10 } }
+      yield {
+        type: 'finish' as const,
+        reason: { kind: 'error' as const, failure: { code: 'INVALID_REQUEST', message: 'provider rejected the request body', status: 400 } },
+      }
+    }
+  }
+  const runtime = await createDshRoomRuntime({ model: 'fixture', adapter: new PermanentAdjudicationErrorAdapter(() => undefined) })
+  try {
+    const traces: Record<string, unknown>[] = []
+    const actor = runtime.bind({ port: referee.port, onTrace: event => traces.push(event) })
+    await actor.poll()
+    await actor.whenIdle()
+    assert.equal(requests, 1, '裁定 400 不原样重试')
+    assert.deepEqual(referee.commands, [], '绝不提交猜测裁定或 rule.adjudicate')
+    assert.deepEqual(referee.failed, ['private-window'], '只报告裁定窗口未提交')
+    assert.ok(traces.some(event => event.event === 'decision_unsubmitted' && event.reported === true))
+    assert.equal(traces.some(event => event.event === 'engine_submit' && event.action === 'rule.adjudicate'), false)
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('裁定窗口未提交入口明确拒绝时记录 false 与拒绝码，不伪造已报告或裁定动作', { timeout: 5000 }, async () => {
+  const referee = fakeRoom('moderator', moderatorWindow(), 'GM_ONLY')
+  referee.port.failDecision = async command => ({ ok: false, code: 'NOT_ALLOWED', requestId: command.requestId })
+  class PermanentAdjudicationErrorAdapter extends DshSyntheticAdapter {
+    override async *stream() {
+      yield { type: 'finish' as const, reason: { kind: 'error' as const, failure: { code: 'INVALID_REQUEST', message: 'rejected', status: 400 } } }
+    }
+  }
+  const runtime = await createDshRoomRuntime({ model: 'fixture', adapter: new PermanentAdjudicationErrorAdapter(() => undefined) })
+  try {
+    const traces: Record<string, unknown>[] = []
+    const actor = runtime.bind({ port: referee.port, onTrace: event => traces.push(event) })
+    await actor.poll()
+    await actor.whenIdle()
+    assert.deepEqual(referee.commands, [])
+    assert.ok(traces.some(event => event.event === 'decision_unsubmitted' &&
+      event.reported === false && event.reason === 'NOT_ALLOWED'))
+    assert.equal(traces.some(event => event.event === 'engine_submit'), false)
+  } finally {
+    await runtime.close()
+  }
+})
+
+test('Worker 端到端：真实本地端口收到永久 400 后只向房间 decision-failed 报未提交，绝不 POST 裁定动作', { timeout: 8000 }, async t => {
+  const { createRoomAgentPort } = await import('../../../packages/agent-runtime/src/room-agent-port.ts')
+  const posts: { url?: string | undefined; body: unknown }[] = []
+  let failDecisionReceiptRequest = ''
+  const server = createServer(async (request, response) => {
+    const chunks: Buffer[] = []
+    for await (const chunk of request) chunks.push(chunk)
+    const raw = Buffer.concat(chunks).toString('utf8')
+    if (request.method === 'POST') {
+      const body = JSON.parse(raw) as { requestId?: string }
+      posts.push({ url: request.url, body })
+      if (request.url === '/internal/rooms/ABCDEF/player-agents/2/decision-failed') {
+        failDecisionReceiptRequest = body.requestId ?? ''
+        response.setHeader('Content-Type', 'application/json')
+        response.end(JSON.stringify({ ok: true, requestId: body.requestId, replayed: false }))
+        return
+      }
+      response.writeHead(404, { 'Content-Type': 'application/json' })
+      response.end(JSON.stringify({ code: 'NOT_FOUND' }))
+      return
+    }
+    response.setHeader('Content-Type', 'application/json')
+    response.end(JSON.stringify({
+      roomId: 'ABCDEF', viewer: 2,
+      rule: { viewer: 2, epoch: 1, cursor: 0, events: [], windows: [{
+        id: 'e2e-window', actor: 2, expiresAt: Date.now() + 15000, candidates: [{ id: 'valid', label: '合法候选' }],
+      }] },
+      events: [],
+    }))
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => { server.closeAllConnections(); server.close() })
+  const address = server.address()
+  assert(address && typeof address !== 'string')
+  const port = createRoomAgentPort({ baseUrl: `http://127.0.0.1:${address.port}`, roomId: 'ABCDEF', viewer: 2, token: 'local-e2e' })
+  class PermanentErrorAdapter extends DshSyntheticAdapter {
+    override async *stream() {
+      yield { type: 'finish' as const, reason: { kind: 'error' as const, failure: { code: 'INVALID_REQUEST', message: 'rejected', status: 400 } } }
+    }
+  }
+  const runtime = await createDshRoomRuntime({ model: 'fixture', adapter: new PermanentErrorAdapter(() => undefined) })
+  try {
+    const traces: Record<string, unknown>[] = []
+    const actor = runtime.bind({ port, onTrace: event => traces.push(event) })
+    await actor.poll()
+    await actor.whenIdle()
+  } finally {
+    await runtime.close()
+  }
+  assert.equal(posts.length, 1, '只上报一次未提交，不向 commands 提交任何动作')
+  assert.equal(posts[0]!.url, '/internal/rooms/ABCDEF/player-agents/2/decision-failed')
+  const body = posts[0]!.body as Record<string, unknown>
+  assert.deepEqual(Object.keys(body).sort(), ['epoch', 'requestId', 'windowId'])
+  assert.equal(body.windowId, 'e2e-window')
+  assert.equal(body.epoch, 1)
+  assert.equal(typeof failDecisionReceiptRequest, 'string')
+  assert.equal('action' in body || 'ruling' in body, false, '未提交报告不能携带任何裁定或动作内容')
 })

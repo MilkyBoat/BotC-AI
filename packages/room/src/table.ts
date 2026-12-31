@@ -19,7 +19,7 @@ type TableMatch = Pick<RuleMatch<never>, 'dispatch' | 'view' | 'publicView' | 'n
   /** 进入白天阶段时通知规则层开启或结算对应阶段的白天主动技能。 */
   beginDayPhase?: (phase: 'private' | 'public' | 'nomination', now: number) => boolean
   /** 规则层确认该席位指定窗口没有提交；不产生主动选择或投票。 */
-  failWindow?: (actor: number, windowId: string, now: number) => boolean
+  failWindow?: (actor: number | 'moderator', windowId: string, now: number) => boolean
 }
 
 export interface TableProfile {
@@ -559,12 +559,12 @@ export class TableRoom {
     const day = this.#day
     if (!day) return false
     if (day.stage === 'private') {
-      if (now >= day.discussionEndsAt) { this.#openNominations(now); return true }
+      if (now >= day.discussionEndsAt) return this.#openNominations(now)
       if (now >= day.publicStartsAt) { this.#enterPublic(now); return true }
       return false
     }
     if (day.stage === 'poll') {
-      if (now >= day.discussionEndsAt) { this.#openNominations(now); return true }
+      if (now >= day.discussionEndsAt) return this.#openNominations(now)
       const seat = day.seats[day.speechIndex]
       if (seat !== undefined && day.speechDeadline !== null && now >= day.speechDeadline) {
         this.#timeoutSpeech(seat, now)
@@ -572,17 +572,26 @@ export class TableRoom {
       }
       return false
     }
-    if (day.stage === 'free' && now >= day.discussionEndsAt) {
-      this.#openNominations(now)
-      return true
-    }
+    if (day.stage === 'free' && now >= day.discussionEndsAt) return this.#openNominations(now)
     return false
   }
 
   /** 讨论结束进入提名：此时才按原规则给提名流程独立计时，不沿用讨论总截止。 */
-  #openNominations(now: number) {
+  #openNominations(now: number): boolean {
     const day = this.#day!
-    if (day.stage === 'nomination') return
+    if (day.stage === 'nomination') return true
+    this.#checkFinished(now)
+    if (this.#stopped || this.#finished) return false
+    // 引擎权威摘要已关日（如实际处决或裁定阻塞）时，房间不得自行再开提名。
+    const summary = this.#match?.daySummary()
+    if (summary?.dayOpen === false) {
+      day.dayOpen = false
+      day.pendingExecution = summary.pendingExecution ?? null
+      day.executedPlayer = summary.executedPlayer ?? null
+      return false
+    }
+    // 当前仍有任意私密裁定窗口（即使不是最早截止项）时，开启提名只能等规则层收束。
+    if (this.#match?.view('moderator', now).windows.some(window => window.adjudication)) return false
     const reanchored = this.#match?.reanchorDay(now) ?? null
     if (reanchored !== null) day.nominationsEndsAt = reanchored
     day.stage = 'nomination'
@@ -604,6 +613,7 @@ export class TableRoom {
       }
     }
     this.#refreshDay(now)
+    return true
   }
 
   #recordNominationChoice(
@@ -977,6 +987,35 @@ export class TableRoom {
       this.#refreshDay(now)
     }
     return receipt
+  }
+
+  /** 主持 Worker 专用：当前裁定窗口未提交，由规则层按未提交超时路径收束，绝不代选或伪造裁定。 */
+  adjudicatorDecisionFailed(input: unknown, now: number): Receipt {
+    const command = parseNoSubmissionCommand(input)
+    if (!command) return { ok: false, code: 'INVALID_COMMAND', requestId: '' }
+    const { requestId, epoch, windowId } = command
+    const reject = (code: Rejection): Receipt => ({ ok: false, requestId, code })
+    if (!this.#match) return reject('WRONG_PHASE')
+    if (epoch !== this.#match.view('moderator', now).epoch) return reject('STALE_CONTROL')
+    const key = `${epoch}:${requestId}`
+    const payload = JSON.stringify({ kind: 'decision-failed', windowId })
+    const previous = this.#judgeAccepted.get(key)
+    if (previous !== undefined) {
+      return previous === payload ? { ok: true, requestId, replayed: true } : reject('REQUEST_CONFLICT')
+    }
+    if (this.#stopped || this.#finished) return reject('WRONG_PHASE')
+    this.#syncDay(now)
+    if (this.#catchUpDay(now)) return reject('EXPIRED')
+    const active = this.#match.view('moderator', now).windows.find(window => window.id === windowId)
+    if (!active?.adjudication) return reject('NOT_ALLOWED')
+    if (this.#day && this.#isDayPhaseWindowHidden(active, this.#day.stage)) return reject('WRONG_PHASE')
+    if (!this.#match.failWindow) return reject('NOT_ALLOWED')
+    if (!this.#match.failWindow('moderator', windowId, now)) return reject('NOT_ALLOWED')
+    this.#judgeAccepted.set(key, payload)
+    this.#checkFinished(now)
+    this.#syncDay(now)
+    this.#refreshDay(now)
+    return { ok: true, requestId, replayed: false }
   }
 
   #startMatch(now: number): Rejection | null {

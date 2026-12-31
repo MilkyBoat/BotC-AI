@@ -47,6 +47,10 @@ test('陈述回执不显示成超时，A/B 跳过、公开陈述与意向/确认
   '乙 确认对 丙的有效票：本次不投')
   assert.equal(ruleEventLine({ type: 'rule.effect', kind: 'ballot-result',
     data: { player: 3, votes: 2 } }, view), '丙 获得 2 张赞成票')
+  assert.equal(ruleEventLine({ type: 'rule.effect', kind: 'game-stopped',
+    data: { reason: 'adjudication-blocked', seat: 2, roleId: 'imp', hook: 'day', windowId: 'w1' } }, view),
+  '本局已中止 · 不计胜负')
+  assert.equal(ruleEventLine({ type: 'rule.effect', kind: 'game-stopped', data: null }, view), '对局已强制结束')
 })
 
 test('nomination.unsubmitted 区分未提名、未陈述理由、未回应', () => {

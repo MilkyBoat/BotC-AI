@@ -135,10 +135,10 @@ export function createRoomAgentPort({ baseUrl, roomId, viewer, token }: RoomAgen
       }
     },
     submit: (command, signal) => submit('commands', command, signal),
+    failDecision: (command, signal) => submit('decision-failed', command, signal),
     ...(viewer !== 'moderator' ? {
       submitConversation: (command: AgentConversationCommand, signal?: AbortSignal) =>
         submit('social-commands', command, signal),
-      failDecision: (command, signal) => submit('decision-failed', command, signal),
     } : {}),
   }
 }

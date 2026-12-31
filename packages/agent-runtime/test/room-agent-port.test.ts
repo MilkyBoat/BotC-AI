@@ -134,3 +134,22 @@ test('未提交报告使用玩家原路径同级 decision-failed，透传房间�
   assert.deepEqual(receipt, { ok: false, code: 'NOT_ALLOWED', requestId: 'failed-1' })
   assert.deepEqual(bodies, [JSON.stringify(command), JSON.stringify(command)])
 })
+
+test('主持端也可报告裁定未提交，走 adjudicator/decision-failed 且不携带裁定内容', async t => {
+  const bodies: string[] = []
+  let attempt = 0
+  const baseUrl = await localServer(t, async (request, response) => {
+    assert.equal(request.url, `/internal/rooms/${roomId}/adjudicator/decision-failed`)
+    assert.equal(request.headers.authorization, `Bearer ${token}`)
+    const chunks: Buffer[] = []
+    for await (const chunk of request) chunks.push(chunk)
+    bodies.push(Buffer.concat(chunks).toString('utf8'))
+    if (++attempt === 1) return response.destroy()
+    send(response, { ok: true, requestId: 'failed-judge', replayed: false })
+  })
+  const client = createRoomAgentPort({ baseUrl, roomId, viewer: 'moderator', token })
+  const command = { requestId: 'failed-judge', epoch: 0, windowId: 'mechanism-77' }
+  assert.ok(client.failDecision)
+  assert.deepEqual(await client.failDecision(command), { ok: true, requestId: 'failed-judge', replayed: false })
+  assert.deepEqual(bodies, [JSON.stringify(command), JSON.stringify(command)])
+})

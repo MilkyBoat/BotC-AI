@@ -1,12 +1,26 @@
 import type { Receipt, Rejection } from '../../contracts/src/index.ts'
 import { isRuleId, maxRuleGuesses, parseRuleCommand, ruleWindowAcceptsGuesses, ruleWindowChoices, ruleWindowInput } from '../../contracts/src/rules.ts'
 import type { RuleActor, RuleAudience, RuleDayPhase, RuleEvent, RuleView, RuleViewer, RuleWindow } from '../../contracts/src/rules.ts'
-import { projectEvents } from '../../visibility/src/events.ts'
 import { assessRuleCoverage } from './rule-module.ts'
 import type { RuleCoverageReport, RuleMatchConfig, RuleModule, RuleResolution, RuleTransition } from './rule-module.ts'
 
-type StoredRuleEvent = { audience: RuleAudience; data: RuleEvent }
+type StoredRuleEvent = { audience: RuleAudience; data: RuleEvent; at: number }
 const ruleOps = new Set(['mark', 'effect', 'remove', 'ability', 'role', 'alignment', 'perceived', 'wake', 'kill', 'revive', 'death', 'suppressDeaths', 'vote', 'nomination', 'schedule', 'holdWin', 'win', 'ask', 'message'])
+
+function projectRuleEvents(
+  log: readonly StoredRuleEvent[],
+  viewer: RuleViewer | null,
+  after = 0,
+): { events: { cursor: number; data: RuleEvent; at: number }[]; cursor: number } {
+  const events: { cursor: number; data: RuleEvent; at: number }[] = []
+  let cursor = 0
+  for (const item of log) {
+    if (item.audience !== 'public' && (viewer === null || !item.audience.includes(viewer))) continue
+    cursor++
+    if (cursor > after) events.push({ cursor, data: structuredClone(item.data), at: item.at })
+  }
+  return { cursor, events }
+}
 
 export type RuleMatchStart<State> =
   | { ok: false; coverage: RuleCoverageReport }
@@ -124,7 +138,7 @@ export class RuleMatch<State> {
     if (this.#windows.size === 0 || !Number.isSafeInteger(now) || now < this.#lastTime) return false
     this.#windows.clear()
     this.#lastTime = now
-    this.#events.push({ audience: 'public', data: { type: 'rule.effect', kind: 'game-stopped', data: null } })
+    this.#events.push({ audience: 'public', data: { type: 'rule.effect', kind: 'game-stopped', data: null }, at: now })
     return true
   }
 
@@ -208,6 +222,7 @@ export class RuleMatch<State> {
     if (resolution && !resolution.window.timer) {
       this.#events.push({
         audience: [resolution.window.actor],
+        at: now,
         data: {
           type: 'rule.choice',
           window: resolution.window,
@@ -218,7 +233,7 @@ export class RuleMatch<State> {
         },
       })
     }
-    for (const event of transition.events) this.#events.push(event)
+    for (const event of transition.events) this.#events.push({ ...event, at: now })
   }
 
   dispatch(actor: RuleActor, input: unknown, now: number): Receipt {
@@ -312,11 +327,13 @@ export class RuleMatch<State> {
    * 机器尝试耗尽后替本席确认“未提交”：复用该窗口的超时结算路径，不产生玩家主动选择。
    * 只处理本席当前未完成窗口，不推进其它窗口或全局时钟；过期、已完成或非本人的窗口返回 false。
    */
-  failWindow(actor: number, windowId: string, now: number): boolean {
-    if (!Number.isSafeInteger(actor) || !isRuleId(windowId) ||
+  failWindow(actor: number | 'moderator', windowId: string, now: number): boolean {
+    if (!Number.isSafeInteger(actor === 'moderator' ? 0 : actor) || !isRuleId(windowId) ||
         !Number.isSafeInteger(now) || now < this.#lastTime) return false
     const window = this.#windows.get(windowId)
-    if (!window || window.actor !== actor || window.adjudication) return false
+    if (!window || window.actor !== actor) return false
+    if (actor !== 'moderator' && window.adjudication) return false
+    if (actor === 'moderator' && !window.adjudication) return false
     if (now >= window.expiresAt && !this.#isHeld(window)) return false
     this.#resolveWindow({ type: 'timeout', window, unsubmitted: true }, now)
     return true
@@ -326,7 +343,7 @@ export class RuleMatch<State> {
   publicView(now: number): Pick<RuleView, 'cursor' | 'events'> {
     if (!Number.isSafeInteger(now) || now < this.#lastTime) throw new Error('规则视图的查询时间无效')
     this.#advanceExpired(now)
-    return projectEvents<RuleViewer | null, RuleEvent>(this.#events, null)
+    return projectRuleEvents(this.#events, null)
   }
 
   daySummary() {
@@ -378,7 +395,7 @@ export class RuleMatch<State> {
     if (!this.#isViewer(viewer)) throw new Error('规则视角无效')
     if (!Number.isSafeInteger(now) || now < this.#lastTime) throw new Error('规则视图的查询时间无效')
     this.#advanceExpired(now)
-    const projection = projectEvents(this.#events, viewer)
+    const projection = projectRuleEvents(this.#events, viewer)
     const validAfter = Number.isSafeInteger(after) && after >= 0 && after <= projection.cursor ? after : 0
     const windows = [...this.#windows.values()].filter(window => !window.timer && window.actor === viewer && (now < window.expiresAt || this.#isHeld(window)))
     const grimoire = viewer === 'moderator' ? this.grimoireSnapshot() : undefined

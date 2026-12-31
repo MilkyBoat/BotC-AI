@@ -86,7 +86,7 @@ export function ruleEventLine(event: RuleEvent, view: TableView): string {
   const data = fields(event.data)
   if (event.kind === 'identity') return `身份更新：${data.name ?? (typeof data.roleId === 'string' ? roleName(view, data.roleId) : '已确认')}`
   if (event.kind === 'evil-bluffs' && Array.isArray(event.data)) {
-    return `可诈称的角色：${event.data.filter(role => typeof role === 'string').map(role => roleName(view, role)).join('、')}`
+    return `不在场角色：${event.data.filter(role => typeof role === 'string').map(role => roleName(view, role)).join('、')}`
   }
   if (event.kind === 'nomination-turn' && typeof data.actor === 'number') return `轮到 ${seatName(view, data.actor)} 提名`
   if (event.kind === 'nomination' && typeof data.actor === 'number' && typeof data.target === 'number') {
@@ -123,6 +123,9 @@ export function ruleEventLine(event: RuleEvent, view: TableView): string {
   if (event.kind === 'game-over') {
     const winner = factionName(fields(event.data).winner)
     return winner ? `对局结束：${winner}获胜` : '对局结束'
+  }
+  if (event.kind === 'game-stopped') {
+    return data.reason === 'adjudication-blocked' ? '本局已中止 · 不计胜负' : '对局已强制结束'
   }
   const detail = displayValue(event.data)
   return detail ? `${effectTitles[event.kind] ?? event.kind}：${detail}` : effectTitles[event.kind] ?? event.kind

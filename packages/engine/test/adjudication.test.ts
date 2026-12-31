@@ -180,18 +180,40 @@ test('持续效果与记忆标记在 night、dawn、dayEnd 边界到期', async 
   })
 })
 
-test('裁定超时重开窗口而不跳过能力，旧窗口不可提交', () => {
+test('裁定超时 fail-closed 中止本局，不重复重开窗口，也不伪造裁定已执行', () => {
   const game = fixture([mediated('judge', ['day']), ...ordinary()], [hook('day', [1]), emit('continued', true), wait()])
   const old = game.window()
   const view = game.advanceTime(old.expiresAt)
-  const next = view.windows[0]!
-  assert(next.adjudication)
-  assert.notEqual(next.id, old.id)
-  assert.equal(game.effect('continued'), undefined)
+  assert.deepEqual(view.windows, [], '超时关闭当前裁定窗口，不重新打开同钩子窗口')
+  assert.equal(game.effect('continued'), undefined, '未提交裁定不能越过技能继续主流程')
+  assert.equal(game.effect('adjudication-applied'), undefined)
+  const blocked = game.effect('adjudication-blocked') as Record<string, unknown>
+  assert.equal(blocked.windowId, old.id)
+  assert.equal(blocked.hook, 'day')
+  assert.equal(blocked.seat, 1)
+  assert.equal(blocked.unsubmitted, false)
+  assert.deepEqual(game.effect('game-stopped'), { reason: 'adjudication-blocked' }, '公开事件只给通用原因')
   assert.equal(game.dispatch('moderator', { type: 'rule.adjudicate', windowId: old.id,
     ruling: { mode: 'normal', reason: '迟到裁定', sources: [source], tools: [] } }).ok, false)
-  game.adjudicate([])
-  assert.equal(game.effect('continued'), true)
+  assert.equal(game.match.daySummary()?.dayOpen, false)
+})
+
+test('裁定超时公开投影不泄露席位、角色、钩子或窗口，并关闭其它排队窗口', () => {
+  const game = fixture([mediated('judge', ['day']), ...ordinary()], [hook('day', [1]), emit('continued', true), wait()])
+  const old = game.window()
+  game.advanceTime(old.expiresAt)
+  const stopped = game.view(1).events.find(event =>
+    event.data.type === 'rule.effect' && event.data.kind === 'game-stopped')!.data
+  assert.equal(stopped.type, 'rule.effect')
+  assert.deepEqual(stopped.data, { reason: 'adjudication-blocked' })
+  assert.doesNotMatch(JSON.stringify(stopped), /mechanism-|roleId|"seat":|"hook":|"windowId":/)
+  const moderator = game.events().find(event => event.kind === 'adjudication-blocked')!
+  assert.equal(moderator.kind, 'adjudication-blocked')
+  assert.equal((moderator.data as { seat: number }).seat, 1)
+  assert.equal((moderator.data as { roleId: string }).roleId, 'judge')
+  assert.equal((moderator.data as { hook: string }).hook, 'day')
+  assert.equal(game.match.reanchorDay(old.expiresAt + 1), null)
+  assert.equal(game.match.beginDayPhase('nomination', old.expiresAt + 1), false)
 })
 
 test('工具死亡沿统一 beforeDeath、death、afterDeath 顺序，再检查胜负', () => {

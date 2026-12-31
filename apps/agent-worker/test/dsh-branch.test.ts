@@ -4,9 +4,9 @@ import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
 import type { RoomAgentPort } from '../../../packages/agent-runtime/src/room-agent-port.ts'
 import type { ModelUsageRecord } from '../../../packages/contracts/src/developer.ts'
 import { createDshRoomRuntime } from '../src/dsh-runtime.ts'
-import { mountDshCompaction, dshContextWindow } from '../src/dsh-common.ts'
+import { compactionConfig, mountDshCompaction, mountDshCompactionForRoute, dshContextWindow } from '../src/dsh-common.ts'
 import { Context } from '@deepseek-ai/cordis'
-import LlmRuntime from '@deepseek-ai/dsh-llm'
+import LlmRuntime, { LlmAdapter, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import SessionStore from '@deepseek-ai/dsh-session-store'
 import SessionData from '@deepseek-ai/dsh-session-data-persisted'
 import SessionProjection from '@deepseek-ai/dsh-session-projection'
@@ -102,6 +102,46 @@ test('私密主持换控权代次后，旧分叉建议不进入新代次窗口',
   }
 })
 
+
+test('压缩策略按 200k 窗口和 128k 输出预留可解：阈值高于保留预算，不再静默失效', () => {
+  const config = compactionConfig(128_000)
+  assert.equal(config.maxTokens, 9_000)
+  assert.equal(config.headroomTokens, 9_000)
+  const messageBudget = dshContextWindow - 128_000
+  const threshold = Math.min(dshContextWindow * config.thresholdRatio!, messageBudget - config.headroomTokens!)
+  const retained = Math.floor(messageBudget * config.retainRatio!)
+  assert.equal(threshold, 63_000)
+  assert.equal(retained, 11_520)
+  assert.ok(retained < threshold, '保留预算必须小于压缩阈值，否则官方配置会在运行时拒绝压缩')
+  assert.throws(() => compactionConfig(384_000), /超过上下文窗口/)
+})
+
+test('压缩预留从 SDK 路由 defaultMaxTokens 解析，与实际计费 budget 一致', async () => {
+  const ctx = new Context()
+  try {
+    await ctx.plugin(LlmRuntime)
+    await ctx.plugin(SessionStore); await ctx.plugin(SessionData); await ctx.plugin(SessionProjection)
+    class RouteBudgetAdapter extends LlmAdapter {
+      override async resolveModel(provider: string, model: string) {
+        return {
+          provider, id: model, name: model, context: { contextWindow: dshContextWindow }, defaultMaxTokens: 128_000,
+          reasoning: { efforts: [{ id: ReasoningEffortId('high'), name: 'high' }], defaultEffort: ReasoningEffortId('high') },
+        }
+      }
+      override async *stream() {
+        yield { type: 'finish' as const, reason: { kind: 'stop' as const } }
+      }
+    }
+    ctx.llm.registerAdapter(['botc-model'], new RouteBudgetAdapter())
+    await mountDshCompactionForRoute(ctx, 'botc-model', 'fixture')
+    const engine = ctx.get('compaction') as { config?: { headroomTokens?: number; maxTokens?: number; retainRatio?: number } } | undefined
+    assert.equal(engine?.config?.headroomTokens, 9_000, 'SDK route defaultMaxTokens 128k 对应摘要余量 9k')
+    assert.equal(engine?.config?.maxTokens, 9_000)
+    assert.equal(engine?.config?.retainRatio, 0.16)
+  } finally {
+    await ctx.fiber.dispose()
+  }
+})
 
 test('官方 compaction 最小链挂载后提供 compaction 与 tokenMeter，上下文窗口配置为 200000', async () => {
   const ctx = new Context()

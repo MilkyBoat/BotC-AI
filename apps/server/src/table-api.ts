@@ -328,16 +328,17 @@ export function createTableApi({
       return
     }
     if ((action === 'commands' || action === 'social-commands' || action === 'decision-failed') && request.method === 'POST') {
-      if ((action === 'social-commands' || action === 'decision-failed') && seat === null) {
+      if (action === 'social-commands' && seat === null) {
         throw new RequestFailure(404, 'NOT_FOUND', '未找到接口')
       }
       const input = await readJson(request)
       const at = now()
       advance(entry, at)
-      const receipt = seat === null ? entry.room.adjudicatorCommand(input, at) :
-        action === 'social-commands' ? entry.room.aiConversationCommand(seat, input, at) :
-        action === 'decision-failed' ? entry.room.decisionFailed(seat, input, at) :
-        entry.room.aiCommand(seat, input, at)
+      const receipt = seat === null
+        ? action === 'decision-failed' ? entry.room.adjudicatorDecisionFailed(input, at) : entry.room.adjudicatorCommand(input, at)
+        : action === 'social-commands' ? entry.room.aiConversationCommand(seat, input, at)
+        : action === 'decision-failed' ? entry.room.decisionFailed(seat, input, at)
+        : entry.room.aiCommand(seat, input, at)
       if (receipt.ok && !receipt.replayed) publish(entry)
       settle(entry)
       arm(entry)
@@ -456,7 +457,7 @@ export function createTableApi({
         : { ok: false, requestId: command.requestId, code: 'NOT_ALLOWED' })
       return
     }
-    const adjudicatorRoute = /^\/internal\/rooms\/([0-9A-F]{6})\/adjudicator\/(view|commands)$/.exec(path)
+    const adjudicatorRoute = /^\/internal\/rooms\/([0-9A-F]{6})\/adjudicator\/(view|commands|decision-failed)$/.exec(path)
     if (adjudicatorRoute) {
       await handleLocalAgent(request, response, adjudicatorRoute[1]!, adjudicatorRoute[2]!, null)
       return

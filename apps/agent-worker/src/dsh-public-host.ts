@@ -17,7 +17,7 @@ import type { PublicHostView, TableEvent, TableMember } from '../../../packages/
 import { publicHostStageFingerprint } from '../../../packages/contracts/src/public-host-stage.ts'
 import type { RuleEvent } from '../../../packages/contracts/src/rules.ts'
 import type { DeveloperContent, DeveloperEvent } from '../../../packages/contracts/src/developer.ts'
-import { dshContextWindow, mountDshCompaction } from './dsh-common.ts'
+import { dshContextWindow, mountDshCompactionForRoute } from './dsh-common.ts'
 import { readDshOutputBudget, readDshReasoning } from './dsh-model-budget.ts'
 import type { DshReasoning } from './dsh-model-budget.ts'
 import { createModelUsageMeter } from './dsh-model-usage.ts'
@@ -285,6 +285,8 @@ interface HostTurn {
 interface HostDecision {
   controller: AbortController
   done?: Promise<void>
+  modelError?: boolean
+  modelErrorCode?: string | undefined
 }
 
 interface HostDelta {
@@ -398,6 +400,15 @@ export class DshPublicHostActor {
           if (this.#options.onDeveloperEvent) {
             observeDshDecision(scope, agent, (event, details, content) => this.#traceCurrent(event, details ?? {}, content), true)
           }
+          scope.on('agent/assistant-stream', ({ agent: target, frame }) => {
+            const active = this.#active
+            if (target !== agent || !active || frame.type !== 'chunk' || frame.chunk.type !== 'finish') return
+            const reason = frame.chunk.reason
+            if (reason.kind === 'error') {
+              active.modelError = true
+              if ('failure' in reason && reason.failure) active.modelErrorCode = reason.failure.code
+            }
+          })
           scope.systemPrompt.section({
             name: 'botc:public-host',
             order: 100,
@@ -562,13 +573,14 @@ export class DshPublicHostActor {
     } finally {
       clearInterval(fingerprintTimer)
       clearTimeout(timeout)
-      const result = failed || (controller.signal.aborted && turn.result === 'silent') ? 'failed' : turn.result
+      const result = failed || decision.modelError || (controller.signal.aborted && turn.result === 'silent') ? 'failed' : turn.result
       const traceResult = turn.result === 'spoken' ? 'spoken'
         : turn.result === 'rejected' ? 'rejected'
           : controller.signal.aborted ? (timedOut ? 'timeout' : 'cancelled')
-            : failed ? 'failed' : 'silent'
+            : decision.modelError ? 'failed' : failed ? 'failed' : 'silent'
       this.#trace('public_host_result', traceDecisionId, {
         result: traceResult, ...(timedOut ? { timeout: true } : {}),
+        ...(decision.modelErrorCode ? { modelErrorCode: decision.modelErrorCode } : {}),
         aborted: controller.signal.aborted, attemptedSubmission: turn.spoke,
       })
       this.#trace('decision_ended', traceDecisionId, {
@@ -597,12 +609,6 @@ export async function createDshPublicHostRuntime(model: ModelBinding) {
     await ctx.plugin(SessionStore)
     await ctx.plugin(SessionData)
     await ctx.plugin(SessionProjection)
-    await mountDshCompaction(ctx)
-    await ctx.plugin(SystemPrompt)
-    await ctx.plugin(Tools)
-    await ctx.plugin(NativeToolRegistry, { allow: [hostTool] })
-    await ctx.plugin(AgentRegistry)
-    await ctx.plugin(AgentLoop, {})
     if ('adapter' in model) ctx.llm.registerAdapter([provider], model.adapter)
     else {
       const deepSeekV4 = /^deepseek-v4(?:[.-]|$)/i.test(model.model) ||
@@ -625,6 +631,13 @@ export async function createDshPublicHostRuntime(model: ModelBinding) {
         },
       })
     }
+    // 压缩预留必须与 SDK 实际路由输出上限一致；先注册适配器，再按路由解析默认 output cap。
+    await mountDshCompactionForRoute(ctx, provider, model.model)
+    await ctx.plugin(SystemPrompt)
+    await ctx.plugin(Tools)
+    await ctx.plugin(NativeToolRegistry, { allow: [hostTool] })
+    await ctx.plugin(AgentRegistry)
+    await ctx.plugin(AgentLoop, {})
   } catch (error) {
     await ctx.fiber.dispose()
     throw error

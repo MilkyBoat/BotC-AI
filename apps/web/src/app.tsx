@@ -777,7 +777,7 @@ function CenterRest({ view, submit, disabled, now }: {
   const [sending, setSending] = useState(false)
   useEffect(() => { setError('') }, [view.phase, view.day?.day, view.day?.stage])
   const final = finalResult(view)
-  if (final) return <div className="pc-phase pc-final">{final.result ?? final.title}</div>
+  if (final) return <div className="pc-phase pc-final">{final.note && final.result ? `${final.title} · ${final.result}` : final.result ?? final.title}</div>
   if (!view.day || view.phase === 'ended') return <div className="pc-phase">{phaseName(view)}</div>
   if (executedThisDay(view)) return <div className="pc-phase">{executionNoticeText(view, true)}</div>
   const day = view.day
@@ -818,7 +818,6 @@ function StoryDeliveryCard({ lines, onDismiss }: { lines: readonly StoryLine[]; 
       {line.title && <div className="st-notice-title">{line.title}</div>}
       <p className="st-notice-text">{line.text}</p>
     </div>)}
-    <p className="stt-ability">仅你可见，已收入「说书人」会话，无需提交。</p>
   </section>
 }
 
@@ -870,7 +869,8 @@ function PlayLayer({ view, windows, drafts, updateTask, submitTask, submit, disa
       {final && !hidden && <div className="pc-final-card" role="status">
         <span className="pc-final-title">{final.title}</span>
         {final.result && <strong className={`pc-final-result ${final.winner ?? 'stopped'}`}>{final.result}</strong>}
-        {!final.result && final.stopped && <span className="pc-final-note">本局不计胜负</span>}
+        {final.note && <span className="pc-final-note">{final.note}</span>}
+        {!final.note && !final.result && final.stopped && <span className="pc-final-note">本局不计胜负</span>}
       </div>}
       {noticeVisible && <StoryDeliveryCard lines={deliveries} onDismiss={dismissDelivery} />}
       {!hidden && !noticeVisible && !voting && !todoExpanded && !final && outcomes.length > 0 && <section className="st-task-receipt stt-reply" role="status" aria-label="说书人待办结果">

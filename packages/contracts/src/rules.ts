@@ -196,7 +196,8 @@ export interface RuleView {
   epoch: number
   windows: RuleWindow[]
   cursor: Cursor
-  events: { cursor: Cursor; data: RuleEvent }[]
+  /** 每条投影事件带引擎实际写入时刻 at，用于公开时间线与同毫秒规则因果排序；旧 fixture 可省略。 */
+  events: { cursor: Cursor; data: RuleEvent; at?: number }[]
   grimoire?: Json
   /** 仅私密裁定视图携带：本桌公开规则和当次授权材料。 */
   materials?: AdjudicatorMaterials

@@ -149,6 +149,8 @@ interface State {
   effects: Map<string, { sourceSeat: number; roleId: string; target: number; status: string; expires: EffectExpiry; policy: EffectPolicy }>
   winHolds: Map<number, string>
   adjudications: Set<string>
+  /** 必需裁定未提交/超时后已 fail-closed 中止，不能再伪装为正常推进。 */
+  halted: { reason: 'adjudication-blocked'; windowId: string; seat: number; roleId: string; hook: string } | null
   intervention: { window: RuleWindow; frames: Frame[]; choice: State['choice']; inquiry: State['inquiry']; ownerAlive: boolean; ownerRole: string | null; dayOpen: Value } | null
   /** 白天主动技能按人排队；当前运行项在 active，未运行窗口在 jobs。主日流程单独挂在 suspended。 */
   phaseSkill: { phase: 'private' | 'public'; suspended: { frames: Frame[]; choice: State['choice']; inquiry: State['inquiry'] }; tried: number[]; jobs: PhaseJob[]; active: PhaseJob | null } | null
@@ -1669,7 +1671,7 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
           { steps: [{ op: 'hook', hook: 'setup', players: { fn: 'players', args: [] }, track: null }],
             at: 0, actor: null, publishIdentity: true },
         ], nextWindow: 0, choice: null, tokens: new Map(), effects: new Map(), winHolds: new Map(), guesses: null, mutationSerial: 0, lastWinSerial: -1,
-        adjudications: new Set(), intervention: null, phaseSkill: null, inquiry: null, ballot: null, pendingEvents: [], dirtyIdentity: new Set(), answers: [], answerMeta: [], skillWindows: new Map(), abilities: new Map(), opportunitiesOpened: new Set(), toolDepth: 0,
+        adjudications: new Set(), halted: null, intervention: null, phaseSkill: null, inquiry: null, ballot: null, pendingEvents: [], dirtyIdentity: new Set(), answers: [], answerMeta: [], skillWindows: new Map(), abilities: new Map(), opportunitiesOpened: new Set(), toolDepth: 0,
       }
       return advance(state, now, [])
     },
@@ -1686,12 +1688,13 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
         publicAlive: alive,
         nominators,
         pendingExecution: resolved || tied || typeof topTarget !== 'number' ? null : topTarget,
-        dayOpen: !resolved && state.variables.get('dayOpen') !== false,
+        dayOpen: !state.halted && !resolved && state.variables.get('dayOpen') !== false,
         executedPlayer: resolved && typeof (state.variables.get('executedPlayer') ?? null) === 'number'
           ? state.variables.get('executedPlayer') as number : null,
       }
     },
     beginDayPhase(state, phase, now) {
+      if (state.halted) return null
       if (phase === 'nomination') {
         const had = state.phaseSkill !== null
         abortPhaseSkill(state, now)
@@ -1711,6 +1714,7 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
       return { state, windows: currentWindows(state), events: started.events }
     },
     reanchorDay(state, now) {
+      if (state.halted) return null
       const alive = list(state.variables.get('alive') ?? []).filter(seat => !statuses(state, 'apparentDead').includes(seat)).length
       if (alive <= 0) return null
       const nominationsEndAt = now + alive * 60_000
@@ -1735,7 +1739,7 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
     },
     adjudicate(state, window, ruling, now) {
       const context = window.adjudication
-      if (!context || state.choice?.window.id !== window.id || state.adjudications.has(window.id) ||
+      if (state.halted || !context || state.choice?.window.id !== window.id || state.adjudications.has(window.id) ||
           state.roster.get(context.seat) !== context.roleId) return null
       const rejection = adjudicationIssue(state, window, ruling)
       if (rejection) return rejection
@@ -1874,12 +1878,26 @@ export function createMechanismModule(input: unknown, deal: readonly string[]): 
       const choice = state.choice!
       if (!choice) throw new Error('规则没有待解决窗口')
       if (choice.window.adjudication) {
-        const previousSkill = state.skillWindows.get(choice.window.id) ?? choice.window.id
-        const window = rulingWindow(state, choice.window.adjudication.seat, choice.window.adjudication.hook, now)
-        state.skillWindows.set(window.id, previousSkill)
-        pause(state, window)
-        return { state, windows: [window], events: [{ audience: ['moderator'],
-          data: { type: 'rule.effect', kind: 'adjudication-timeout', data: { previousWindow: choice.window.id } } }] }
+        const context = choice.window.adjudication
+        if (state.inquiry?.window.id === choice.window.id) state.inquiry = null
+        state.choice = null
+        // 目前没有任何角色能把裁定声明为可空动作：超时/未提交一律 fail-closed，绝不跳过可能的清理或效果。
+        state.frames = []
+        state.intervention = null
+        state.phaseSkill = null
+        state.ballot = null
+        state.inquiry = null
+        state.toolDepth = 0
+        state.halted = { reason: 'adjudication-blocked', windowId: choice.window.id,
+          seat: context.seat, roleId: context.roleId, hook: context.hook }
+        return { state, windows: [], events: [
+          { audience: ['moderator'], data: { type: 'rule.effect', kind: 'adjudication-blocked',
+            data: { windowId: choice.window.id, seat: context.seat, roleId: context.roleId, hook: context.hook,
+              unsubmitted: resolution.type === 'timeout' && Boolean(resolution.unsubmitted) } } },
+          // 公开侧只说明对局因裁定阻塞停止，不暴露席位、角色、钩子或窗口等隐藏信息。
+          { audience: 'public', data: { type: 'rule.effect', kind: 'game-stopped',
+            data: { reason: 'adjudication-blocked' } } },
+        ] }
       }
       if (state.inquiry) {
         const inquiry = state.inquiry

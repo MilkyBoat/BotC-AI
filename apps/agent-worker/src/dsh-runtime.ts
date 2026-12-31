@@ -30,7 +30,7 @@ import { createModelUsageMeter, modelDecisionScene } from './dsh-model-usage.ts'
 import type { ModelUsageMeter, ModelUsageSink } from './dsh-model-usage.ts'
 import { adviceTool, createDshBranchHost } from './dsh-fork.ts'
 import type { DshModeratorBranchController } from './dsh-fork.ts'
-import { dshContextWindow, mountDshCompaction } from './dsh-common.ts'
+import { dshContextWindow, mountDshCompactionForRoute } from './dsh-common.ts'
 import { RoleWikiStore, roleWikiInitialPayload, roleWikiPage, roleWikiReference } from './dsh-role-wiki.ts'
 import type { DshTrace, TraceEmitter } from './dsh-trace.ts'
 import { dailySpeechGuidance, followUpGuidance, privateFollowUpGuidance, storytellerLanguageGuidance } from './speech-style.ts'
@@ -54,6 +54,19 @@ const maxAdjudicationSubmissions = 3
 /** 同一决策内的短重试上限（含第一次提问）。原窗口截止不为每次补问续期。 */
 const maxDecisionAttempts = 3
 const maxDecisionSubmissions = 3
+/**
+ * 原样重发不会改变的模型请求/能力/配置错误。命中时不在同一窗口继续补问，
+ * 直接走“本窗口未提交”；上下文超限由官方压缩的 overflow retry 负责，失败后
+ * 也不能靠原样重发恢复。瞬时错误（RATE_LIMIT/SERVER/TIMEOUT/TRANSPORT 等）与
+ * 无稳定错误码的失败仍保留有界重试。
+ */
+const permanentModelErrorCodes = new Set([
+  'INVALID_REQUEST', 'AUTH', 'MISSING_CREDENTIAL', 'NO_ADAPTER', 'UNSUPPORTED_CONTENT',
+  'INVALID_CONFIG', 'UNSUPPORTED_OPTION', 'UNSUPPORTED_REASONING_EFFORT',
+  'INVALID_MODEL_CONTEXT', 'INVALID_MODEL_INFO', 'INVALID_MODEL_MAX_TOKENS', 'INVALID_MODEL_REASONING',
+  'UNKNOWN_MODEL', 'MODEL_UNSUPPORTED', 'NO_CREDENTIAL_STORE', 'INVALID_CREDENTIAL',
+  'CONTEXT_WINDOW_EXCEEDED', 'MODEL_SWITCH_COMPACTION_FAILED',
+])
 
 const adjudicationFeedback: Record<AdjudicationRejection['issue'], string> = {
   source: '规则来源已失效。请刷新本窗口资料。',
@@ -91,6 +104,8 @@ interface Decision {
   retryReason?: string
   uncertainSubmit?: boolean
   modelError?: boolean
+  /** 最近一次模型请求失败的稳定错误码；INVALID_REQUEST 等永久错误不原样重试。 */
+  modelErrorCode?: string | undefined
   reportable?: boolean
   done?: Promise<void>
 }
@@ -590,7 +605,11 @@ export class DshRoomActor {
             const active = this.#active
             if (target !== agent || !active || frame.type !== 'chunk' || frame.chunk.type !== 'finish') return
             const reason = frame.chunk.reason
-            if (reason.kind === 'error' || reason.kind === 'aborted' && !active.controller.signal.aborted) active.modelError = true
+            if (reason.kind === 'error' || reason.kind === 'aborted' && !active.controller.signal.aborted) {
+              active.modelError = true
+              if (reason.kind === 'error' && 'failure' in reason && reason.failure && typeof reason.failure === 'object' &&
+                  'code' in reason.failure && typeof reason.failure.code === 'string') active.modelErrorCode = reason.failure.code
+            }
           })
           scope.on('agent/error', ({ agent: target }) => {
             const active = this.#active
@@ -1129,6 +1148,7 @@ export class DshRoomActor {
             decision.uncertainSubmit) break
         decision.attempts = attempt
         decision.modelError = false
+        decision.modelErrorCode = undefined
         let fresh = snapshot
         if (attempt > 1) {
           let latest: AgentRoomSnapshot | null | undefined
@@ -1184,7 +1204,11 @@ export class DshRoomActor {
           // 输入未写入会话（prepareCall 前超时/取消）：不推进投影游标，原始增量留待下一次提交。
         }
         if (decision.modelError && !decision.submitted && !decision.uncertainSubmit) {
-          decision.retryReason = 'model_error'
+          decision.retryReason = decision.modelErrorCode ? `model_error:${decision.modelErrorCode}` : 'model_error'
+          // 只对 SDK 默认可重试的瞬时错误在窗口内有限补问；INVALID_REQUEST、AUTH、
+          // 配置/能力错误和上下文超限等不可原样重发，否则只会重复同一失败并放大等待。
+          // 未带稳定错误码时保持有界重试，交给下次刷新/窗口判断。
+          if (decision.modelErrorCode && permanentModelErrorCodes.has(decision.modelErrorCode)) break
         }
       }
       if (!controller.signal.aborted && !decision.uncertainSubmit && decision.reportable !== false &&
@@ -1355,12 +1379,6 @@ export async function createDshRoomRuntime(model: ModelBinding, options: {
     await ctx.plugin(SessionStore)
     await ctx.plugin(SessionData)
     await ctx.plugin(SessionProjection)
-    await mountDshCompaction(ctx)
-    await ctx.plugin(SystemPrompt)
-    await ctx.plugin(Tools)
-    await ctx.plugin(NativeToolRegistry, { allow: [viewTool, playerTool, speakTool, guessTool, refereeTool, chatTool, evidenceTool, branchTool, adviceTool, roleWikiTool] })
-    await ctx.plugin(AgentRegistry)
-    await ctx.plugin(AgentLoop, {})
     if ('adapter' in model) ctx.llm.registerAdapter([provider], model.adapter)
     else {
       const reasoning = model.reasoning ?? 'high'
@@ -1386,6 +1404,13 @@ export async function createDshRoomRuntime(model: ModelBinding, options: {
         },
       })
     }
+    // 压缩预留必须与 SDK 实际路由输出上限一致；先注册适配器，再按路由解析默认 output cap。
+    await mountDshCompactionForRoute(ctx, provider, model.model)
+    await ctx.plugin(SystemPrompt)
+    await ctx.plugin(Tools)
+    await ctx.plugin(NativeToolRegistry, { allow: [viewTool, playerTool, speakTool, guessTool, refereeTool, chatTool, evidenceTool, branchTool, adviceTool, roleWikiTool] })
+    await ctx.plugin(AgentRegistry)
+    await ctx.plugin(AgentLoop, {})
   } catch (error) {
     await ctx.fiber.dispose()
     throw error

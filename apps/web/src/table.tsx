@@ -5,7 +5,7 @@ import type { RuleEffectEvent, RuleGuess } from '../../../packages/contracts/src
 import type { TableEvent, TableView } from '../../../packages/contracts/src/table.ts'
 import type { Submit } from './app.tsx'
 import { ruleEventLine, tableEventLine } from './table-events.ts'
-import { finalResult, voteCandidateLabel } from './present.ts'
+import { canSendPrivate, executedThisDay, finalResult, isPublicSpeechAllowed, playerWindows, voteCandidateLabel } from './present.ts'
 
 type PanelProps = { view: TableView; submit: Submit; disabled: boolean }
 type Message = Extract<TableEvent, { kind: 'chat.public' | 'chat.private' }>
@@ -61,8 +61,9 @@ export function Conversation({ view, submit, disabled }: PanelProps) {
     : []
   const peer = selectedPeer !== null && peers.includes(selectedPeer) ? selectedPeer : null
   const canPass = view.day && ['private', 'free'].includes(view.day.stage) &&
-    view.phase === 'playing' && typeof view.day.selfReady === 'boolean'
+    view.phase === 'playing' && view.day.dayOpen !== false && !executedThisDay(view) && !finalResult(view) && typeof view.day.selfReady === 'boolean'
   const channel = peer === null ? 'public' : String(peer)
+  const canSend = peer === null ? isPublicSpeechAllowed(view) : canSendPrivate(view)
   const draft = drafts[channel] ?? ''
   const audience = peer === null ? '全桌' : seatName(view, peer)
   const messages = view.events.filter(isMessage).filter(message => peer === null
@@ -80,7 +81,7 @@ export function Conversation({ view, submit, disabled }: PanelProps) {
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const text = draft.trim()
-    if (!text || disabled) return
+    if (!text || disabled || !canSend) return
     const result = await submit(peer === null ? { type: 'chat.public', text } : { type: 'chat.private', seat: peer, text })
     if (result.ok) setDrafts(previous => previous[channel] === draft ? { ...previous, [channel]: '' } : previous)
   }
@@ -117,7 +118,7 @@ export function Conversation({ view, submit, disabled }: PanelProps) {
           const text = target.value
           setDrafts(previous => ({ ...previous, [channel]: text }))
         }} />
-        <button type="submit" className="primary" disabled={disabled || !draft.trim()}>发送</button>
+        <button type="submit" className="primary" disabled={disabled || !canSend || !draft.trim()}>发送</button>
       </div>
     </form>
   </section>
@@ -279,7 +280,7 @@ export function RulePanel({ view, disabled, submit }: PanelProps) {
   const alignment = factionName(own.alignment)
   const outcome = log.findLast(({ data }) => data.type === 'rule.effect' && data.kind === 'game-over')?.data
   const winner = outcome?.type === 'rule.effect' ? factionName(fields(outcome.data).winner) : null
-  const windows = view.rule?.windows ?? []
+  const windows = playerWindows(view)
   const bluffEvent = log.findLast(({ data }) => data.type === 'rule.effect' && data.kind === 'evil-bluffs')?.data
   const dayEvent = log.findLast(({ data }) => data.type === 'rule.effect' &&
     ['phase', 'game-over', 'nomination-turn', 'ballot-opened', 'ballot-result',
